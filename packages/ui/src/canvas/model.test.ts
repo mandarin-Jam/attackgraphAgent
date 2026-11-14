@@ -145,7 +145,7 @@ describe("buildFlowGraph", () => {
     expect(flow.matchedNodes).toBe(0);
   });
 
-  it("allows operator nodes to be dragged while agent nodes stay fixed", () => {
+  it("keeps layout ownership of every position, including operator notes", () => {
     const userProjection: GraphProjection = {
       ...projection,
       nodes: [node({ id: "U1", type: "note", title: "人工备注" })],
@@ -158,7 +158,7 @@ describe("buildFlowGraph", () => {
     };
 
     const flow = buildFlowGraph(userProjection, userLayout);
-    expect(flow.nodes[0]).toMatchObject({ id: "U1", position: { x: 1, y: 2 }, draggable: true });
+    expect(flow.nodes[0]).toMatchObject({ id: "U1", position: { x: 1, y: 2 }, draggable: false });
   });
 
   it("truncates long edge labels", () => {

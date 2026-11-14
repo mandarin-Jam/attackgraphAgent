@@ -435,7 +435,14 @@ export class TaskService {
     const projection = await this.graph(id, chain);
     const runtime = await this.runtimeFor(this.getTask(id));
     const previous = await runtime.cache.read(chain);
-    const positions = await runtime.positions.read(chain);
+    // Layout owns note positions: they are placed deterministically around
+    // their anchors, so legacy drag overrides must not pull them elsewhere.
+    const noteIds = new Set(
+      projection.nodes.filter((node) => node.type === "note").map((node) => node.id),
+    );
+    const positions = Object.fromEntries(
+      Object.entries(await runtime.positions.read(chain)).filter(([id]) => !noteIds.has(id)),
+    );
 
     if (
       previous !== null &&

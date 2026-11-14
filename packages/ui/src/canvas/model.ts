@@ -22,16 +22,6 @@ export interface CanvasFilters {
 
 export const EMPTY_FILTERS: CanvasFilters = { type: "all" };
 
-/** Draft/inline editor state attached to a note flow node. */
-export interface NoteEditorData {
-  lines: string;
-  saving: boolean;
-  error: string | null;
-  onChangeLines: (value: string) => void;
-  onSave: () => void;
-  onCancel: () => void;
-}
-
 export interface GraphNodeData extends Record<string, unknown> {
   node: GraphNode;
   onOpenRef?: (ref: string) => void;
@@ -41,8 +31,6 @@ export interface GraphNodeData extends Record<string, unknown> {
   highlighted?: boolean;
   /** Filters highlight matches instead of hiding non-matches. */
   dimmed?: boolean;
-  /** Inline note editing; only present for the active note. */
-  editing?: NoteEditorData;
 }
 
 export interface RoutedEdgeData extends Record<string, unknown> {
@@ -54,7 +42,6 @@ export interface RoutedEdgeData extends Record<string, unknown> {
 export interface BindingEdgeData extends Record<string, unknown> {
   noteId: string;
   anchorId: string;
-  draft: boolean;
   dimmed?: boolean;
 }
 
@@ -64,7 +51,7 @@ export interface FlowNode {
   position: { x: number; y: number };
   width: number;
   height: number;
-  /** Operator annotations may be dragged; Agent nodes stay read-only. */
+  /** Layout owns every position; operators cannot drag nodes. */
   draggable: boolean;
   selectable: boolean;
   data: GraphNodeData;
@@ -142,7 +129,7 @@ export function buildFlowGraph(
         position: { x: box.x, y: box.y },
         width: box.width,
         height: box.height,
-        draggable: node.type === "note",
+        draggable: false,
         selectable: true,
         data: { node, dimmed: active && !matchedIds.has(node.id) },
       };

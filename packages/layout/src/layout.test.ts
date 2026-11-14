@@ -114,6 +114,46 @@ describe("layoutGraph", () => {
     expect(note).toBeDefined();
     expect((note?.x ?? 0) - ((anchor?.x ?? 0) + (anchor?.width ?? 0))).toBe(120);
     expect(note?.y).toBe(anchor?.y);
+    const binding = result.edges.find((route) => route.from === "N1" && route.to === "U1");
+    expect(binding?.sections).toHaveLength(1);
+  });
+
+  it("stacks several notes on one anchor without overlap", async () => {
+    const result = await layoutGraph(
+      projection([
+        node("N1"),
+        node("U1", { type: "note", title: "备注一", anchor: "N1" }),
+        node("U2", { type: "note", title: "备注二", anchor: "N1" }),
+        node("U3", { type: "note", title: "备注三", anchor: "N1" }),
+      ]),
+    );
+    const notes = ["U1", "U2", "U3"].map((id) => result.nodes.find((value) => value.id === id));
+    expect(notes.every((value) => value !== undefined)).toBe(true);
+
+    for (let left = 0; left < notes.length; left += 1) {
+      for (let right = left + 1; right < notes.length; right += 1) {
+        const a = notes[left];
+        const b = notes[right];
+        if (a === undefined || b === undefined) continue;
+        const apart =
+          a.x + a.width <= b.x ||
+          b.x + b.width <= a.x ||
+          a.y + a.height <= b.y ||
+          b.y + b.height <= a.y;
+        expect(apart).toBe(true);
+      }
+    }
+  });
+
+  it("places notes deterministically around the same anchor", async () => {
+    const input = projection([
+      node("N1"),
+      node("U1", { type: "note", title: "备注一", anchor: "N1" }),
+      node("U2", { type: "note", title: "备注二", anchor: "N1" }),
+    ]);
+    const first = await layoutGraph(input);
+    const second = await layoutGraph(input);
+    expect(second).toEqual(first);
   });
 
   it("is deterministic for identical input", async () => {

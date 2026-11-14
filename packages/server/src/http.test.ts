@@ -219,11 +219,14 @@ describe("HTTP graph endpoints", () => {
       position: { x: 120, y: 80 },
     });
     const layout = await call(`/api/tasks/${taskId}/chains/root/layout`);
-    expect(
-      (layout.body as { nodes: Array<{ id: string; x: number; y: number }> }).nodes.find(
-        (node) => node.id === "U1",
-      ),
-    ).toMatchObject({ x: 120, y: 80 });
+    const layoutNote = (
+      layout.body as {
+        nodes: Array<{ id: string; x: number; y: number; width: number }>;
+      }
+    ).nodes.find((node) => node.id === "U1");
+    // Automatic placement owns notes; a legacy drag position must not win.
+    expect(layoutNote).toBeDefined();
+    expect(layoutNote).not.toMatchObject({ x: 120, y: 80 });
 
     const badPosition = await call(`${base}/U1/position`, {
       method: "PUT",

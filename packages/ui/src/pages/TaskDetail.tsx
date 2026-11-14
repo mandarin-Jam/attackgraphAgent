@@ -288,11 +288,9 @@ export function TaskDetail({
   const nodeApiFor = useCallback(
     (chain: string): CanvasNodeApi | undefined => {
       const create = client.createUserNode;
-      const move = client.setUserNodePosition;
-      if (create === undefined || move === undefined) return undefined;
+      if (create === undefined) return undefined;
       return {
         create: (input) => create.call(client, task.id, chain, input),
-        move: (nodeId, position) => move.call(client, task.id, chain, nodeId, position),
       };
     },
     [client, task.id],

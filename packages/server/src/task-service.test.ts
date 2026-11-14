@@ -239,7 +239,7 @@ describe("TaskService graph, layout, and SVG", () => {
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 
-  it("persists operator drag positions and overlays them on layout", async () => {
+  it("keeps automatic note placement even when a legacy drag position exists", async () => {
     const tasks = service();
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
@@ -254,7 +254,12 @@ describe("TaskService graph, layout, and SVG", () => {
 
     const layout = await tasks.layout("task-1", "root");
     expect(layout.revision).toBe(2);
-    expect(layout.nodes.find((node) => node.id === "U1")).toMatchObject({ x: 42, y: 84 });
+    const note = layout.nodes.find((node) => node.id === "U1");
+    const anchor = layout.nodes.find((node) => node.id === "N1");
+    expect(note).toBeDefined();
+    expect(anchor).toBeDefined();
+    expect(note).not.toMatchObject({ x: 42, y: 84 });
+    expect((note?.x ?? 0) - ((anchor?.x ?? 0) + (anchor?.width ?? 0))).toBe(120);
     expect(await readdir(join(root, "task-1", "layout"))).toEqual(
       expect.arrayContaining(["root.json", "root.user.json"]),
     );

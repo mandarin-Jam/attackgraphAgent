@@ -5,6 +5,7 @@ import {
   executeLayout,
   layoutEdges,
   layoutGraph,
+  placeNotesAroundAnchors,
   structuralFingerprint,
 } from "./layout.js";
 import { measureNode } from "./measure.js";
@@ -118,9 +119,15 @@ export async function layoutIncremental(
   previous: LayoutResult | null,
   options: LayoutOptions = {},
 ): Promise<IncrementalLayoutResult> {
+  const measure = options.measure ?? measureNode;
+
   if (previous !== null && previous.fingerprint === structuralFingerprint(projection)) {
     return {
-      layout: { ...previous, revision: projection.revision },
+      layout: placeNotesAroundAnchors(
+        projection,
+        { ...previous, revision: projection.revision },
+        measure,
+      ),
       strategy: "cached",
     };
   }
@@ -129,7 +136,6 @@ export async function layoutIncremental(
     return { layout: await layoutGraph(projection, options), strategy: "full" };
   }
 
-  const measure = options.measure ?? measureNode;
   const positions = seedNodePositions(projection, previous, measure);
 
   try {
@@ -140,7 +146,11 @@ export async function layoutIncremental(
         ...options.layoutOptions,
       },
     });
-    return { layout: await executeLayout(projection, graph), strategy: "incremental" };
+    const laidOut = await executeLayout(projection, graph);
+    return {
+      layout: placeNotesAroundAnchors(projection, laidOut, measure),
+      strategy: "incremental",
+    };
   } catch {
     return { layout: await layoutGraph(projection, options), strategy: "full" };
   }

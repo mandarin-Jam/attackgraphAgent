@@ -35,13 +35,13 @@ import {
   type FlowGraph,
   type FlowNode,
   filtersActive,
-  type GraphNodeData,
   NODE_TYPE_LABELS,
 } from "./model.js";
+import { NoteModal } from "./NoteModal.js";
 import { RoutedEdge } from "./RoutedEdge.js";
 import type { RefSource } from "./refs.js";
 
-/** UI-4: canvas with filters, operator annotations, and inline note editing. */
+/** UI-4: read-only canvas with filters and modal-driven operator annotations. */
 
 export interface CanvasApi {
   graph(taskId: string, chain: string): Promise<GraphProjection>;
@@ -54,7 +54,6 @@ export const EDGE_TYPES_MAP = { routedEdge: RoutedEdge, bindingEdge: BindingEdge
 /** Optional operator-node mutations; omitted for read-only panes. */
 export interface CanvasNodeApi {
   create(input: UserNodeAddInput): Promise<{ revision: number; node: GraphNode }>;
-  move(nodeId: string, position: { x: number; y: number }): Promise<unknown>;
 }
 
 export interface CanvasPaneProps {
@@ -72,12 +71,9 @@ interface CanvasData {
   layout: LayoutResult;
 }
 
-interface EditorTarget {
+interface AnnotationTarget {
   anchorId: string;
-}
-
-interface Draft {
-  lines: string;
+  anchorTitle: string;
 }
 
 interface ContextMenuState {
@@ -86,23 +82,12 @@ interface ContextMenuState {
   y: number;
 }
 
-const DRAFT_ID = "__note_draft__";
-const EMPTY_DRAFT: Draft = { lines: "" };
-const NOTE_CARD_WIDTH = 300;
-const NOTE_CARD_HEIGHT = 220;
 const MENU_WIDTH = 200;
 const MENU_HEIGHT = 190;
 const MENU_MARGIN = 8;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function splitEntries(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
 }
 
 function clampMenu(x: number, y: number): { x: number; y: number } {
@@ -125,15 +110,11 @@ export function CanvasPane({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<CanvasFilters>(EMPTY_FILTERS);
-  const [editor, setEditor] = useState<EditorTarget | null>(null);
-  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
-  const [editorError, setEditorError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [annotation, setAnnotation] = useState<AnnotationTarget | null>(null);
+  const [annotationError, setAnnotationError] = useState<string | null>(null);
+  const [annotationSaving, setAnnotationSaving] = useState(false);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [liveMessage, setLiveMessage] = useState("");
-  const [positionOverrides, setPositionOverrides] = useState<
-    Record<string, { x: number; y: number }>
-  >({});
   const [reloadKey, setReloadKey] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
   const activeRef = useRef(true);
@@ -221,71 +202,51 @@ export function CanvasPane({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleFullscreen]);
 
-  const cancelEditor = useCallback(() => {
-    if (draft.lines.trim() !== "" && globalThis.confirm?.("放弃未保存的注释内容？") !== true) {
-      return;
-    }
-    setEditor(null);
-    setDraft(EMPTY_DRAFT);
-    setEditorError(null);
-    setSaving(false);
-  }, [draft.lines]);
+  const closeAnnotation = useCallback(() => {
+    if (annotationSaving) return;
+    setAnnotation(null);
+    setAnnotationError(null);
+  }, [annotationSaving]);
 
-  const saveDraft = useCallback(() => {
-    if (nodeApi === undefined || editor === null || saving) return;
-    const lines = splitEntries(draft.lines);
-    if (lines.length === 0) {
-      setEditorError("内容不能为空");
-      return;
-    }
-    setSaving(true);
-    setEditorError(null);
-    // The server re-lays out the chain on the next fetch; notes join the
-    // layered layout through their anchor binding, so no manual placement.
-    void nodeApi
-      .create({ anchor: editor.anchorId, lines })
-      .then(() => {
-        setEditor(null);
-        setDraft(EMPTY_DRAFT);
-        setLiveMessage("用户注释已保存，已加入自动布局。");
-        setReloadKey((value) => value + 1);
-      })
-      .catch((reason: unknown) => setEditorError(messageOf(reason)))
-      .finally(() => setSaving(false));
-  }, [draft, editor, nodeApi, saving]);
+  const saveAnnotation = useCallback(
+    (lines: string[]) => {
+      if (nodeApi === undefined || annotation === null || annotationSaving) return;
+      setAnnotationSaving(true);
+      setAnnotationError(null);
+      // The server stores the note; the next fetch re-runs layout, which
+      // places the note in a deterministic slot around its anchor.
+      void nodeApi
+        .create({ anchor: annotation.anchorId, lines })
+        .then(() => {
+          setAnnotation(null);
+          setLiveMessage("用户注释已保存，已加入自动布局。");
+          setReloadKey((value) => value + 1);
+        })
+        .catch((reason: unknown) => setAnnotationError(messageOf(reason)))
+        .finally(() => setAnnotationSaving(false));
+    },
+    [annotation, annotationSaving, nodeApi],
+  );
 
   const openCreate = useCallback(
     (anchorId: string) => {
-      if (nodeApi === undefined || editor !== null) return;
-      setEditor({ anchorId });
-      setDraft(EMPTY_DRAFT);
-      setEditorError(null);
+      if (nodeApi === undefined || annotation !== null) return;
+      const node = data?.projection.nodes.find((item) => item.id === anchorId);
+      setAnnotation({ anchorId, anchorTitle: node?.title ?? "" });
+      setAnnotationError(null);
       setMenu(null);
     },
-    [editor, nodeApi],
+    [annotation, data, nodeApi],
   );
 
   const flow = useMemo(() => {
     if (data === null) return null;
     const base = buildFlowGraph(data.projection, data.layout, filters);
-    const editorData =
-      editor === null
-        ? undefined
-        : {
-            lines: draft.lines,
-            saving,
-            error: editorError,
-            onChangeLines: (lines: string) => setDraft({ lines }),
-            onSave: saveDraft,
-            onCancel: cancelEditor,
-          };
 
     const nodes: FlowNode[] = base.nodes.map((flowNode) => {
       const highlighted = flowNode.id === highlightNodeId;
-      const override = positionOverrides[flowNode.id];
       return {
         ...flowNode,
-        position: override ?? flowNode.position,
         data: {
           ...flowNode.data,
           ...(onOpenRef === undefined
@@ -300,38 +261,6 @@ export function CanvasPane({
         },
       };
     });
-
-    if (editor !== null) {
-      const anchorFlow = nodes.find((item) => item.id === editor.anchorId);
-      const draftNode: FlowNode = {
-        id: DRAFT_ID,
-        type: "graphNode",
-        position: {
-          x: (anchorFlow?.position.x ?? 0) + (anchorFlow?.width ?? 180) + 64,
-          y: anchorFlow?.position.y ?? 0,
-        },
-        width: NOTE_CARD_WIDTH,
-        height: NOTE_CARD_HEIGHT,
-        draggable: false,
-        selectable: true,
-        data: {
-          node: {
-            id: DRAFT_ID,
-            type: "note",
-            status: "ready",
-            title: "",
-            lines: [],
-            refs: [],
-            anchor: editor.anchorId,
-            significance: null,
-            archived: false,
-          },
-          onFocusNode: focusNode,
-          ...(editorData === undefined ? {} : { editing: editorData }),
-        },
-      };
-      nodes.push(draftNode);
-    }
 
     const visibleIds = new Set(nodes.map((item) => item.id));
     const dimmedById = new Map(nodes.map((item) => [item.id, item.data.dimmed === true]));
@@ -350,7 +279,6 @@ export function CanvasPane({
         data: {
           noteId: graphNode.id,
           anchorId: graphNode.anchor,
-          draft: graphNode.id === DRAFT_ID,
           dimmed:
             dimmedById.get(graphNode.anchor) === true || dimmedById.get(graphNode.id) === true,
         },
@@ -364,23 +292,7 @@ export function CanvasPane({
     };
     latestFlowRef.current = next;
     return next;
-  }, [
-    data,
-    filters,
-    onOpenRef,
-    highlightNodeId,
-    positionOverrides,
-    editor,
-    draft,
-    saving,
-    editorError,
-    saveDraft,
-    cancelEditor,
-    focusNode,
-    nodeApi,
-    openCreate,
-    chain,
-  ]);
+  }, [data, filters, onOpenRef, highlightNodeId, focusNode, nodeApi, openCreate, chain]);
 
   useEffect(() => {
     if (highlightNodeId === undefined || data === null) return;
@@ -451,25 +363,11 @@ export function CanvasPane({
   const handleNodeContextMenu = useCallback(
     (event: ReactMouseEvent, node: XYNode) => {
       event.preventDefault();
-      if (nodeApi === undefined || editor !== null) return;
+      if (nodeApi === undefined || annotation !== null) return;
       const point = clampMenu(event.clientX, event.clientY);
       setMenu({ nodeId: node.id, ...point });
     },
-    [editor, nodeApi],
-  );
-
-  const handleNodeDragStop = useCallback(
-    (_event: unknown, node: XYNode) => {
-      if (nodeApi === undefined) return;
-      const graphNode = (node.data as GraphNodeData | undefined)?.node;
-      if (graphNode?.type !== "note" || graphNode.id === DRAFT_ID) return;
-      const position = { x: node.position.x, y: node.position.y };
-      setPositionOverrides((current) => ({ ...current, [node.id]: position }));
-      void nodeApi.move(node.id, position).catch((reason: unknown) => {
-        setError(`位置保存失败：${messageOf(reason)}`);
-      });
-    },
-    [nodeApi],
+    [annotation, nodeApi],
   );
 
   const menuNode =
@@ -566,8 +464,8 @@ export function CanvasPane({
                 flowInstanceRef.current = instance;
               }}
               onNodeContextMenu={handleNodeContextMenu}
-              onNodeDragStop={handleNodeDragStop}
               onPaneClick={() => setMenu(null)}
+              nodesDraggable={false}
               deleteKeyCode={null}
               fitView
               fitViewOptions={{ padding: 0.15 }}
@@ -601,7 +499,7 @@ export function CanvasPane({
           aria-label="节点操作"
         >
           <button type="button" role="menuitem" onClick={() => openCreate(menu.nodeId)}>
-            <span aria-hidden="true">✎</span> 新增用户节点
+            <span aria-hidden="true">✎</span> 新增用户注释
           </button>
           <button
             type="button"
@@ -642,6 +540,17 @@ export function CanvasPane({
             </>
           )}
         </div>
+      )}
+
+      {annotation !== null && (
+        <NoteModal
+          anchorId={annotation.anchorId}
+          anchorTitle={annotation.anchorTitle}
+          saving={annotationSaving}
+          error={annotationError}
+          onSave={saveAnnotation}
+          onCancel={closeAnnotation}
+        />
       )}
     </div>
   );

@@ -1436,81 +1436,10 @@ button:disabled {
   opacity: 0.22;
 }
 
-.graph-node-editing {
-  cursor: default;
-}
+/* -------------------------------- note modal ----------------------------- */
 
-/* --------------------------------- note editor --------------------------- */
-
-.note-editor {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.note-editor-label {
-  color: var(--canvas-muted);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.note-editor-input {
-  width: 100%;
-  min-height: 70px;
-  flex: 1;
-  resize: none;
-  border: 1px solid #3a4252;
-  border-radius: 5px;
-  padding: 5px 6px;
-  background: #090c12;
-  color: var(--canvas-text);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.45;
-}
-
-.note-editor-input::placeholder {
-  color: #6f7c92;
-}
-
-.note-editor-input:focus-visible {
-  border-color: #8a7bff;
-  outline-color: #8a7bff;
-}
-
-.note-editor-input[aria-invalid="true"] {
-  border-color: var(--danger);
-}
-
-.note-editor-hint {
-  margin: 0;
-  color: #7f8ba0;
-  font-size: 9px;
-}
-
-.note-editor-error {
-  margin: 0;
-  color: #ff8585;
-  font-size: 10px;
-}
-
-.note-editor-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.note-editor-actions .button {
-  min-height: 24px;
-  border-color: #3a4252;
-  background: #141a25;
-  color: var(--canvas-text);
-  padding: 2px 9px;
-  font-size: 10px;
+.note-modal {
+  width: min(560px, 100%);
 }
 
 .flow-handle-hidden {

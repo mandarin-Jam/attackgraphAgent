@@ -26,7 +26,7 @@ export function BindingEdge({
         path={path}
         interactionWidth={0}
         style={{
-          stroke: data?.draft === true ? "#8f9bb3" : "#5a6478",
+          stroke: "#5a6478",
           strokeWidth: 1.2,
           opacity: dimmed ? 0.2 : 1,
         }}
