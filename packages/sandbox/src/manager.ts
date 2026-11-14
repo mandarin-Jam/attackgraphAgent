@@ -10,10 +10,12 @@ import {
 } from "./docker.js";
 import type { QuotaLease, QuotaManager } from "./quota.js";
 import { type ResourceSpec, resolveResources } from "./resources.js";
+import { assertNetworkMode, type NetworkPolicy } from "./scope.js";
 
 export const MANAGED_LABEL = "attackgraph.managed";
 export const TASK_LABEL = "attackgraph.task";
 export const AGENT_LABEL = "attackgraph.agent";
+export const SCOPE_LABEL = "attackgraph.scope";
 
 export interface Sandbox {
   id: string;
@@ -28,8 +30,10 @@ export interface CreateSandboxOptions {
   taskId: string;
   agentId?: string;
   image?: string;
-  /** Docker network mode; defaults to the manager setting (`bridge`). */
+  /** Docker network mode; defaults to the network policy or manager setting. */
   network?: string;
+  /** SBX-4 network policy applied to this container. */
+  networkPolicy?: NetworkPolicy;
   resources?: ResourceSpec;
   name?: string;
   env?: Record<string, string>;
@@ -45,6 +49,8 @@ export interface SandboxManagerOptions {
   defaultImage?: string;
   resources?: ResourceSpec;
   network?: string;
+  /** Default SBX-4 network policy; `mode` overrides `network` when set. */
+  networkPolicy?: NetworkPolicy;
   pidsLimit?: number;
   /** Timeout for each Docker API call (default 30s). */
   timeoutMs?: number;
@@ -99,6 +105,7 @@ export class SandboxManager {
   private readonly defaultImage: string | undefined;
   private readonly defaults: ResourceSpec;
   private readonly network: string;
+  private readonly networkPolicy: NetworkPolicy | undefined;
   private readonly pidsLimit: number;
   private readonly timeoutMs: number;
   private readonly randomSuffix: () => string;
@@ -113,6 +120,7 @@ export class SandboxManager {
     this.defaultImage = options.defaultImage;
     this.defaults = options.resources ?? {};
     this.network = options.network ?? "bridge";
+    this.networkPolicy = options.networkPolicy;
     this.pidsLimit = options.pidsLimit ?? DEFAULT_PIDS_LIMIT;
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.randomSuffix = options.randomSuffix ?? (() => randomBytes(4).toString("hex"));
@@ -142,11 +150,16 @@ export class SandboxManager {
 
     const resources = resolveResources({ ...this.defaults, ...options.resources });
     const name = options.name ?? this.generateName(taskId, options.agentId);
-    const network = options.network ?? this.network;
+    const policy = options.networkPolicy ?? this.networkPolicy;
+    if (policy !== undefined) assertNetworkMode(policy.mode);
+    const network = assertNetworkMode(options.network ?? policy?.mode ?? this.network);
     const labels: Record<string, string> = {
       [MANAGED_LABEL]: "true",
       [TASK_LABEL]: taskId,
       ...(options.agentId === undefined ? {} : { [AGENT_LABEL]: options.agentId }),
+      ...(policy === undefined || policy.allowedTargets.length === 0
+        ? {}
+        : { [SCOPE_LABEL]: policy.allowedTargets.join(",").slice(0, 4096) }),
       ...options.labels,
     };
     const env = Object.entries(options.env ?? {}).map(([key, value]) => `${key}=${value}`);

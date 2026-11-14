@@ -6,7 +6,13 @@ import type {
   SandboxContainerInfo,
   SandboxInspect,
 } from "./docker.js";
-import { type CreateSandboxOptions, MANAGED_LABEL, SandboxManager, TASK_LABEL } from "./manager.js";
+import {
+  type CreateSandboxOptions,
+  MANAGED_LABEL,
+  SandboxManager,
+  SCOPE_LABEL,
+  TASK_LABEL,
+} from "./manager.js";
 import { QuotaManager } from "./quota.js";
 import { parseCpu, parseMemory } from "./resources.js";
 
@@ -231,6 +237,39 @@ describe("SandboxManager.create", () => {
     expect(docker.options[0]?.HostConfig).toMatchObject({ NetworkMode: "none" });
     expect(docker.options[1]?.Image).toBe("custom:2");
     expect(docker.options[1]?.HostConfig).toMatchObject({ NetworkMode: "bridge" });
+  });
+
+  it("applies the SBX-4 network policy and records the allowed scope", async () => {
+    const docker = new FakeDocker();
+    const manager = new SandboxManager({
+      docker,
+      defaultImage: "default:1",
+      networkPolicy: { mode: "none", allowedTargets: ["example.com", "*.example.org"] },
+    });
+
+    await manager.create({ taskId: "t" });
+
+    expect(docker.options[0]?.HostConfig).toMatchObject({ NetworkMode: "none" });
+    expect(docker.options[0]?.Labels).toMatchObject({
+      [SCOPE_LABEL]: "example.com,*.example.org",
+    });
+  });
+
+  it("rejects host and container network modes", async () => {
+    const docker = new FakeDocker();
+    const manager = new SandboxManager({ docker, defaultImage: "default:1" });
+
+    await expect(manager.create({ taskId: "t", network: "host" })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+    await expect(
+      manager.create({
+        taskId: "t",
+        networkPolicy: { mode: "bridge", allowedTargets: [] },
+        network: "container:abc",
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(docker.options).toHaveLength(0);
   });
 
   it("requires an image", async () => {
