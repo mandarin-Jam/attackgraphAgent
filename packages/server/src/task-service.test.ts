@@ -1,0 +1,156 @@
+import { readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TaskConfigFile } from "@attackgraph/shared";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { TaskService } from "./task-service.js";
+
+let root: string;
+let id: number;
+
+function service(): TaskService {
+  id = 0;
+  return new TaskService({
+    runsRoot: root,
+    now: () => new Date("2026-11-14T00:00:00.000Z"),
+    idFactory: () => `task-${++id}`,
+  });
+}
+
+function config(overrides: Partial<TaskConfigFile["task"]> = {}): TaskConfigFile {
+  return {
+    version: 1,
+    task: {
+      name: "example.com",
+      targets: ["https://example.com"],
+      mode: "single",
+      model: "provider/model",
+      ...overrides,
+    },
+  };
+}
+
+beforeEach(() => {
+  root = join(tmpdir(), `attackgraph-svc3-${process.pid}-${Math.random().toString(16).slice(2)}`);
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("TaskService tasks", () => {
+  it("creates, lists, and fetches tasks", async () => {
+    const tasks = service();
+    const record = await tasks.createTask(config());
+
+    expect(record).toMatchObject({ id: "task-1", status: "pending", chains: ["root"] });
+    expect(tasks.listTasks()).toEqual([record]);
+    expect(tasks.getTask("task-1")).toEqual(record);
+    expect(tasks.stateOf("task-1")).toBe("pending");
+  });
+
+  it("moves through pause, resume, and cancel", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+
+    expect((await tasks.resumeTask("task-1")).status).toBe("running");
+    expect((await tasks.pauseTask("task-1")).status).toBe("paused");
+    expect(await tasks.pauseTask("task-1").catch((error) => error)).toMatchObject({
+      code: "INVALID_STATE",
+    });
+    expect((await tasks.resumeTask("task-1")).status).toBe("running");
+    expect((await tasks.cancelTask("task-1")).status).toBe("cancelled");
+  });
+
+  it("rejects unknown tasks and invalid configs", async () => {
+    const tasks = service();
+    expect(() => tasks.getTask("missing")).toThrow(/task not found/);
+    await expect(
+      tasks.createTask({ version: 1, task: { name: "", targets: [], mode: "single", model: "m" } }),
+    ).rejects.toBeDefined();
+  });
+
+  it("deletes tasks while keeping or removing the run directory", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    await tasks.createTask(config());
+
+    await tasks.deleteTask("task-1");
+    expect(tasks.listTasks().map((record) => record.id)).toEqual(["task-2"]);
+    expect(await readdir(join(root, "task-1"))).toContain("run.json");
+
+    await tasks.deleteTask("task-2", { deleteRun: true });
+    await expect(readdir(join(root, "task-2"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+describe("TaskService graph, layout, and SVG", () => {
+  it("exposes the current projection and chain summaries", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    const events = await tasks.eventStore("task-1");
+    await events.append("root", [
+      { op: "chain.create", data: { title: "Root canvas" } },
+      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "one" } },
+    ]);
+
+    const graph = await tasks.graph("task-1", "root");
+    expect(graph.revision).toBe(2);
+    expect(graph.nodes.map((node) => node.id)).toEqual(["N1"]);
+
+    const chains = await tasks.chains("task-1");
+    expect(chains).toHaveLength(1);
+    expect(chains[0]).toMatchObject({ chain: "root", title: "Root canvas", nodeCount: 1 });
+  });
+
+  it("computes and caches layout and SVG", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    const events = await tasks.eventStore("task-1");
+    await events.append("root", [
+      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "one" } },
+      { op: "node.add", data: { id: "N2", type: "action", status: "running", title: "two" } },
+      { op: "edge.add", data: { from: "N1", to: "N2" } },
+    ]);
+
+    const layout = await tasks.layout("task-1", "root");
+    expect(layout.nodes).toHaveLength(2);
+    expect(await readdir(join(root, "task-1", "layout"))).toEqual(["root.json"]);
+
+    const svg = await tasks.svg("task-1", "root");
+    expect(svg).toContain('data-id="N1"');
+    expect(svg).toContain('data-id="N2"');
+  });
+
+  it("updates only the layout revision for text-only changes", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    const events = await tasks.eventStore("task-1");
+    await events.append("root", [
+      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "one" } },
+    ]);
+    const first = await tasks.layout("task-1", "root");
+
+    await events.append("root", [{ op: "node.update", data: { id: "N1", title: "renamed" } }]);
+    const second = await tasks.layout("task-1", "root");
+
+    expect(second.revision).toBe(2);
+    expect(second.nodes).toEqual(first.nodes);
+    expect(second.fingerprint).toBe(first.fingerprint);
+  });
+
+  it("rejects stale revision requests and unknown chains", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    await expect(tasks.svg("task-1", "root", 99)).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(tasks.graph("task-1", "sub")).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("reports empty artifacts and reports", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+
+    expect(await tasks.artifacts("task-1")).toEqual({ taskId: "task-1", artifacts: [] });
+    expect(await tasks.reports("task-1")).toEqual({ summary: null, vulnerabilities: [] });
+  });
+});

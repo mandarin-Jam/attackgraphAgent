@@ -4,8 +4,6 @@ import { join } from "node:path";
 import type { NewEventInput } from "@attackgraph/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TaskEventStore } from "./event-store.js";
-import type { SseSink } from "./sse.js";
-import { SseHub } from "./sse.js";
 
 let root: string;
 let path: string;
@@ -18,12 +16,14 @@ function nodeAdd(id: string): NewEventInput {
   };
 }
 
-async function store(options: { hub?: SseHub } = {}): Promise<TaskEventStore> {
+async function store(
+  options: { onRevision?: (chain: string, revision: number) => void } = {},
+): Promise<TaskEventStore> {
   return TaskEventStore.open({
     filePath: path,
     agent: "claude",
     now: () => new Date(Date.UTC(2026, 10, 14, 0, 0, time++)).toISOString(),
-    ...(options.hub === undefined ? {} : { hub: options.hub }),
+    ...(options.onRevision === undefined ? {} : { onRevision: options.onRevision }),
   });
 }
 
@@ -150,39 +150,28 @@ describe("TaskEventStore.append", () => {
   });
 });
 
-describe("TaskEventStore SSE integration", () => {
-  it("publishes each applied revision", async () => {
-    const hub = new SseHub();
-    const chunks: string[] = [];
-    const sink: SseSink = {
-      write: (chunk) => {
-        chunks.push(chunk);
-        return true;
-      },
-    };
-    hub.subscribe("root", sink);
-
-    const events = await store({ hub });
-    await events.append("root", [nodeAdd("N1")]);
-
-    expect(chunks).toEqual(['event: revision\nid: 1\ndata: {"chain":"root","revision":1}\n\n']);
-  });
-
-  it("does not publish duplicate batches", async () => {
-    const hub = new SseHub();
-    const chunks: string[] = [];
-    hub.subscribe("root", {
-      write: (chunk) => {
-        chunks.push(chunk);
-        return true;
-      },
+describe("TaskEventStore revision notifications", () => {
+  it("notifies each applied revision", async () => {
+    const revisions: Array<[string, number]> = [];
+    const events = await store({
+      onRevision: (chain, revision) => revisions.push([chain, revision]),
     });
 
-    const events = await store({ hub });
+    await events.append("root", [nodeAdd("N1")]);
+
+    expect(revisions).toEqual([["root", 1]]);
+  });
+
+  it("does not notify duplicate batches", async () => {
+    const revisions: Array<[string, number]> = [];
+    const events = await store({
+      onRevision: (chain, revision) => revisions.push([chain, revision]),
+    });
+
     const input = { ...nodeAdd("N1"), client_event_id: "once" };
     await events.append("root", [input]);
     await events.append("root", [input]);
 
-    expect(chunks).toHaveLength(1);
+    expect(revisions).toHaveLength(1);
   });
 });

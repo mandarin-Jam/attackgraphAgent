@@ -12,15 +12,14 @@ import {
 } from "@attackgraph/core";
 import { AttackgraphError, ChainNameSchema, type GraphProjection } from "@attackgraph/shared";
 import { RUN_FILES } from "./run-dir.js";
-import type { SseHub } from "./sse.js";
-
 export interface TaskEventStoreOptions {
   /** Task-level `events.jsonl` shared by every chain. */
   filePath: string;
   /** Default agent attribution for new events. */
   agent: string;
   now?: () => string;
-  hub?: SseHub;
+  /** Called after a batch is durable, with the chain's new revision. */
+  onRevision?: (chain: string, revision: number) => void;
 }
 
 interface ParsedTaskLog {
@@ -93,7 +92,7 @@ export class TaskEventStore {
   private readonly filePath: string;
   private readonly agent: string;
   private readonly now: () => string;
-  private readonly hub: SseHub | undefined;
+  private readonly onRevision: ((chain: string, revision: number) => void) | undefined;
   private readonly chains = new Map<string, ChainState>();
   private readonly startWarnings: EventLogWarning[];
   private byteLength: number;
@@ -103,7 +102,7 @@ export class TaskEventStore {
     this.filePath = options.filePath;
     this.agent = options.agent;
     this.now = options.now ?? (() => new Date().toISOString());
-    this.hub = options.hub;
+    this.onRevision = options.onRevision;
     this.byteLength = Buffer.byteLength(text, "utf8");
 
     const { linesByChain, warnings } = parseTaskLog(text);
@@ -250,7 +249,7 @@ export class TaskEventStore {
     }
 
     state.projection = replay.projection;
-    this.hub?.publish(chain, result.revision);
+    this.onRevision?.(chain, result.revision);
     return result;
   }
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import {
   AttackgraphError,
   type TaskMode,
@@ -136,6 +136,18 @@ export class TaskRegistry {
     await writeTaskRecord(taskRunDir(this.runsRoot, id), next);
     this.tasks.set(id, next);
     return next;
+  }
+
+  /**
+   * Remove a task from the index. The run directory is kept by default;
+   * `deleteRun` removes it.
+   */
+  async delete(id: string, options: { deleteRun?: boolean } = {}): Promise<void> {
+    const record = this.tasks.get(id) ?? (await this.load(id));
+    this.tasks.delete(record.id);
+    if (options.deleteRun === true) {
+      await rm(taskRunDir(this.runsRoot, id), { recursive: true, force: true });
+    }
   }
 
   /**

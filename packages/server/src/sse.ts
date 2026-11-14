@@ -32,7 +32,7 @@ export function formatHeartbeat(): string {
  */
 export class SseHub {
   private readonly subscriptions = new Map<string, Set<Subscription>>();
-  private readonly lastRevision = new Map<string, number>();
+  private readonly lastSequence = new Map<string, number>();
 
   subscribe(chain: string, sink: SseSink, initialRevision?: number): () => void {
     const subscription: Subscription = { chain, sink, blocked: false, queue: [] };
@@ -42,7 +42,7 @@ export class SseHub {
 
     if (initialRevision !== undefined) {
       this.deliver(subscription, formatRevisionEvent(chain, initialRevision));
-      this.lastRevision.set(chain, initialRevision);
+      this.lastSequence.set(chain, initialRevision);
     }
 
     return () => {
@@ -51,16 +51,24 @@ export class SseHub {
     };
   }
 
-  /** Publish a revision; returns how many clients accepted the notification. */
+  /** Publish a revision notification; returns how many clients accepted it. */
   publish(chain: string, revision: number): number {
-    const previous = this.lastRevision.get(chain) ?? 0;
-    if (revision <= previous) return 0;
-    this.lastRevision.set(chain, revision);
+    return this.publishChunk(chain, revision, formatRevisionEvent(chain, revision));
+  }
+
+  /**
+   * Publish a preformatted SSE chunk. `sequence` must increase per channel;
+   * task streams use their own counter because several event kinds share one
+   * channel (DESIGN/IMPLEMENTATION §3.2).
+   */
+  publishChunk(chain: string, sequence: number, chunk: string): number {
+    const previous = this.lastSequence.get(chain) ?? 0;
+    if (sequence <= previous) return 0;
+    this.lastSequence.set(chain, sequence);
 
     const forChain = this.subscriptions.get(chain);
     if (forChain === undefined) return 0;
 
-    const chunk = formatRevisionEvent(chain, revision);
     let delivered = 0;
     for (const subscription of [...forChain]) {
       if (this.deliver(subscription, chunk)) delivered += 1;
