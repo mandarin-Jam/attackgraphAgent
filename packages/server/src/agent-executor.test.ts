@@ -164,7 +164,7 @@ describe("SVC-3 Agent runtime wiring", () => {
         mode: "multi",
         model: "fake/model",
         concurrency: { max_agents: 2, max_sandboxes: 1 },
-        sandbox: { image: "fake-sandbox:latest" },
+        sandbox: { image: "fake-sandbox:latest", browser: true },
       },
     });
 
@@ -181,6 +181,11 @@ describe("SVC-3 Agent runtime wiring", () => {
         "write_stdin",
         "read_output",
         "stop_process",
+        "browser_navigate",
+        "browser_click",
+        "browser_type",
+        "browser_content",
+        "browser_screenshot",
         "graph_add",
         "graph_status",
         "create_vulnerability_report",
