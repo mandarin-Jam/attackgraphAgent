@@ -49,6 +49,8 @@ export function formatBytes(bytes: number): string {
 export interface ReportPanelProps {
   taskId: string;
   client: ReportPanelApi;
+  /** Bumped by live `artifact.ready` events to refetch reports. */
+  refreshKey?: number;
 }
 
 interface LoadedReports {
@@ -69,7 +71,7 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-export function ReportPanel({ taskId, client }: ReportPanelProps) {
+export function ReportPanel({ taskId, client, refreshKey = 0 }: ReportPanelProps) {
   const [data, setData] = useState<LoadedReports | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [severity, setSeverity] = useState<string>("all");
@@ -77,7 +79,7 @@ export function ReportPanel({ taskId, client }: ReportPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: taskId and reloadKey intentionally retrigger the fetch
+  // biome-ignore lint/correctness/useExhaustiveDependencies: taskId, refreshKey, and reloadKey intentionally retrigger the fetch
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -96,7 +98,7 @@ export function ReportPanel({ taskId, client }: ReportPanelProps) {
     return () => {
       active = false;
     };
-  }, [client, taskId, reloadKey]);
+  }, [client, taskId, refreshKey, reloadKey]);
 
   const vulnerabilities = useMemo(
     () => (data === null ? [] : sortVulnerabilities(data.reports.vulnerabilities)),

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import type { ChainSummary } from "@attackgraph/core";
 import type { GraphNode, GraphProjection, TaskRecord } from "@attackgraph/shared";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EventSourceLike, MessageEventLike } from "../api/sse.js";
 import {
   OPEN_CHAINS_STORAGE_PREFIX,
   readOpenChains,
@@ -38,6 +39,27 @@ function projection(chain: string, nodes: GraphNode[]): GraphProjection {
 }
 
 const TASK_ID = "t-1";
+
+class FakeEventSource implements EventSourceLike {
+  readonly listeners = new Map<string, Array<(event: MessageEventLike) => void>>();
+  closed = false;
+
+  constructor(readonly url: string) {}
+
+  addEventListener(type: string, listener: (event: MessageEventLike) => void): void {
+    const existing = this.listeners.get(type) ?? [];
+    existing.push(listener);
+    this.listeners.set(type, existing);
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+
+  emit(type: string, event: MessageEventLike = { data: "" }): void {
+    for (const listener of this.listeners.get(type) ?? []) listener(event);
+  }
+}
 
 function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
@@ -231,6 +253,57 @@ describe("TaskDetail", () => {
     expect(pane.getAttribute("data-highlight")).toBe("N3");
     expect(screen.getByRole("button", { name: "画布" }).getAttribute("aria-pressed")).toBe("true");
     expect(readOpenChains(localStorage, TASK_ID)).toEqual(["sub-1"]);
+  });
+
+  it("applies live status, graph revision, and artifact events with reconnect state", async () => {
+    const sources: FakeEventSource[] = [];
+    const api = fakeApi([chain()]);
+    render(
+      <TaskDetail
+        task={task()}
+        client={api}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+        streamFactory={(url) => {
+          const source = new FakeEventSource(url);
+          sources.push(source);
+          return source;
+        }}
+      />,
+    );
+
+    await screen.findByRole("button", { name: /^主画布/ });
+    expect(sources[0]?.url).toBe("/api/tasks/t-1/stream");
+
+    act(() => {
+      sources[0]?.emit("open");
+      sources[0]?.emit("task.status", {
+        data: JSON.stringify({ id: TASK_ID, status: "paused", pauseReason: "user" }),
+      });
+    });
+    expect(await screen.findByText(/已暂停 \(user\)/)).toBeTruthy();
+    await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(2));
+
+    act(() => {
+      sources[0]?.emit("graph.revision", {
+        data: JSON.stringify({ chain: "root", revision: 9 }),
+      });
+    });
+    await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(3));
+
+    fireEvent.click(screen.getByRole("button", { name: "报告" }));
+    await waitFor(() => expect(api.reports).toHaveBeenCalledTimes(1));
+    act(() => {
+      sources[0]?.emit("artifact.ready", {
+        data: JSON.stringify({ kind: "report", path: "vulnerabilities.json" }),
+      });
+    });
+    await waitFor(() => expect(api.reports).toHaveBeenCalledTimes(2));
+
+    act(() => {
+      sources[0]?.emit("error");
+    });
+    expect(await screen.findByText(/正在重连/)).toBeTruthy();
   });
 
   it("switches to the report view", async () => {

@@ -1,16 +1,25 @@
 import type { ChainSummary } from "@attackgraph/core";
 import type { GraphProjection, TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
 import { type CanvasApi, CanvasPane } from "../canvas/CanvasPane.js";
 import { type CrossChainRef, collectChainRefs, parseCanvasRef } from "../canvas/refs.js";
 import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 
-/** UI-3/UI-5/UI-6: task detail with multi-canvas panes, overview, refs, and reports. */
+/** UI-3/UI-5/UI-6/UI-7: multi-canvas panes, overview, refs, reports, and live updates. */
 
 export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
   chains(taskId: string): Promise<ChainSummary[]>;
+  taskStreamUrl?(taskId: string): string;
 }
+
+const STREAM_LABELS: Record<TaskStreamState, string> = {
+  connecting: "实时连接中…",
+  open: "",
+  reconnecting: "实时连接中断，正在重连…",
+  stopped: "",
+};
 
 export const OPEN_CHAINS_STORAGE_PREFIX = "attackgraph:open-chains:";
 
@@ -59,11 +68,24 @@ export interface TaskDetailProps {
   client: TaskDetailApi;
   onBack: () => void;
   refreshIntervalMs?: number;
+  /** Injectable EventSource factory; when omitted the browser global is used. */
+  streamFactory?: EventSourceFactory;
 }
 
 type DetailView = "canvases" | "overview" | "reports";
 
-export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }: TaskDetailProps) {
+interface LiveTaskState {
+  status: TaskRecord["status"];
+  pauseReason?: string;
+}
+
+export function TaskDetail({
+  task,
+  client,
+  onBack,
+  refreshIntervalMs = 10_000,
+  streamFactory,
+}: TaskDetailProps) {
   const [chains, setChains] = useState<ChainSummary[]>([]);
   const [openChains, setOpenChains] = useState<string[]>(() =>
     readOpenChains(browserStorage(), task.id),
@@ -74,6 +96,12 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [liveTask, setLiveTask] = useState<LiveTaskState>({
+    status: task.status,
+    ...(task.pauseReason === undefined ? {} : { pauseReason: task.pauseReason }),
+  });
+  const [streamState, setStreamState] = useState<TaskStreamState>("connecting");
+  const [reportRefreshKey, setReportRefreshKey] = useState(0);
   const activeRef = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -105,6 +133,33 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
       clearInterval(timer);
     };
   }, [refresh, refreshIntervalMs]);
+
+  useEffect(() => {
+    if (streamFactory === undefined && typeof EventSource === "undefined") {
+      setStreamState("stopped");
+      return;
+    }
+    const stream = new TaskStatusStream(task.id, {
+      ...(client.taskStreamUrl === undefined ? {} : { streamUrl: client.taskStreamUrl(task.id) }),
+      ...(streamFactory === undefined ? {} : { eventSourceFactory: streamFactory }),
+      onStatus: (event) => {
+        setLiveTask({
+          status: event.status,
+          ...(event.pauseReason === undefined ? {} : { pauseReason: event.pauseReason }),
+        });
+        void refresh();
+      },
+      onGraphRevision: () => {
+        void refresh();
+      },
+      onArtifactReady: () => {
+        setReportRefreshKey((value) => value + 1);
+      },
+      onStateChange: setStreamState,
+    });
+    stream.start();
+    return () => stream.stop();
+  }, [client, refresh, streamFactory, task.id]);
 
   useEffect(() => {
     writeOpenChains(browserStorage(), task.id, openChains);
@@ -217,7 +272,16 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
               报告
             </button>
           </div>
-          <StatusBadge status={task.status} pauseReason={task.pauseReason} />
+          {STREAM_LABELS[streamState] !== "" && (
+            <span className={`stream-state stream-${streamState}`} role="status">
+              {STREAM_LABELS[streamState]}
+            </span>
+          )}
+          <StatusBadge
+            key={`${liveTask.status}:${liveTask.pauseReason ?? ""}`}
+            status={liveTask.status}
+            pauseReason={liveTask.pauseReason}
+          />
           <button type="button" className="button" onClick={onBack}>
             返回任务列表
           </button>
@@ -275,7 +339,7 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
           }
         >
           {view === "reports" ? (
-            <ReportPanel taskId={task.id} client={client} />
+            <ReportPanel taskId={task.id} client={client} refreshKey={reportRefreshKey} />
           ) : view === "overview" ? (
             overviewLoading ? (
               <p className="empty-hint" role="status">

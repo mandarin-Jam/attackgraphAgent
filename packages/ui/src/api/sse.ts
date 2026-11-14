@@ -1,12 +1,22 @@
 import type { TaskState } from "@attackgraph/shared";
 
-/** UI-1: minimal SSE client with controlled exponential reconnect (UI-7). */
+/** UI-1/UI-7: SSE client with controlled exponential reconnect. */
 
 export interface TaskStatusEvent {
   id: string;
   status: TaskState;
   pauseReason?: string;
   outcome?: string;
+}
+
+export interface GraphRevisionEvent {
+  chain: string;
+  revision: number;
+}
+
+export interface ArtifactReadyEvent {
+  kind: string;
+  path: string;
 }
 
 export interface MessageEventLike {
@@ -25,8 +35,12 @@ export type TaskStreamState = "connecting" | "open" | "reconnecting" | "stopped"
 
 export interface TaskStreamOptions {
   baseUrl?: string;
+  /** Absolute stream URL; overrides `baseUrl + /api/tasks/:id/stream`. */
+  streamUrl?: string;
   eventSourceFactory?: EventSourceFactory;
   onStatus: (event: TaskStatusEvent) => void;
+  onGraphRevision?: (event: GraphRevisionEvent) => void;
+  onArtifactReady?: (event: ArtifactReadyEvent) => void;
   onStateChange?: (state: TaskStreamState) => void;
   onError?: (error: unknown) => void;
   reconnectDelayMs?: number;
@@ -44,6 +58,18 @@ function isTaskStatusEvent(value: unknown): value is TaskStatusEvent {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Record<string, unknown>;
   return typeof candidate.id === "string" && typeof candidate.status === "string";
+}
+
+function isGraphRevisionEvent(value: unknown): value is GraphRevisionEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.chain === "string" && typeof candidate.revision === "number";
+}
+
+function isArtifactReadyEvent(value: unknown): value is ArtifactReadyEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.kind === "string" && typeof candidate.path === "string";
 }
 
 export class TaskStatusStream {
@@ -91,7 +117,9 @@ export class TaskStatusStream {
 
   private connect(): void {
     this.setState(this.attempts === 0 ? "connecting" : "reconnecting");
-    const url = `${this.baseUrl}/api/tasks/${encodeURIComponent(this.taskId)}/stream`;
+    const url =
+      this.options.streamUrl ??
+      `${this.baseUrl}/api/tasks/${encodeURIComponent(this.taskId)}/stream`;
     let source: EventSourceLike;
     try {
       source = this.createEventSource(url);
@@ -118,6 +146,31 @@ export class TaskStatusStream {
         this.options.onError?.(error);
       }
     });
+    source.addEventListener("graph.revision", (event) => {
+      try {
+        const parsed: unknown = JSON.parse(event.data);
+        if (!isGraphRevisionEvent(parsed)) {
+          this.options.onError?.(new Error("graph.revision 事件缺少 chain/revision"));
+          return;
+        }
+        this.options.onGraphRevision?.(parsed);
+      } catch (error) {
+        this.options.onError?.(error);
+      }
+    });
+    source.addEventListener("artifact.ready", (event) => {
+      try {
+        const parsed: unknown = JSON.parse(event.data);
+        if (!isArtifactReadyEvent(parsed)) {
+          this.options.onError?.(new Error("artifact.ready 事件缺少 kind/path"));
+          return;
+        }
+        this.options.onArtifactReady?.(parsed);
+      } catch (error) {
+        this.options.onError?.(error);
+      }
+    });
+
     source.addEventListener("error", () => {
       source.close();
       if (this.source === source) this.source = null;

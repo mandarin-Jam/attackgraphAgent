@@ -36,6 +36,8 @@ describe("TaskStatusStream", () => {
     vi.useFakeTimers();
     const sources: FakeEventSource[] = [];
     const statuses: unknown[] = [];
+    const revisions: unknown[] = [];
+    const artifacts: unknown[] = [];
     const states: TaskStreamState[] = [];
 
     const stream = new TaskStatusStream("t 1", {
@@ -45,6 +47,8 @@ describe("TaskStatusStream", () => {
         return source;
       },
       onStatus: (event) => statuses.push(event),
+      onGraphRevision: (event) => revisions.push(event),
+      onArtifactReady: (event) => artifacts.push(event),
       onStateChange: (state) => states.push(state),
       reconnectDelayMs: 100,
     });
@@ -56,8 +60,16 @@ describe("TaskStatusStream", () => {
     sources[0]?.emit("task.status", {
       data: JSON.stringify({ id: "t-1", status: "paused", pauseReason: "user" }),
     });
+    sources[0]?.emit("graph.revision", {
+      data: JSON.stringify({ chain: "root", revision: 7 }),
+    });
+    sources[0]?.emit("artifact.ready", {
+      data: JSON.stringify({ kind: "report", path: "vulnerabilities.json" }),
+    });
 
     expect(statuses).toEqual([{ id: "t-1", status: "paused", pauseReason: "user" }]);
+    expect(revisions).toEqual([{ chain: "root", revision: 7 }]);
+    expect(artifacts).toEqual([{ kind: "report", path: "vulnerabilities.json" }]);
     expect(states).toEqual(["connecting", "open"]);
 
     sources[0]?.emit("error");
@@ -71,6 +83,22 @@ describe("TaskStatusStream", () => {
     stream.stop();
     expect(sources[1]?.closed).toBe(true);
     expect(stream.currentState).toBe("stopped");
+  });
+
+  it("prefers an explicit stream URL", () => {
+    let source: FakeEventSource | undefined;
+    const stream = new TaskStatusStream("t-1", {
+      streamUrl: "http://127.0.0.1:8787/api/tasks/t-1/stream",
+      eventSourceFactory: (url) => {
+        source = new FakeEventSource(url);
+        return source;
+      },
+      onStatus: () => undefined,
+    });
+
+    stream.start();
+    expect(source?.url).toBe("http://127.0.0.1:8787/api/tasks/t-1/stream");
+    stream.stop();
   });
 
   it("backs off exponentially and stops reconnecting after stop", async () => {

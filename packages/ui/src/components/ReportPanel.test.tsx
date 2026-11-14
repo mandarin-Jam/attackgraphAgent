@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Vulnerability } from "@attackgraph/reports";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   formatBytes,
@@ -133,6 +133,16 @@ describe("ReportPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /搜索反射型 XSS/ }));
     expect(screen.getByRole("heading", { name: "搜索反射型 XSS" })).toBeTruthy();
     expect(screen.queryByText("src/auth.ts:42")).toBeNull();
+  });
+
+  it("refetches when the live refresh key changes", async () => {
+    const api = fakeApi();
+    const { rerender } = render(<ReportPanel taskId="t-1" client={api} refreshKey={0} />);
+    await screen.findByText(/发现一个严重漏洞/);
+    expect(api.reports).toHaveBeenCalledTimes(1);
+
+    rerender(<ReportPanel taskId="t-1" client={api} refreshKey={1} />);
+    await waitFor(() => expect(api.reports).toHaveBeenCalledTimes(2));
   });
 
   it("filters by severity and reports an empty result", async () => {
