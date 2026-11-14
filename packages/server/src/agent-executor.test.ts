@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskConfigFile } from "@attackgraph/shared";
+import { RunContext } from "@openai/agents";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentTaskExecutor } from "./agent-executor.js";
 import { TaskService } from "./task-service.js";
@@ -186,11 +187,62 @@ describe("SVC-3 Agent runtime wiring", () => {
         "browser_type",
         "browser_content",
         "browser_screenshot",
+        "capture_flag",
         "graph_add",
         "graph_status",
         "create_vulnerability_report",
       ]),
     );
+  });
+
+  it("captures flags through the runtime tool and persists artifacts", async () => {
+    const executor = new AgentTaskExecutor({
+      runnerFactory: (agent) => ({
+        run: async () => {
+          const capture = agent.tools.find((entry) => entry.name === "capture_flag") as
+            | { invoke: (context: RunContext, input: string) => Promise<unknown> }
+            | undefined;
+          expect(capture).toBeDefined();
+          await capture?.invoke(
+            new RunContext(),
+            JSON.stringify({
+              flag: "POCTF{runtime}",
+              source: "http://lab/flag",
+              evidence: "POCTF{runtime}",
+            }),
+          );
+          return {
+            output: "flag captured",
+            turns: 1,
+            usage: { inputTokens: 1, outputTokens: 1 },
+          };
+        },
+      }),
+    });
+    service = new TaskService({ runsRoot: root, executor });
+    await service.init();
+    const task = await service.createTask(baseConfig);
+
+    await service.resumeTask(task.id);
+    await waitFor(() => service?.getTask(task.id).status === "completed");
+
+    const flags = JSON.parse(await readFile(join(task.runDir, "flags.json"), "utf8")) as {
+      flags: Array<{ value: string; node_id: string }>;
+    };
+    expect(flags.flags).toEqual([
+      expect.objectContaining({ value: "POCTF{runtime}", node_id: "FLAG" }),
+    ]);
+
+    const graph = await service.graph(task.id, "root");
+    expect(graph.nodes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "FLAG", type: "milestone", title: "FLAG: POCTF{runtime}" }),
+      ]),
+    );
+
+    const summary = await readFile(join(task.runDir, "task_summary.md"), "utf8");
+    expect(summary).toContain("## 捕获 Flag");
+    expect(summary).toContain("POCTF{runtime}");
   });
 
   it("records a budget violation as an error outcome", async () => {

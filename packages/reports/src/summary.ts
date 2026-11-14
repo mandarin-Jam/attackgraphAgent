@@ -62,6 +62,10 @@ export interface SummaryTask {
   endedAt?: string;
 }
 
+export interface SummaryFlag {
+  value: string;
+}
+
 export interface TaskSummaryContext {
   task: SummaryTask;
   vulnerabilities: readonly Vulnerability[];
@@ -69,6 +73,7 @@ export interface TaskSummaryContext {
   testType?: TestType;
   frameworks?: readonly string[];
   generatedAt?: string;
+  flags?: readonly SummaryFlag[];
 }
 
 const SEVERITY_LABELS: Readonly<Record<Severity, string>> = {
@@ -124,11 +129,17 @@ function generateExecutiveSummary(context: TaskSummaryContext): string {
   const counts = countBySeverity(reports);
   const targets = context.task.targets.join("、");
   const paragraphs: string[] = [];
+  const flags = context.flags ?? [];
 
   if (reports.length === 0) {
     paragraphs.push(
       `本次安全评估覆盖 ${targets}。在既定测试范围内未确认可复现的安全漏洞，现有安全控制整体有效。`,
     );
+    if (flags.length > 0) {
+      paragraphs.push(
+        `本次评估共捕获 ${flags.length} 个 flag：${flags.map((flag) => flag.value).join("、")}。`,
+      );
+    }
     paragraphs.push("建议持续关注测试范围外的资产与后续变更，并在版本迭代后安排回归测试。");
     return paragraphs.join("\n\n");
   }
@@ -154,6 +165,11 @@ function generateExecutiveSummary(context: TaskSummaryContext): string {
   const themes = topThemes(reports);
   if (themes.length > 0) {
     paragraphs.push(`总体修复主题集中在 ${themes.join("、")} 等安全缺陷类别。`);
+  }
+  if (flags.length > 0) {
+    paragraphs.push(
+      `本次评估共捕获 ${flags.length} 个 flag：${flags.map((flag) => flag.value).join("、")}。`,
+    );
   }
   return paragraphs.join("\n\n");
 }
@@ -279,6 +295,7 @@ export interface TaskSummaryMeta {
   task: SummaryTask;
   generatedAt: string;
   vulnerabilityCount?: number;
+  flags?: readonly SummaryFlag[];
 }
 
 export interface RenderSummaryOptions {
@@ -315,6 +332,9 @@ export function renderTaskSummary(
   if (meta.vulnerabilityCount !== undefined) {
     lines.push(`- **确认漏洞**：${meta.vulnerabilityCount} 个`);
   }
+  if (meta.flags !== undefined && meta.flags.length > 0) {
+    lines.push(`- **捕获 Flag**：${meta.flags.length} 个`);
+  }
   if (meta.task.startedAt !== undefined && meta.task.endedAt !== undefined) {
     lines.push(`- **评估周期**：${meta.task.startedAt} 至 ${meta.task.endedAt}`);
   }
@@ -328,6 +348,13 @@ export function renderTaskSummary(
   };
   for (const key of SUMMARY_SECTION_KEYS) {
     lines.push(`## ${titles[key]}`, "", sections[key].trim(), "");
+  }
+  if (meta.flags !== undefined && meta.flags.length > 0) {
+    lines.push("## 捕获 Flag", "");
+    for (const flag of meta.flags) {
+      lines.push(`- \`${flag.value}\``);
+    }
+    lines.push("");
   }
   return `${lines.join("\n").trimEnd()}\n`;
 }
@@ -344,6 +371,7 @@ export function buildTaskSummary(
       task: context.task,
       generatedAt: context.generatedAt ?? new Date().toISOString(),
       vulnerabilityCount: context.vulnerabilities.length,
+      ...(context.flags === undefined ? {} : { flags: context.flags }),
     },
     options,
   );

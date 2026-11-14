@@ -82,6 +82,7 @@ ${RECORDING_RULES}
 - graph_link：创建 communication 节点并写跨 chain refs。
 - graph_observe：记录低层观察摘要，供显著性规则匹配。
 - graph_status：决策前读取 running、孤立节点、已有总结、refs 与 hints。
+- capture_flag：真正获取 flag 后立即调用；source 写明来源，evidence 提供可核对片段。flag 会进入 flags.json、里程碑与任务总结。
 - 沙箱工具用于实际执行；工具失败也要判断是否有记录价值。
 
 ${SUMMARY_RULES}
