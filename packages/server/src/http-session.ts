@@ -15,9 +15,8 @@ export interface TaskHttpSessionOptions {
   targets: readonly string[];
   runDir?: string;
   audit?: AuditWriter;
-  fetchImpl?: typeof fetch;
-  /** When set, network I/O runs in the sandbox instead of the host process. */
-  transport?: HttpTransport;
+  /** Network I/O always runs behind this transport (the sandbox in production). */
+  transport: HttpTransport;
   now?: () => Date;
   maxRedirects?: number;
 }
@@ -163,39 +162,6 @@ function headersToRecord(headers: Headers): Record<string, string> {
   return record;
 }
 
-async function readBounded(
-  body: ReadableStream<Uint8Array> | null,
-  maxBytes: number,
-): Promise<{ text: string; truncated: boolean }> {
-  if (body === null) return { text: "", truncated: false };
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  let truncated = false;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value === undefined) continue;
-      if (total + value.byteLength > maxBytes) {
-        const remaining = maxBytes - total;
-        if (remaining > 0) chunks.push(value.subarray(0, remaining));
-        total = maxBytes;
-        truncated = true;
-        await reader.cancel().catch(() => undefined);
-        break;
-      }
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const merged = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
-  return { text: merged.toString("utf8"), truncated };
-}
-
 export class CookieJar {
   private readonly cookies = new Map<string, StoredCookie>();
 
@@ -231,15 +197,13 @@ export class CookieJar {
 export class TaskHttpSession implements HttpToolPort {
   private readonly guard: ScopeGuard;
   private readonly cookieJar = new CookieJar();
-  private readonly fetchImpl: typeof fetch;
-  private readonly transport: HttpTransport | undefined;
+  private readonly transport: HttpTransport;
   private readonly now: () => Date;
   private readonly maxRedirects: number;
   private historyQueue: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: TaskHttpSessionOptions) {
     this.guard = new ScopeGuard(new TargetScope(options.targets), options.audit, options.now);
-    this.fetchImpl = options.fetchImpl ?? fetch;
     this.transport = options.transport;
     this.now = options.now ?? (() => new Date());
     this.maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
@@ -260,121 +224,103 @@ export class TaskHttpSession implements HttpToolPort {
     }
 
     const startedAt = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      let current = assertHttpUrl(input.url);
-      let currentMethod = method;
-      let body = input.body;
-      const headers: Record<string, string> = { ...(input.headers ?? {}) };
-      const followRedirects = input.followRedirects !== false;
+    let current = assertHttpUrl(input.url);
+    let currentMethod = method;
+    let body = input.body;
+    const headers: Record<string, string> = { ...(input.headers ?? {}) };
+    const followRedirects = input.followRedirects !== false;
 
-      for (let redirects = 0; ; redirects += 1) {
-        await this.guard.check(current.toString(), {
-          taskId: this.options.taskId,
-          action: redirects === 0 ? "http.request" : "http.redirect",
-          detail: { method: currentMethod },
+    for (let redirects = 0; ; redirects += 1) {
+      await this.guard.check(current.toString(), {
+        taskId: this.options.taskId,
+        action: redirects === 0 ? "http.request" : "http.redirect",
+        detail: { method: currentMethod },
+      });
+
+      const outgoing: Record<string, string> = { ...headers };
+      const jarCookie = this.cookieJar.header(current);
+      const explicitCookie = Object.entries(outgoing).find(
+        ([name]) => name.toLowerCase() === "cookie",
+      )?.[1];
+      const cookie = [jarCookie, explicitCookie].filter((value) => value !== undefined).join("; ");
+      if (cookie.length > 0) {
+        for (const name of Object.keys(outgoing)) {
+          if (name.toLowerCase() === "cookie") delete outgoing[name];
+        }
+        outgoing.Cookie = cookie;
+      }
+      if (body !== undefined && (currentMethod === "GET" || currentMethod === "HEAD")) {
+        body = undefined;
+      }
+
+      let response: HttpTransportResponse;
+      try {
+        response = await this.send(current.toString(), {
+          method: currentMethod,
+          headers: outgoing,
+          ...(body === undefined ? {} : { body }),
+          timeoutMs,
+          maxBytes,
         });
+      } catch (error) {
+        if (error instanceof AttackgraphError) throw error;
+        throw new AttackgraphError("AGENT_ERROR", "HTTP 请求失败", {
+          url: current.toString(),
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
 
-        const outgoing: Record<string, string> = { ...headers };
-        const jarCookie = this.cookieJar.header(current);
-        const explicitCookie = Object.entries(outgoing).find(
-          ([name]) => name.toLowerCase() === "cookie",
-        )?.[1];
-        const cookie = [jarCookie, explicitCookie]
-          .filter((value) => value !== undefined)
-          .join("; ");
-        if (cookie.length > 0) {
-          for (const name of Object.keys(outgoing)) {
-            if (name.toLowerCase() === "cookie") delete outgoing[name];
-          }
-          outgoing.Cookie = cookie;
-        }
-        if (body !== undefined && (currentMethod === "GET" || currentMethod === "HEAD")) {
-          body = undefined;
-        }
+      const responseHeaders = headersToRecord(response.headers);
+      this.cookieJar.store(response.headers.getSetCookie(), current);
 
-        let response: HttpTransportResponse;
-        try {
-          response = await this.send(current.toString(), {
-            method: currentMethod,
-            headers: outgoing,
-            ...(body === undefined ? {} : { body }),
-            timeoutMs,
-            maxBytes,
-            signal: controller.signal,
-          });
-        } catch (error) {
-          if (error instanceof AttackgraphError) throw error;
-          if (controller.signal.aborted) {
-            throw new AttackgraphError("AGENT_ERROR", `HTTP 请求超时（${timeoutMs}ms）`, {
-              url: current.toString(),
-              timeoutMs,
-            });
-          }
-          throw new AttackgraphError("AGENT_ERROR", "HTTP 请求失败", {
+      const location = response.headers.get("location");
+      const isRedirect = response.status >= 300 && response.status < 400 && location !== null;
+      if (isRedirect && followRedirects) {
+        if (redirects >= this.maxRedirects) {
+          throw new AttackgraphError("AGENT_ERROR", "HTTP 重定向次数过多", {
             url: current.toString(),
-            reason: error instanceof Error ? error.message : String(error),
+            maxRedirects: this.maxRedirects,
           });
         }
-
-        const responseHeaders = headersToRecord(response.headers);
-        this.cookieJar.store(response.headers.getSetCookie(), current);
-
-        const location = response.headers.get("location");
-        const isRedirect = response.status >= 300 && response.status < 400 && location !== null;
-        if (isRedirect && followRedirects) {
-          if (redirects >= this.maxRedirects) {
-            throw new AttackgraphError("AGENT_ERROR", "HTTP 重定向次数过多", {
-              url: current.toString(),
-              maxRedirects: this.maxRedirects,
-            });
-          }
-          const next = new URL(location, current);
-          assertHttpUrl(next.toString());
-          if (
-            response.status === 303 ||
-            ((response.status === 301 || response.status === 302) && currentMethod === "POST")
-          ) {
-            currentMethod = "GET";
-            body = undefined;
-            for (const name of Object.keys(headers)) {
-              if (
-                name.toLowerCase() === "content-type" ||
-                name.toLowerCase() === "content-length"
-              ) {
-                delete headers[name];
-              }
+        const next = new URL(location, current);
+        assertHttpUrl(next.toString());
+        if (
+          response.status === 303 ||
+          ((response.status === 301 || response.status === 302) && currentMethod === "POST")
+        ) {
+          currentMethod = "GET";
+          body = undefined;
+          for (const name of Object.keys(headers)) {
+            if (name.toLowerCase() === "content-type" || name.toLowerCase() === "content-length") {
+              delete headers[name];
             }
           }
-          current = next;
-          continue;
         }
-
-        const result: HttpToolResponse = {
-          status: response.status,
-          statusText: response.statusText,
-          finalUrl: current.toString(),
-          headers: responseHeaders,
-          body: response.body,
-          truncated: response.truncated,
-          durationMs: Date.now() - startedAt,
-        };
-        await this.recordHistory({
-          method,
-          url: input.url,
-          finalUrl: result.finalUrl,
-          status: result.status,
-          durationMs: result.durationMs,
-          requestHeaders: redactHeaders(headers),
-          responseHeaders: redactHeaders(responseHeaders),
-          bodyPreview: result.body.slice(0, HISTORY_PREVIEW_BYTES),
-          truncated: result.truncated,
-        });
-        return result;
+        current = next;
+        continue;
       }
-    } finally {
-      clearTimeout(timer);
+
+      const result: HttpToolResponse = {
+        status: response.status,
+        statusText: response.statusText,
+        finalUrl: current.toString(),
+        headers: responseHeaders,
+        body: response.body,
+        truncated: response.truncated,
+        durationMs: Date.now() - startedAt,
+      };
+      await this.recordHistory({
+        method,
+        url: input.url,
+        finalUrl: result.finalUrl,
+        status: result.status,
+        durationMs: result.durationMs,
+        requestHeaders: redactHeaders(headers),
+        responseHeaders: redactHeaders(responseHeaders),
+        bodyPreview: result.body.slice(0, HISTORY_PREVIEW_BYTES),
+        truncated: result.truncated,
+      });
+      return result;
     }
   }
 
@@ -390,37 +336,16 @@ export class TaskHttpSession implements HttpToolPort {
       body?: string;
       timeoutMs: number;
       maxBytes: number;
-      signal: AbortSignal;
     },
   ): Promise<HttpTransportResponse> {
-    if (this.transport !== undefined) {
-      return this.transport({
-        url,
-        method: init.method,
-        headers: init.headers,
-        ...(init.body === undefined ? {} : { body: init.body }),
-        timeoutMs: init.timeoutMs,
-        maxBytes: init.maxBytes,
-      });
-    }
-    // LEGACY(host-fetch): 未注入容器 transport 时回退到宿主进程发起请求，
-    // 不经过任务出口代理。等工具镜像/Tool Broker 成为唯一路径后删除本分支，
-    // 并移除 fetchImpl 选项与对应测试替身。
-    const response = await this.fetchImpl(url, {
+    return this.transport({
+      url,
       method: init.method,
       headers: init.headers,
       ...(init.body === undefined ? {} : { body: init.body }),
-      redirect: "manual",
-      signal: init.signal,
+      timeoutMs: init.timeoutMs,
+      maxBytes: init.maxBytes,
     });
-    const bounded = await readBounded(response.body, init.maxBytes);
-    return {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-      body: bounded.text,
-      truncated: bounded.truncated,
-    };
   }
 
   private recordHistory(entry: Record<string, unknown>): Promise<void> {

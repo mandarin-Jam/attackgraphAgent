@@ -4,11 +4,33 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryAuditLog } from "@attackgraph/sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { TaskHttpSession } from "./http-session.js";
+import {
+  type HttpTransportRequest,
+  type HttpTransportResponse,
+  TaskHttpSession,
+} from "./http-session.js";
 
 let server: Server;
 let root: string;
 let baseUrl: string;
+
+/** Test-only transport: the production transport is always the sandbox. */
+async function localTransport(request: HttpTransportRequest): Promise<HttpTransportResponse> {
+  const response = await fetch(request.url, {
+    method: request.method,
+    headers: request.headers,
+    ...(request.body === undefined ? {} : { body: request.body }),
+    redirect: "manual",
+  });
+  const buffer = Buffer.from(await response.arrayBuffer());
+  return {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+    body: buffer.subarray(0, request.maxBytes).toString("utf8"),
+    truncated: buffer.length > request.maxBytes,
+  };
+}
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "attackgraph-http-"));
@@ -65,6 +87,7 @@ describe("TaskHttpSession", () => {
       targets: [baseUrl],
       runDir: root,
       audit,
+      transport: localTransport,
     });
 
     const login = await session.request({
@@ -96,6 +119,7 @@ describe("TaskHttpSession", () => {
       taskId: "task-1",
       targets: [baseUrl],
       audit,
+      transport: localTransport,
     });
 
     await expect(
@@ -105,7 +129,11 @@ describe("TaskHttpSession", () => {
   });
 
   it("truncates large response bodies", async () => {
-    const session = new TaskHttpSession({ taskId: "task-1", targets: [baseUrl] });
+    const session = new TaskHttpSession({
+      taskId: "task-1",
+      targets: [baseUrl],
+      transport: localTransport,
+    });
     const response = await session.request({
       method: "GET",
       url: `${baseUrl}/large`,
@@ -171,7 +199,11 @@ describe("TaskHttpSession", () => {
   });
 
   it("rejects non-http URLs before any request", async () => {
-    const session = new TaskHttpSession({ taskId: "task-1", targets: [baseUrl] });
+    const session = new TaskHttpSession({
+      taskId: "task-1",
+      targets: [baseUrl],
+      transport: localTransport,
+    });
     await expect(
       session.request({ method: "GET", url: "file:///etc/passwd" }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });

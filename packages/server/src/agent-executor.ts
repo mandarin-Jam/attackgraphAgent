@@ -149,7 +149,7 @@ function taskPromptOptions(
     targets: task.targets,
     ...(description === undefined ? {} : { description }),
     capabilities: {
-      http: true,
+      http: shell !== undefined,
       shell: shell !== undefined,
       files: shell !== undefined,
       processes: shell !== undefined,
@@ -625,8 +625,6 @@ export class AgentTaskExecutor implements TaskExecutor {
     const configuredToolset = (
       this.options.toolsetImage ?? process.env.ATTACKGRAPH_TOOLSET_IMAGE
     )?.trim();
-    // LEGACY(host-fallback): 未配置工具镜像时仍以宿主进程执行 HTTP 与模型侧
-    // 动作工具。规范化目标是工具镜像成为必需项；届时删除该回退分支。
     const sandboxImage =
       spec?.sandbox?.image ?? (configuredToolset === "" ? undefined : configuredToolset);
     const audit =
@@ -647,22 +645,28 @@ export class AgentTaskExecutor implements TaskExecutor {
             ...(audit === undefined ? {} : { audit }),
             ...(this.quota === undefined ? {} : { quota: this.quota }),
           });
-    const http = new TaskHttpSession({
-      taskId: task.id,
-      targets: task.targets,
-      runDir,
-      ...(audit === undefined ? {} : { audit }),
-      // LEGACY(host-fetch): 没有 shell 时 TaskHttpSession 回退到宿主 fetch。
-      // 工具镜像成为必需项后，这里改为无条件注入 transport。
-      ...(shell === undefined ? {} : { transport: (input) => shell.httpRequest(input) }),
-      now,
-    });
-    const actionTools = [
-      ...createHttpTools(http),
-      ...(shell === undefined
+    // No sandbox image means no action tools at all: host-side HTTP execution
+    // was removed so every network path stays inside the task sandbox.
+    const http =
+      shell === undefined
+        ? undefined
+        : new TaskHttpSession({
+            taskId: task.id,
+            targets: task.targets,
+            runDir,
+            ...(audit === undefined ? {} : { audit }),
+            transport: (input) => shell.httpRequest(input),
+            now,
+          });
+    const actionTools =
+      shell === undefined || http === undefined
         ? []
-        : [...createShellTools(shell), ...createProcessTools(shell), ...createNetworkTools(shell)]),
-    ];
+        : [
+            ...createHttpTools(http),
+            ...createShellTools(shell),
+            ...createProcessTools(shell),
+            ...createNetworkTools(shell),
+          ];
 
     const providerBundle =
       this.options.modelProvider === undefined
@@ -754,7 +758,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     loop: SingleAgentLoop,
     reports: ReportBook,
     shell: TaskShellSession | undefined,
-    http: TaskHttpSession,
+    http: TaskHttpSession | undefined,
     now: () => Date,
   ): Promise<TaskExecutionOutcome> {
     const taskLease = this.quota?.acquireTask(request.task.id);
@@ -781,7 +785,7 @@ export class AgentTaskExecutor implements TaskExecutor {
         },
       };
     } finally {
-      await http.flush();
+      await http?.flush();
       await shell?.close();
       taskLease?.release();
     }
