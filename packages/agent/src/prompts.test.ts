@@ -63,7 +63,7 @@ describe("buildSystemPrompt", () => {
 const taskPrompt = {
   taskName: "本地 Web CTF",
   targets: ["http://127.0.0.1:8080"],
-  capabilities: { http: true, shell: true, processes: true, flagCapture: true },
+  capabilities: { http: true, shell: true, processes: true },
 };
 
 describe("buildTaskStartPrompt", () => {
@@ -72,7 +72,6 @@ describe("buildTaskStartPrompt", () => {
     expect(prompt).toContain("http_request");
     expect(prompt).toContain("run_command");
     expect(prompt).toContain("exec_command");
-    expect(prompt).toContain("capture_flag");
 
     const httpOnly = buildTaskStartPrompt({
       ...taskPrompt,
@@ -80,14 +79,13 @@ describe("buildTaskStartPrompt", () => {
     });
     expect(httpOnly).toContain("http_request");
     expect(httpOnly).not.toContain("run_command");
-    expect(httpOnly).not.toContain("capture_flag");
   });
 
   it("includes the web CTF workflow and anti-fabrication rule", () => {
     const prompt = buildTaskStartPrompt(taskPrompt);
     expect(prompt).toContain("Web CTF 工作流");
     expect(prompt).toContain("graph_status");
-    expect(prompt).toContain("不得猜测或伪造 flag");
+    expect(prompt).toContain("不得猜测或伪造结果");
     expect(prompt).toContain("graph_summary");
   });
 
@@ -105,7 +103,7 @@ describe("buildTaskStartPrompt", () => {
   it("resume prompt warns that processes and pages are recreated", () => {
     const prompt = buildTaskResumePrompt(taskPrompt);
     expect(prompt).toContain("不会保留");
-    expect(prompt).toContain("flags.json");
+    expect(prompt).toContain("事件与报告会保留");
     expect(prompt).toContain("graph_status");
     expect(prompt).toContain("不要重复已记录的步骤");
   });

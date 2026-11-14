@@ -13,7 +13,6 @@ export const TASK_RUN_FILES = Object.freeze({
   run: "run.json",
   events: "events.jsonl",
   taskSummary: "task_summary.md",
-  flagsJson: "flags.json",
   vulnerabilitiesJson: "vulnerabilities.json",
   vulnerabilitiesCsv: "vulnerabilities.csv",
   coverage: "coverage.json",
@@ -31,7 +30,6 @@ export interface TaskRunPaths {
   runJson: string;
   events: string;
   taskSummary: string;
-  flagsJson: string;
   vulnerabilitiesJson: string;
   vulnerabilitiesCsv: string;
   coverage: string;
@@ -54,7 +52,6 @@ export function taskRunPaths(runDir: string): TaskRunPaths {
     runJson: join(runDir, TASK_RUN_FILES.run),
     events: join(runDir, TASK_RUN_FILES.events),
     taskSummary: join(runDir, TASK_RUN_FILES.taskSummary),
-    flagsJson: join(runDir, TASK_RUN_FILES.flagsJson),
     vulnerabilitiesJson: join(runDir, TASK_RUN_FILES.vulnerabilitiesJson),
     vulnerabilitiesCsv: join(runDir, TASK_RUN_FILES.vulnerabilitiesCsv),
     coverage: join(runDir, TASK_RUN_FILES.coverage),
@@ -149,7 +146,6 @@ async function statArtifact(
 export async function listTaskArtifacts(runDir: string): Promise<ArtifactFile[]> {
   const specs: Array<[string, string]> = [
     ["summary", TASK_RUN_FILES.taskSummary],
-    ["flags", TASK_RUN_FILES.flagsJson],
     ["vulnerabilities", TASK_RUN_FILES.vulnerabilitiesJson],
     ["vulnerabilities_csv", TASK_RUN_FILES.vulnerabilitiesCsv],
     ["coverage", TASK_RUN_FILES.coverage],

@@ -82,7 +82,6 @@ ${RECORDING_RULES}
 - graph_link：创建 communication 节点并写跨 chain refs。
 - graph_observe：记录低层观察摘要，供显著性规则匹配。
 - graph_status：决策前读取 running、孤立节点、已有总结、refs 与 hints。
-- capture_flag：真正获取 flag 后立即调用；source 写明来源，evidence 提供可核对片段。flag 会进入 flags.json、里程碑与任务总结。
 - 沙箱工具用于实际执行；工具失败也要判断是否有记录价值。
 
 ${SUMMARY_RULES}
@@ -99,7 +98,6 @@ export interface TaskCapabilities {
   shell?: boolean;
   files?: boolean;
   processes?: boolean;
-  flagCapture?: boolean;
 }
 
 export interface TaskPromptOptions {
@@ -132,9 +130,6 @@ function capabilityLines(capabilities: TaskCapabilities): string[] {
       "- exec_command：启动持久后台进程（监听器、交互式工具），配合 read_output/write_stdin/stop_process 使用。",
     );
   }
-  if (capabilities.flagCapture === true) {
-    lines.push("- capture_flag：真正获取 flag 后立即记录，写入 flags.json 与 FLAG 里程碑。");
-  }
   return lines;
 }
 
@@ -152,11 +147,7 @@ export function buildTaskStartPrompt(options: TaskPromptOptions): string {
       "深入利用：需要监听器或长任务时使用后台进程；需要落地脚本时使用 write_file，再用 run_command 执行。",
     );
   }
-  if (capabilities.flagCapture === true) {
-    steps.push(
-      "成果：定位并验证 flag 后立即调用 capture_flag，source 写清获取位置；不得猜测或伪造 flag。",
-    );
-  }
+  steps.push("成果：确认漏洞或题目目标后，把可核对证据写入图或漏洞报告；不得猜测或伪造结果。");
   steps.push("收尾：用 graph_add/graph_update 补齐证据与边，结果明确时调用 graph_summary。");
   const playbook = steps.map((step, index) => `${index + 1}. ${step}`).join("\n");
 
@@ -178,10 +169,10 @@ export function buildTaskResumePrompt(options: TaskPromptOptions): string {
   const capabilities = options.capabilities ?? {};
   return `继续执行任务「${options.taskName}」。
 
-沙箱容器、后台进程和浏览器页面在暂停/重启后不会保留；图、报告与 flags.json 会保留。先调用 graph_status 读取已完成、未完成与已有总结，再按需重建会话，不要重复已记录的步骤。
+沙箱容器、后台进程和浏览器页面在暂停/重启后不会保留；图、事件与报告会保留。先调用 graph_status 读取已完成、未完成与已有总结，再按需重建会话，不要重复已记录的步骤。
 ${descriptionSection(options.description)}
 ## 可用动作
 ${capabilityLines(capabilities).join("\n")}
 
-任务结果明确时调用 graph_summary；已获取的 flag 不要重复 capture_flag。`;
+任务结果明确时调用 graph_summary；不要重复已记录的步骤。`;
 }

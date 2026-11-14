@@ -7,7 +7,6 @@ import {
   buildTaskResumePrompt,
   buildTaskStartPrompt,
   createCreateAgentTool,
-  createFlagTools,
   createHttpTools,
   createModelProvider,
   createProcessTools,
@@ -25,12 +24,9 @@ import {
 } from "@attackgraph/agent";
 import {
   buildTaskSummary,
-  type FlagBook,
-  loadFlagBook,
   parseVulnerabilityList,
   ReportBook,
   writeCoverageJson,
-  writeFlags,
   writeSarif,
   writeTaskSummary,
   writeVulnerabilityArtifacts,
@@ -60,7 +56,6 @@ import type {
   TaskSpec,
 } from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
-import { TaskFlagService } from "./flag-service.js";
 import { TaskHttpSession } from "./http-session.js";
 import {
   createEventGraphToolStore,
@@ -108,7 +103,6 @@ function taskPromptOptions(
       shell: shell !== undefined,
       files: shell !== undefined,
       processes: shell !== undefined,
-      flagCapture: true,
     },
   };
 }
@@ -329,7 +323,6 @@ export class AgentTaskExecutor implements TaskExecutor {
     const now = this.options.now ?? (() => new Date());
     const control = new AgentControl();
     const reports = await loadReportBook(runDir);
-    const flags = await loadFlagBook(runDir);
     const budget = new BudgetTracker(spec?.budget ?? DEFAULT_BUDGET);
 
     const audit =
@@ -374,16 +367,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       store.chain === task.chains[0]
         ? store
         : createEventGraphToolStore(events, task.chains[0] ?? "root", store.agent);
-    const flagTools = createFlagTools(
-      new TaskFlagService({
-        store: rootStore,
-        book: flags,
-        runDir,
-        taskId: task.id,
-        now,
-      }),
-    );
-    const runtimeTools = [...actionTools, ...flagTools];
+    const runtimeTools = actionTools;
 
     let coordinator: MultiAgentCoordinator | undefined;
     if (task.mode === "multi") {
@@ -443,7 +427,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       projection: projectFor(rootStore),
     });
 
-    const result = this.execute(request, loop, reports, flags, shell, http, now);
+    const result = this.execute(request, loop, reports, shell, http, now);
     return {
       result,
       pause: () => {
@@ -459,7 +443,6 @@ export class AgentTaskExecutor implements TaskExecutor {
     request: TaskExecutionRequest,
     loop: SingleAgentLoop,
     reports: ReportBook,
-    flags: FlagBook,
     shell: TaskShellSession | undefined,
     http: TaskHttpSession,
     now: () => Date,
@@ -472,7 +455,7 @@ export class AgentTaskExecutor implements TaskExecutor {
         result.status === "error" ||
         result.status === "paused"
       ) {
-        await this.persistReports(request, reports, flags, now());
+        await this.persistReports(request, reports, now());
       }
       return {
         status: result.status,
@@ -519,11 +502,9 @@ export class AgentTaskExecutor implements TaskExecutor {
   private async persistReports(
     request: TaskExecutionRequest,
     reports: ReportBook,
-    flags: FlagBook,
     generatedAt: Date,
   ): Promise<void> {
     const all = reports.all();
-    const allFlags = flags.all();
     const timestamp = generatedAt.toISOString();
     const runDir = request.task.runDir;
     await writeVulnerabilityArtifacts(runDir, all, {
@@ -536,19 +517,15 @@ export class AgentTaskExecutor implements TaskExecutor {
       generated_at: timestamp,
       entries: [],
     });
-    await writeFlags(runDir, allFlags, { taskId: request.task.id, generatedAt: timestamp });
-    const summaryFlags = allFlags.map((flag) => ({ value: flag.value }));
     const summary = buildTaskSummary({
       task: { name: request.task.name, targets: request.task.targets },
       vulnerabilities: all,
       generatedAt: timestamp,
-      flags: summaryFlags,
     });
     await writeTaskSummary(runDir, summary.sections, {
       task: { name: request.task.name, targets: request.task.targets },
       generatedAt: timestamp,
       vulnerabilityCount: all.length,
-      flags: summaryFlags,
     });
   }
 }

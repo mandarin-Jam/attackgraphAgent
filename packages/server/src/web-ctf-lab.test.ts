@@ -145,13 +145,7 @@ describe("Web CTF lab", () => {
             }),
           ) as { body: string };
           expect(ping.body).toContain(FLAG);
-
-          await invoke(agent, "capture_flag", {
-            flag: FLAG,
-            source: `${labUrl}/admin/ping`,
-            evidence: ping.body,
-          });
-          return { output: "flag captured", turns: 1, usage: { inputTokens: 1, outputTokens: 1 } };
+          return { output: "lab solved", turns: 1, usage: { inputTokens: 1, outputTokens: 1 } };
         },
       }),
     });
@@ -173,22 +167,7 @@ describe("Web CTF lab", () => {
     await service.resumeTask(task.id);
     await waitFor(() => service?.getTask(task.id).status === "completed");
 
-    const flags = JSON.parse(await readFile(join(task.runDir, "flags.json"), "utf8")) as {
-      flags: Array<{ value: string; source: string }>;
-    };
-    expect(flags.flags).toEqual([
-      expect.objectContaining({ value: FLAG, source: `${labUrl}/admin/ping` }),
-    ]);
-
     const summary = await readFile(join(task.runDir, "task_summary.md"), "utf8");
-    expect(summary).toContain("## 捕获 Flag");
-    expect(summary).toContain(FLAG);
-
-    const graph = await service.graph(task.id, "root");
-    expect(graph.nodes).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: "FLAG", type: "milestone", title: `FLAG: ${FLAG}` }),
-      ]),
-    );
+    expect(summary).toContain("安全评估报告：web-ctf-lab");
   });
 });
