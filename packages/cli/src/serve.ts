@@ -26,9 +26,9 @@ export function resolveRunsDir(cwd: string, requested?: string): string {
 /** Start the local control plane and verify it answers `/api/health`. */
 export async function startServe(options: ServeOptions): Promise<RunningServe> {
   const globalConfigPath = options.globalConfigPath ?? defaultGlobalConfigPath();
-  await loadGlobalConfig(globalConfigPath);
+  const global = await loadGlobalConfig(globalConfigPath);
 
-  const service = new TaskService({ runsRoot: options.runsDir });
+  const service = new TaskService({ runsRoot: options.runsDir, limits: global.limits });
   await service.init();
 
   let http: StartedHttpServer;

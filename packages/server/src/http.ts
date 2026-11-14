@@ -12,6 +12,12 @@ export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_PORT = 8787;
 export const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
+/** SVC-3/INT-6: the local service must never listen on a public interface. */
+export function isLoopbackHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+  return normalized === "localhost" || normalized === "::1" || normalized.startsWith("127.");
+}
+
 export interface HttpServerOptions {
   host?: string;
   port?: number;
@@ -284,6 +290,10 @@ export async function startHttpServer(
   const server = createHttpServer(service, service.hub);
   const host = options.host ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
+
+  if (!isLoopbackHost(host)) {
+    throw new AttackgraphError("VALIDATION_ERROR", "服务仅支持 loopback 地址", { host });
+  }
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

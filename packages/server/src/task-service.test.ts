@@ -1,19 +1,20 @@
 import { readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TaskConfigFile } from "@attackgraph/shared";
+import type { GlobalLimits, TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { TaskService } from "./task-service.js";
 
 let root: string;
 let id: number;
 
-function service(): TaskService {
+function service(limits?: GlobalLimits): TaskService {
   id = 0;
   return new TaskService({
     runsRoot: root,
     now: () => new Date("2026-11-14T00:00:00.000Z"),
     idFactory: () => `task-${++id}`,
+    ...(limits === undefined ? {} : { limits }),
   });
 }
 
@@ -68,6 +69,48 @@ describe("TaskService tasks", () => {
     await expect(
       tasks.createTask({ version: 1, task: { name: "", targets: [], mode: "single", model: "m" } }),
     ).rejects.toBeDefined();
+  });
+
+  it("enforces max_concurrent_tasks on create, resume, and cancel release", async () => {
+    const limits: GlobalLimits = {
+      max_concurrent_tasks: 2,
+      max_total_agents: 8,
+      max_total_sandboxes: 4,
+    };
+    const tasks = service(limits);
+    await tasks.createTask(config());
+    await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
+    await tasks.resumeTask("task-2");
+
+    await expect(tasks.createTask(config())).rejects.toMatchObject({
+      code: "CONFLICT",
+      details: { limit: 2, active: 2 },
+    });
+
+    await tasks.cancelTask("task-1");
+    await expect(tasks.createTask(config())).resolves.toMatchObject({ id: "task-3" });
+  });
+
+  it("re-checks capacity when resuming a persisted task", async () => {
+    const permissive = service();
+    await permissive.createTask(config());
+    await permissive.createTask(config());
+    await permissive.resumeTask("task-1");
+    await permissive.resumeTask("task-2");
+
+    const limited = service({
+      max_concurrent_tasks: 1,
+      max_total_agents: 8,
+      max_total_sandboxes: 4,
+    });
+    await limited.init();
+    // Startup recovery pauses both; only one may be resumed at a time.
+    await expect(limited.resumeTask("task-2")).resolves.toMatchObject({ status: "running" });
+    await expect(limited.resumeTask("task-1")).rejects.toMatchObject({
+      code: "CONFLICT",
+      details: { limit: 1, active: 1 },
+    });
   });
 
   it("deletes tasks while keeping or removing the run directory", async () => {

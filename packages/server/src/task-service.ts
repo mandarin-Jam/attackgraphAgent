@@ -11,12 +11,14 @@ import {
 import { listTaskArtifacts } from "@attackgraph/reports";
 import {
   AttackgraphError,
+  type GlobalLimits,
   type GraphProjection,
   type TaskConfigFile,
   TaskConfigFileSchema,
   type TaskRecord,
   type TaskState,
 } from "@attackgraph/shared";
+import { assertTaskCapacity } from "./admission.js";
 import { TaskEventStore } from "./event-store.js";
 import { RUN_DIRS, RUN_FILES } from "./run-dir.js";
 import { SseHub } from "./sse.js";
@@ -27,6 +29,8 @@ export interface TaskServiceOptions {
   now?: () => Date;
   idFactory?: (now: Date) => string;
   hub?: SseHub;
+  /** SVC-5: global limits; task admission uses `max_concurrent_tasks`. */
+  limits?: GlobalLimits;
 }
 
 interface TaskRuntime {
@@ -78,6 +82,7 @@ export class TaskService {
   private readonly registry: TaskRegistry;
   private readonly runtimes = new Map<string, TaskRuntime>();
   private readonly runtimePromises = new Map<string, Promise<TaskRuntime>>();
+  private readonly limits: GlobalLimits | undefined;
   private initialized = false;
 
   constructor(options: TaskServiceOptions) {
@@ -87,6 +92,7 @@ export class TaskService {
       ...(options.idFactory === undefined ? {} : { idFactory: options.idFactory }),
     });
     this.hub = options.hub ?? new SseHub();
+    this.limits = options.limits;
   }
 
   /**
@@ -130,6 +136,7 @@ export class TaskService {
 
   async createTask(config: TaskConfigFile): Promise<TaskRecord> {
     const parsed = TaskConfigFileSchema.parse(config);
+    this.assertCapacity();
     const record = await this.registry.create({
       name: parsed.task.name,
       targets: [...parsed.task.targets],
@@ -156,6 +163,7 @@ export class TaskService {
         status: current.status,
       });
     }
+    this.assertCapacity(id);
     const record = await this.registry.transition(id, "running");
     this.publishTaskStatus(record);
     return record;
@@ -259,6 +267,15 @@ export class TaskService {
   /** Current task.status SSE payload for a new subscriber. */
   taskStatusFrame(id: string): string {
     return formatTaskStatusEvent(this.getTask(id));
+  }
+
+  private assertCapacity(excludeId?: string): void {
+    if (this.limits === undefined) return;
+    assertTaskCapacity({
+      maxConcurrentTasks: this.limits.max_concurrent_tasks,
+      tasks: this.registry.list(),
+      ...(excludeId === undefined ? {} : { excludeId }),
+    });
   }
 
   private async assertChain(id: string, chain: string): Promise<void> {
