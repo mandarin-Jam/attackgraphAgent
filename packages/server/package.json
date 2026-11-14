@@ -23,6 +23,7 @@
     "@attackgraph/layout": "workspace:*",
     "@attackgraph/reports": "workspace:*",
     "@attackgraph/sandbox": "workspace:*",
-    "@attackgraph/shared": "workspace:*"
+    "@attackgraph/shared": "workspace:*",
+    "@openai/agents": "0.22.0"
   }
 }

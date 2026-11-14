@@ -1,5 +1,11 @@
 import { join, resolve } from "node:path";
-import { type StartedHttpServer, startHttpServer, TaskService } from "@attackgraph/server";
+import {
+  AgentTaskExecutor,
+  type StartedHttpServer,
+  startHttpServer,
+  type TaskExecutor,
+  TaskService,
+} from "@attackgraph/server";
 import { ApiClient, DEFAULT_SERVER_URL } from "./client.js";
 import { defaultGlobalConfigPath, loadGlobalConfig } from "./config.js";
 
@@ -9,6 +15,8 @@ export interface ServeOptions {
   runsDir: string;
   globalConfigPath?: string;
   cwd?: string;
+  /** Test seam; defaults to the real Agent runtime. */
+  executor?: TaskExecutor | null;
 }
 
 export interface RunningServe {
@@ -28,7 +36,13 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
   const globalConfigPath = options.globalConfigPath ?? defaultGlobalConfigPath();
   const global = await loadGlobalConfig(globalConfigPath);
 
-  const service = new TaskService({ runsRoot: options.runsDir, limits: global.limits });
+  const executor =
+    options.executor === null ? undefined : (options.executor ?? new AgentTaskExecutor());
+  const service = new TaskService({
+    runsRoot: options.runsDir,
+    limits: global.limits,
+    ...(executor === undefined ? {} : { executor }),
+  });
   await service.init();
 
   let http: StartedHttpServer;

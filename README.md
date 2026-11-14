@@ -68,6 +68,8 @@ node packages/cli/dist/main.js serve --port 8787 --runs-dir ./runs
 node packages/cli/dist/main.js task create --config ./attackgraph-task.yaml --yes
 ```
 
+`serve` 内置 Agent 运行时：任务创建后调用 `POST /api/tasks/:id/resume` 即启动单/多 Agent 循环。模型通过 `OPENAI_API_KEY`（可选 `OPENAI_BASE_URL` / `ATTACKGRAPH_MODEL_BASE_URL`）配置；`task.model` 支持 `openai/<model>` 与 `openai-compatible/<model>`。配置了 `task.sandbox.image` 时，Agent 额外获得在隔离容器内执行 `run_command` 的能力。
+
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
 
 ```bash
@@ -135,7 +137,9 @@ pnpm test:docker  # 可选：本机 Docker 沙箱集成测试（需要 alpine �
 ```text
 runs/<task-id>/
   run.json                 # 任务记录与状态
+  task-spec.json           # 创建时的任务配置（预算/并发/沙箱）
   events.jsonl             # 追加式事件日志（所有画布）
+  audit.jsonl              # 沙箱与范围判定审计（使用沙箱时）
   task_summary.md          # 四段式任务总结
   vulnerabilities.json     # 漏洞列表
   vulnerabilities.csv
@@ -147,4 +151,4 @@ runs/<task-id>/
 
 ## 状态
 
-M1–M9 已完成：核心图、布局、服务、单/多 Agent、报告、UI、集成与安全加固均已落地；`pnpm test`、`pnpm test:e2e` 与可选的 Docker 集成测试共同作为发布门禁。
+M1–M9 已完成：核心图、布局、服务、单/多 Agent、报告、UI、集成与安全加固均已落地。服务端 `TaskService` 通过 `TaskExecutor` 直接驱动 Agent 运行时（暂停/恢复/取消、预算、沙箱命令与报告落盘），`pnpm test`、`pnpm test:e2e` 与可选的 Docker 集成测试共同作为发布门禁。

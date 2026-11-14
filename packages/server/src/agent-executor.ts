@@ -1,0 +1,347 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  AgentControl,
+  type AgentRunPort,
+  BudgetTracker,
+  createCreateAgentTool,
+  createModelProvider,
+  createShellTools,
+  createTaskAgent,
+  DEFAULT_RESUME_PROMPT,
+  LoopSubAgentExecutor,
+  MultiAgentCoordinator,
+  parseModelRef,
+  SdkAgentRunner,
+  type ShellToolPort,
+  SingleAgentLoop,
+} from "@attackgraph/agent";
+import {
+  buildTaskSummary,
+  parseVulnerabilityList,
+  ReportBook,
+  writeCoverageJson,
+  writeSarif,
+  writeTaskSummary,
+  writeVulnerabilityArtifacts,
+} from "@attackgraph/reports";
+import {
+  AuditLog,
+  createDockerPort,
+  type DockerPort,
+  networkPolicyFor,
+  SandboxManager,
+  ShellRunner,
+  TargetScope,
+} from "@attackgraph/sandbox";
+import type { Budget, GraphProjection, TaskRecord, TaskSpec } from "@attackgraph/shared";
+import type { Agent, ModelProvider } from "@openai/agents";
+import {
+  createEventGraphToolStore,
+  type TaskExecutionControl,
+  type TaskExecutionOutcome,
+  type TaskExecutionRequest,
+  type TaskExecutor,
+} from "./task-executor.js";
+
+/**
+ * SVC-3 runtime adapter: starts AGT-5/AGT-6 loops for a task, persists the
+ * four report artifacts at terminal states, and exposes cooperative pause and
+ * cancel. Model access stays behind `runnerFactory`, so tests need no network.
+ */
+
+export const DEFAULT_BUDGET: Budget = { max_usd: 20, max_turns: 200 };
+const DEFAULT_MAX_AGENTS = 4;
+
+export interface AgentTaskExecutorOptions {
+  /** Optional model provider override; otherwise built from `task.model`. */
+  modelProvider?: ModelProvider;
+  /** Fake run port injection for tests. */
+  runnerFactory?: (agent: Agent, request: TaskExecutionRequest) => AgentRunPort;
+  /** Docker port override; defaults to the real daemon on first command. */
+  docker?: DockerPort;
+  /** Audit sink; defaults to `runs/<task>/audit.jsonl` when a sandbox is used. */
+  auditFor?: (request: TaskExecutionRequest) => AuditLog | undefined;
+  language?: string;
+  now?: () => Date;
+}
+
+function initialPrompt(task: TaskRecord): string {
+  const targets = task.targets.map((target) => `- ${target}`).join("\n");
+  return `开始执行任务「${task.name}」。
+目标：
+${targets}
+
+先调用 graph_status 读取当前图上下文，然后在授权范围内执行测试。每完成一个动作立即用图工具记录；结果明确时调用 graph_summary。`;
+}
+
+function projectFor(store: { projection: () => GraphProjection }): () => GraphProjection {
+  return () => store.projection();
+}
+
+async function loadReportBook(runDir: string): Promise<ReportBook> {
+  try {
+    const parsed: unknown = JSON.parse(
+      await readFile(join(runDir, "vulnerabilities.json"), "utf8"),
+    );
+    return new ReportBook(parseVulnerabilityList(parsed).vulnerabilities);
+  } catch {
+    return new ReportBook();
+  }
+}
+
+/** Lazily created task sandbox; Docker is contacted only on first command. */
+class TaskShellSession implements ShellToolPort {
+  private readonly manager: SandboxManager;
+  private readonly runner: ShellRunner;
+  private readonly audit: AuditLog | undefined;
+  private containerId: string | undefined;
+  private opening: Promise<string> | undefined;
+
+  constructor(
+    private readonly options: {
+      task: TaskRecord;
+      spec: TaskSpec;
+      docker: DockerPort;
+      audit?: AuditLog;
+    },
+  ) {
+    this.manager = new SandboxManager({
+      docker: options.docker,
+      defaultImage: options.spec.sandbox?.image,
+      ...(options.spec.sandbox?.resources === undefined
+        ? {}
+        : { resources: options.spec.sandbox.resources }),
+      networkPolicy: networkPolicyFor(new TargetScope(options.task.targets), "bridge"),
+    });
+    this.runner = new ShellRunner(options.docker);
+    this.audit = options.audit;
+  }
+
+  async run(input: { command: string; workingDir?: string; timeoutMs?: number }): Promise<{
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+    truncated: boolean;
+    durationMs: number;
+  }> {
+    const containerId = await this.ensure();
+    await this.audit?.record({
+      ts: new Date().toISOString(),
+      taskId: this.options.task.id,
+      action: "shell.exec",
+      target: input.command.slice(0, 200),
+      outcome: "allowed",
+      detail: {
+        ...(input.workingDir === undefined ? {} : { workingDir: input.workingDir }),
+        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+      },
+    });
+    return this.runner.run({
+      containerId,
+      command: input.command,
+      ...(input.workingDir === undefined ? {} : { workingDir: input.workingDir }),
+      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+    });
+  }
+
+  async close(): Promise<void> {
+    if (this.containerId !== undefined) {
+      await this.manager.destroy(this.containerId).catch(() => undefined);
+      this.containerId = undefined;
+    }
+  }
+
+  private ensure(): Promise<string> {
+    if (this.containerId !== undefined) return Promise.resolve(this.containerId);
+    if (this.opening !== undefined) return this.opening;
+    this.opening = this.open();
+    return this.opening;
+  }
+
+  private async open(): Promise<string> {
+    await this.manager.ensureAvailable();
+    const sandbox = await this.manager.create({
+      taskId: this.options.task.id,
+      command: ["sleep", "infinity"],
+      ...(this.options.spec.sandbox?.resources === undefined
+        ? {}
+        : { resources: this.options.spec.sandbox.resources }),
+    });
+    await this.manager.start(sandbox.id);
+    this.containerId = sandbox.id;
+    return sandbox.id;
+  }
+}
+
+export class AgentTaskExecutor implements TaskExecutor {
+  constructor(private readonly options: AgentTaskExecutorOptions = {}) {}
+
+  async start(request: TaskExecutionRequest): Promise<TaskExecutionControl> {
+    const { task, spec, events, store } = request;
+    const runDir = task.runDir;
+    const now = this.options.now ?? (() => new Date());
+    const control = new AgentControl();
+    const reports = await loadReportBook(runDir);
+    const budget = new BudgetTracker(spec?.budget ?? DEFAULT_BUDGET);
+
+    const audit =
+      this.options.auditFor?.(request) ??
+      (spec?.sandbox?.image === undefined
+        ? undefined
+        : new AuditLog({
+            path: join(runDir, "audit.jsonl"),
+          }));
+    const shell =
+      spec?.sandbox?.image === undefined
+        ? undefined
+        : new TaskShellSession({
+            task,
+            spec,
+            docker: this.options.docker ?? createDockerPort(),
+            ...(audit === undefined ? {} : { audit }),
+          });
+    const actionTools = shell === undefined ? [] : createShellTools(shell);
+
+    const providerBundle =
+      this.options.modelProvider === undefined
+        ? this.options.runnerFactory === undefined
+          ? createModelProvider(task.model)
+          : undefined
+        : { provider: this.options.modelProvider, modelName: parseModelRef(task.model).model };
+    const modelName = providerBundle?.modelName ?? parseModelRef(task.model).model;
+    const resolved = providerBundle?.provider;
+
+    const rootStore =
+      store.chain === task.chains[0]
+        ? store
+        : createEventGraphToolStore(events, task.chains[0] ?? "root", store.agent);
+
+    let coordinator: MultiAgentCoordinator | undefined;
+    if (task.mode === "multi") {
+      const storeFor = (context: { chain: string; agent: string }) =>
+        createEventGraphToolStore(events, context.chain, context.agent);
+      coordinator = new MultiAgentCoordinator({
+        parentStore: rootStore,
+        executor: new LoopSubAgentExecutor({
+          task: {
+            targets: task.targets,
+            mode: task.mode,
+            ...(this.options.language === undefined ? {} : { language: this.options.language }),
+          },
+          model: modelName,
+          storeFor,
+          budgetFor: () => new BudgetTracker(spec?.budget ?? DEFAULT_BUDGET),
+          ...(resolved === undefined ? {} : { modelProvider: resolved }),
+          reports,
+          control,
+          ...(actionTools.length === 0 ? {} : { extraTools: actionTools }),
+        }),
+        maxAgents: spec?.concurrency?.max_agents ?? DEFAULT_MAX_AGENTS,
+        signal: control.signal,
+        now,
+      });
+    }
+
+    const extraTools = [
+      ...actionTools,
+      ...(coordinator === undefined ? [] : [createCreateAgentTool(coordinator)]),
+    ];
+    const agent = createTaskAgent({
+      name: task.name,
+      chain: rootStore.chain,
+      targets: task.targets,
+      mode: task.mode,
+      model: modelName,
+      store: rootStore,
+      reports,
+      ...(this.options.language === undefined ? {} : { language: this.options.language }),
+      ...(extraTools.length === 0 ? {} : { extraTools }),
+    });
+    const runner =
+      this.options.runnerFactory?.(agent, request) ??
+      new SdkAgentRunner(agent, resolved === undefined ? {} : { modelProvider: resolved });
+    const loop = new SingleAgentLoop({
+      runner,
+      budget,
+      prompt: request.resume === true ? DEFAULT_RESUME_PROMPT : initialPrompt(task),
+      control,
+      projection: projectFor(rootStore),
+    });
+
+    const result = this.execute(request, loop, reports, shell, now);
+    return {
+      result,
+      pause: () => {
+        loop.requestPause();
+      },
+      cancel: (reason?: string) => {
+        loop.requestCancel(reason);
+      },
+    };
+  }
+
+  private async execute(
+    request: TaskExecutionRequest,
+    loop: SingleAgentLoop,
+    reports: ReportBook,
+    shell: TaskShellSession | undefined,
+    now: () => Date,
+  ): Promise<TaskExecutionOutcome> {
+    try {
+      const result = await loop.start();
+      if (
+        result.status === "completed" ||
+        result.status === "error" ||
+        result.status === "paused"
+      ) {
+        await this.persistReports(request, reports, now());
+      }
+      return {
+        status: result.status,
+        ...(result.output === undefined ? {} : { output: result.output }),
+        ...(result.error === undefined ? {} : { error: result.error }),
+      };
+    } catch (error) {
+      return {
+        status: "error",
+        error: {
+          code: "AGENT_ERROR",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      };
+    } finally {
+      await shell?.close();
+    }
+  }
+
+  private async persistReports(
+    request: TaskExecutionRequest,
+    reports: ReportBook,
+    generatedAt: Date,
+  ): Promise<void> {
+    const all = reports.all();
+    const timestamp = generatedAt.toISOString();
+    const runDir = request.task.runDir;
+    await writeVulnerabilityArtifacts(runDir, all, {
+      taskId: request.task.id,
+      generatedAt: timestamp,
+    });
+    await writeSarif(runDir, all);
+    await writeCoverageJson(runDir, {
+      task_id: request.task.id,
+      generated_at: timestamp,
+      entries: [],
+    });
+    const summary = buildTaskSummary({
+      task: { name: request.task.name, targets: request.task.targets },
+      vulnerabilities: all,
+      generatedAt: timestamp,
+    });
+    await writeTaskSummary(runDir, summary.sections, {
+      task: { name: request.task.name, targets: request.task.targets },
+      generatedAt: timestamp,
+      vulnerabilityCount: all.length,
+    });
+  }
+}

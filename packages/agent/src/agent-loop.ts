@@ -3,6 +3,7 @@ import { AttackgraphError, type GraphProjection, type TaskMode } from "@attackgr
 import {
   Agent,
   type CallModelInputFilter,
+  type FunctionTool,
   type ModelInputData,
   type ModelProvider,
   Runner,
@@ -439,6 +440,8 @@ export interface CreateTaskAgentOptions {
   /** When set, the agent can archive, list, and read vulnerability reports. */
   reports?: ReportStore;
   language?: string;
+  /** Extra action tools (shell, browser) attached by the runtime. */
+  extraTools?: readonly FunctionTool[];
 }
 
 /** AGT-5: assemble the single agent with graph tools and the shared prompt. */
@@ -457,6 +460,7 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
     tools: [
       ...createGraphTools(options.store),
       ...(options.reports === undefined ? [] : createReportTools(options.reports)),
+      ...(options.extraTools ?? []),
     ],
   });
 }

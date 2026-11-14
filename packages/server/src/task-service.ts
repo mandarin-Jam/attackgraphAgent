@@ -8,7 +8,7 @@ import {
   layoutIncremental,
   renderSvg,
 } from "@attackgraph/layout";
-import { listTaskArtifacts } from "@attackgraph/reports";
+import { listTaskArtifacts, writeJsonAtomic } from "@attackgraph/reports";
 import {
   AttackgraphError,
   type GlobalLimits,
@@ -16,13 +16,23 @@ import {
   type TaskConfigFile,
   TaskConfigFileSchema,
   type TaskRecord,
+  type TaskSpec,
+  TaskSpecSchema,
   type TaskState,
 } from "@attackgraph/shared";
 import { assertTaskCapacity } from "./admission.js";
 import { TaskEventStore } from "./event-store.js";
 import { RUN_DIRS, RUN_FILES } from "./run-dir.js";
 import { SseHub } from "./sse.js";
+import {
+  createEventGraphToolStore,
+  type TaskExecutionControl,
+  type TaskExecutionOutcome,
+  type TaskExecutor,
+} from "./task-executor.js";
 import { TaskRegistry } from "./task-registry.js";
+
+const TASK_SPEC_FILE = "task-spec.json";
 
 export interface TaskServiceOptions {
   runsRoot: string;
@@ -31,12 +41,19 @@ export interface TaskServiceOptions {
   hub?: SseHub;
   /** SVC-5: global limits; task admission uses `max_concurrent_tasks`. */
   limits?: GlobalLimits;
+  /** SVC-3 / AGT-5: starts the Agent runtime on resume. */
+  executor?: TaskExecutor;
 }
 
 interface TaskRuntime {
   events: TaskEventStore;
   cache: FileLayoutCache;
   streamSeq: number;
+}
+
+interface ActiveExecution {
+  control: TaskExecutionControl;
+  settled: Promise<void>;
 }
 
 export interface ArtifactEntry {
@@ -82,8 +99,12 @@ export class TaskService {
   private readonly registry: TaskRegistry;
   private readonly runtimes = new Map<string, TaskRuntime>();
   private readonly runtimePromises = new Map<string, Promise<TaskRuntime>>();
+  private readonly executions = new Map<string, ActiveExecution>();
+  private readonly specs = new Map<string, TaskSpec>();
   private readonly limits: GlobalLimits | undefined;
+  private readonly executor: TaskExecutor | undefined;
   private initialized = false;
+  private shuttingDown = false;
 
   constructor(options: TaskServiceOptions) {
     this.registry = new TaskRegistry({
@@ -93,6 +114,7 @@ export class TaskService {
     });
     this.hub = options.hub ?? new SseHub();
     this.limits = options.limits;
+    this.executor = options.executor;
   }
 
   /**
@@ -114,12 +136,19 @@ export class TaskService {
    * `init()` starts from a consistent state, then close SSE clients.
    */
   async stop(): Promise<void> {
+    this.shuttingDown = true;
+    const active = [...this.executions.values()];
+    for (const execution of active) execution.control.cancel("shutdown");
+    await Promise.allSettled(active.map((execution) => execution.settled));
+    this.executions.clear();
+
     for (const record of this.registry.list()) {
       if (record.status !== "running") continue;
       await this.registry.transition(record.id, "paused", { pauseReason: "restart" });
     }
     this.hub.closeAll();
     this.initialized = false;
+    this.shuttingDown = false;
   }
 
   listTasks(): TaskRecord[] {
@@ -145,17 +174,26 @@ export class TaskService {
     });
 
     await this.runtimeFor(record);
+    this.specs.set(record.id, parsed.task);
+    await writeJsonAtomic(join(record.runDir, TASK_SPEC_FILE), parsed.task);
     this.publishTaskStatus(record);
     return record;
   }
 
   async pauseTask(id: string): Promise<TaskRecord> {
+    const execution = this.executions.get(id);
     const record = await this.registry.transition(id, "paused", { pauseReason: "user" });
     this.publishTaskStatus(record);
+    execution?.control.pause();
     return record;
   }
 
   async resumeTask(id: string): Promise<TaskRecord> {
+    // A paused loop may still be finishing its current model call. Wait for
+    // its checkpoint before starting a second loop over the same event log.
+    const active = this.executions.get(id);
+    if (active !== undefined) await active.settled;
+
     const current = this.getTask(id);
     if (current.status !== "pending" && current.status !== "paused") {
       throw new AttackgraphError("INVALID_STATE", "task cannot be resumed", {
@@ -166,20 +204,122 @@ export class TaskService {
     this.assertCapacity(id);
     const record = await this.registry.transition(id, "running");
     this.publishTaskStatus(record);
-    return record;
+    await this.launch(record, current.status === "paused");
+    return this.getTask(id);
   }
 
   async cancelTask(id: string): Promise<TaskRecord> {
+    const execution = this.executions.get(id);
     const record = await this.registry.transition(id, "cancelled");
     this.publishTaskStatus(record);
+    execution?.control.cancel("user");
     return record;
   }
 
   async deleteTask(id: string, options: { deleteRun?: boolean } = {}): Promise<void> {
     this.getTask(id);
+    const execution = this.executions.get(id);
+    if (execution !== undefined) {
+      execution.control.cancel("delete");
+      await execution.settled;
+    }
     await this.registry.delete(id, options);
     this.runtimes.delete(id);
     this.runtimePromises.delete(id);
+    this.specs.delete(id);
+    this.executions.delete(id);
+  }
+
+  /** True while an executor loop is attached to the task. */
+  isExecuting(id: string): boolean {
+    return this.executions.has(id);
+  }
+
+  /** SVC-3: start the Agent runtime for a running task. */
+  private async launch(record: TaskRecord, resume: boolean): Promise<void> {
+    if (this.executor === undefined) return;
+    const runtime = await this.runtimeFor(record);
+    const store = createEventGraphToolStore(
+      runtime.events,
+      record.chains[0] ?? "root",
+      "attackgraph",
+    );
+    const spec = await this.specFor(record);
+
+    let control: TaskExecutionControl;
+    try {
+      control = await this.executor.start({
+        task: record,
+        ...(spec === undefined ? {} : { spec }),
+        events: runtime.events,
+        store,
+        ...(resume ? { resume: true } : {}),
+      });
+    } catch (error) {
+      await this.finishExecution(record.id, {
+        status: "error",
+        error: {
+          code: "AGENT_ERROR",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      });
+      return;
+    }
+
+    const settled = control.result
+      .then((outcome) => this.finishExecution(record.id, outcome))
+      .catch((error: unknown) =>
+        this.finishExecution(record.id, {
+          status: "error",
+          error: {
+            code: "AGENT_ERROR",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        }),
+      )
+      .finally(() => {
+        this.executions.delete(record.id);
+      });
+    this.executions.set(record.id, { control, settled });
+  }
+
+  /** Map one loop outcome onto the persisted task state machine. */
+  private async finishExecution(id: string, outcome: TaskExecutionOutcome): Promise<void> {
+    const record = this.registry.get(id);
+    if (record === undefined || this.shuttingDown) return;
+
+    try {
+      let next: TaskRecord | undefined;
+      if (outcome.status === "completed" && record.status === "running") {
+        next = await this.registry.transition(id, "completed", { outcome: "success" });
+      } else if (outcome.status === "error" && record.status === "running") {
+        next = await this.registry.transition(id, "completed", {
+          outcome: "error",
+          ...(outcome.error === undefined ? {} : { errorSummary: outcome.error.message }),
+        });
+      } else if (outcome.status === "cancelled" && record.status !== "cancelled") {
+        next = await this.registry.transition(id, "cancelled");
+      } else if (outcome.status === "paused" && record.status === "running") {
+        next = await this.registry.transition(id, "paused", { pauseReason: "user" });
+      }
+      if (next !== undefined) this.publishTaskStatus(next);
+    } catch {
+      // A concurrent explicit transition already persisted the terminal state.
+    }
+  }
+
+  private async specFor(record: TaskRecord): Promise<TaskSpec | undefined> {
+    const cached = this.specs.get(record.id);
+    if (cached !== undefined) return cached;
+    try {
+      const raw: unknown = JSON.parse(await readFile(join(record.runDir, TASK_SPEC_FILE), "utf8"));
+      const parsed = TaskSpecSchema.safeParse(raw);
+      if (!parsed.success) return undefined;
+      this.specs.set(record.id, parsed.data);
+      return parsed.data;
+    } catch {
+      return undefined;
+    }
   }
 
   async eventStore(id: string): Promise<TaskEventStore> {

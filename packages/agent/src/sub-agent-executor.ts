@@ -1,6 +1,6 @@
 import type { ReportStore } from "@attackgraph/reports";
 import type { TaskMode } from "@attackgraph/shared";
-import type { ModelProvider } from "@openai/agents";
+import type { FunctionTool, ModelProvider } from "@openai/agents";
 import {
   type AgentControl,
   createTaskAgent,
@@ -28,6 +28,8 @@ export interface LoopSubAgentExecutorOptions {
   reports?: ReportStore;
   /** Optional parent control; cancellation propagates through the signal. */
   control?: AgentControl;
+  /** Action tools shared with subagents (shell, browser). */
+  extraTools?: readonly FunctionTool[];
 }
 
 /**
@@ -48,6 +50,7 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
       store,
       ...(this.options.reports === undefined ? {} : { reports: this.options.reports }),
       ...(this.options.task.language === undefined ? {} : { language: this.options.task.language }),
+      ...(this.options.extraTools === undefined ? {} : { extraTools: this.options.extraTools }),
     });
     const runner = new SdkAgentRunner(agent, {
       ...(this.options.modelProvider === undefined
