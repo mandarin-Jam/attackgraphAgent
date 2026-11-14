@@ -21,11 +21,14 @@ export interface GraphNodeData extends Record<string, unknown> {
   node: GraphNode;
   onOpenRef?: (ref: string) => void;
   highlighted?: boolean;
+  /** Filters highlight matches instead of hiding non-matches. */
+  dimmed?: boolean;
 }
 
 export interface RoutedEdgeData extends Record<string, unknown> {
   edge: GraphEdge;
   sections: LayoutEdgeSection[];
+  dimmed?: boolean;
 }
 
 export interface FlowNode {
@@ -51,8 +54,15 @@ export interface FlowEdge {
 export interface FlowGraph {
   nodes: FlowNode[];
   edges: FlowEdge[];
+  /** Nodes present in the layout (all non-archived nodes). */
   totalNodes: number;
   totalEdges: number;
+  /** Nodes matching the active filters; equals totalNodes when no filter is active. */
+  matchedNodes: number;
+}
+
+export function filtersActive(filters: CanvasFilters): boolean {
+  return filters.search.trim() !== "" || filters.status !== "all" || filters.type !== "all";
 }
 
 function searchableText(node: GraphNode): string {
@@ -78,14 +88,20 @@ export function buildFlowGraph(
 ): FlowGraph {
   const boxes = new Map(layout.nodes.map((box) => [box.id, box]));
   const candidates = projection.nodes.filter((node) => !node.archived && boxes.has(node.id));
-  const visible = candidates.filter((node) => matchesFilters(node, filters));
-  const visibleIds = new Set(visible.map((node) => node.id));
+  const candidateIds = new Set(candidates.map((node) => node.id));
+  const active = filtersActive(filters);
+  const matchedIds = new Set(
+    candidates.filter((node) => matchesFilters(node, filters)).map((node) => node.id),
+  );
+  const edges = projection.edges.filter(
+    (edge) => candidateIds.has(edge.from) && candidateIds.has(edge.to),
+  );
   const sections = new Map(
     layout.edges.map((route) => [`${route.from}\u0000${route.to}`, route.sections]),
   );
 
   return {
-    nodes: visible.map((node) => {
+    nodes: candidates.map((node) => {
       const box = boxes.get(node.id);
       if (box === undefined) throw new Error(`layout box missing for ${node.id}`);
       return {
@@ -96,23 +112,23 @@ export function buildFlowGraph(
         height: box.height,
         draggable: false,
         selectable: true,
-        data: { node },
+        data: { node, dimmed: active && !matchedIds.has(node.id) },
       };
     }),
-    edges: projection.edges
-      .filter((edge) => visibleIds.has(edge.from) && visibleIds.has(edge.to))
-      .map((edge) => ({
-        id: `${edge.from}->${edge.to}:${edge.label}`,
-        type: "routedEdge",
-        source: edge.from,
-        target: edge.to,
-        selectable: false,
-        data: {
-          edge,
-          sections: sections.get(`${edge.from}\u0000${edge.to}`) ?? [],
-        },
-      })),
+    edges: edges.map((edge) => ({
+      id: `${edge.from}->${edge.to}:${edge.label}`,
+      type: "routedEdge",
+      source: edge.from,
+      target: edge.to,
+      selectable: false,
+      data: {
+        edge,
+        sections: sections.get(`${edge.from}\u0000${edge.to}`) ?? [],
+        dimmed: active && (!matchedIds.has(edge.from) || !matchedIds.has(edge.to)),
+      },
+    })),
     totalNodes: candidates.length,
-    totalEdges: projection.edges.length,
+    totalEdges: edges.length,
+    matchedNodes: active ? matchedIds.size : candidates.length,
   };
 }

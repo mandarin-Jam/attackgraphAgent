@@ -610,7 +610,8 @@ body {
   font-size: 12px;
   transition:
     border-color 200ms ease,
-    box-shadow 200ms ease;
+    box-shadow 200ms ease,
+    opacity 200ms ease;
 }
 
 .graph-node-selected {
@@ -729,6 +730,14 @@ body {
 
 .graph-node-highlighted {
   box-shadow: 0 0 0 3px rgba(77, 163, 255, 0.65);
+}
+
+.graph-node-dimmed {
+  opacity: 0.25;
+}
+
+.edge-label-dimmed {
+  opacity: 0.25;
 }
 
 .view-toggle {

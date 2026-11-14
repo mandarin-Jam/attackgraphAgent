@@ -79,6 +79,12 @@ interface LiveTaskState {
   pauseReason?: string;
 }
 
+interface RefReturnState {
+  view: DetailView;
+  openChains: string[];
+  highlight: Record<string, string>;
+}
+
 export function TaskDetail({
   task,
   client,
@@ -92,6 +98,7 @@ export function TaskDetail({
   );
   const [view, setView] = useState<DetailView>("canvases");
   const [highlight, setHighlight] = useState<Record<string, string>>({});
+  const [refStack, setRefStack] = useState<RefReturnState[]>([]);
   const [overviewRefs, setOverviewRefs] = useState<CrossChainRef[]>([]);
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -220,6 +227,10 @@ export function TaskDetail({
         return;
       }
       setError(null);
+      setRefStack((current) => [
+        ...current.slice(-9),
+        { view, openChains: [...openChains], highlight: { ...highlight } },
+      ]);
       setOpenChains((current) =>
         current.includes(parsed.chain) ? current : [...current, parsed.chain],
       );
@@ -231,8 +242,17 @@ export function TaskDetail({
       });
       setView("canvases");
     },
-    [chains],
+    [chains, view, openChains, highlight],
   );
+
+  const goBack = useCallback(() => {
+    const previous = refStack[refStack.length - 1];
+    if (previous === undefined) return;
+    setView(previous.view);
+    setOpenChains(previous.openChains);
+    setHighlight(previous.highlight);
+    setRefStack((current) => current.slice(0, -1));
+  }, [refStack]);
 
   const openSummaries = openChains
     .map((name) => chains.find((chain) => chain.chain === name))
@@ -272,6 +292,16 @@ export function TaskDetail({
               报告
             </button>
           </div>
+          {refStack.length > 0 && (
+            <button
+              type="button"
+              className="button button-small"
+              onClick={goBack}
+              title="回到跳转前的画布视图"
+            >
+              ← 返回上一画布
+            </button>
+          )}
           {STREAM_LABELS[streamState] !== "" && (
             <span className={`stream-state stream-${streamState}`} role="status">
               {STREAM_LABELS[streamState]}

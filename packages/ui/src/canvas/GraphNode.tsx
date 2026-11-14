@@ -21,12 +21,13 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
   };
 
   const highlightClass = data.highlighted === true ? " graph-node-highlighted" : "";
+  const dimmedClass = data.dimmed === true && data.highlighted !== true ? " graph-node-dimmed" : "";
 
   return (
     <div
       className={`graph-node graph-node-${node.status}${
         selected ? " graph-node-selected" : ""
-      }${highlightClass}`}
+      }${highlightClass}${dimmedClass}`}
       style={{ borderColor: selected || data.highlighted ? "#ffffff" : "#2a3140" }}
     >
       <Handle type="target" position={Position.Left} className="flow-handle-hidden" />

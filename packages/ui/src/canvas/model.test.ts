@@ -1,7 +1,13 @@
 import type { LayoutResult } from "@attackgraph/layout";
 import type { GraphNode, GraphProjection } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
-import { buildFlowGraph, EMPTY_FILTERS, matchesFilters, truncateEdgeLabel } from "./model.js";
+import {
+  buildFlowGraph,
+  EMPTY_FILTERS,
+  filtersActive,
+  matchesFilters,
+  truncateEdgeLabel,
+} from "./model.js";
 
 function node(overrides: Partial<GraphNode> = {}): GraphNode {
   return {
@@ -87,11 +93,22 @@ describe("matchesFilters", () => {
   });
 });
 
+describe("filtersActive", () => {
+  it("treats empty search and all-status/type as inactive", () => {
+    expect(filtersActive(EMPTY_FILTERS)).toBe(false);
+    expect(filtersActive({ ...EMPTY_FILTERS, search: "  " })).toBe(false);
+    expect(filtersActive({ ...EMPTY_FILTERS, search: "login" })).toBe(true);
+    expect(filtersActive({ ...EMPTY_FILTERS, status: "success" })).toBe(true);
+    expect(filtersActive({ ...EMPTY_FILTERS, type: "asset" })).toBe(true);
+  });
+});
+
 describe("buildFlowGraph", () => {
-  it("maps visible layout nodes and filters edges to visible endpoints", () => {
+  it("maps all layout nodes and keeps edges between them", () => {
     const flow = buildFlowGraph(projection, layout);
 
     expect(flow.totalNodes).toBe(3);
+    expect(flow.matchedNodes).toBe(3);
     expect(flow.nodes.map((item) => item.id)).toEqual(["N1", "N2", "N3"]);
     expect(flow.nodes[1]).toMatchObject({
       type: "graphNode",
@@ -100,31 +117,39 @@ describe("buildFlowGraph", () => {
       height: 120,
       draggable: false,
     });
+    expect(flow.nodes.every((item) => item.data.dimmed === false)).toBe(true);
+    expect(flow.totalEdges).toBe(2);
     expect(flow.edges.map((edge) => edge.id)).toEqual(["N1->N2:利用", "N2->N3:汇总"]);
     expect(flow.edges[1]?.data.edge.style).toBe("dashed");
     expect(flow.edges[0]?.data.sections).toHaveLength(1);
     expect(flow.edges[1]?.data.sections).toEqual([]);
+    expect(flow.edges.every((edge) => edge.data.dimmed === false)).toBe(true);
   });
 
-  it("applies filters to nodes and drops dangling edges", () => {
+  it("keeps every node visible and dims non-matches when filters are active", () => {
     const flow = buildFlowGraph(projection, layout, {
       search: "",
       status: "success",
       type: "observation",
     });
 
-    expect(flow.nodes.map((item) => item.id)).toEqual(["N1"]);
-    expect(flow.edges).toEqual([]);
+    expect(flow.nodes.map((item) => item.id)).toEqual(["N1", "N2", "N3"]);
+    expect(flow.nodes.map((item) => item.data.dimmed)).toEqual([false, true, true]);
+    expect(flow.edges.map((edge) => edge.data.dimmed)).toEqual([true, true]);
+    expect(flow.matchedNodes).toBe(1);
     expect(flow.totalNodes).toBe(3);
+    expect(flow.totalEdges).toBe(2);
   });
 
-  it("returns no nodes when the search has no match", () => {
+  it("dims all nodes and edges when the search has no match", () => {
     const flow = buildFlowGraph(projection, layout, {
       ...EMPTY_FILTERS,
       search: "missing",
     });
-    expect(flow.nodes).toEqual([]);
-    expect(flow.edges).toEqual([]);
+    expect(flow.nodes).toHaveLength(3);
+    expect(flow.nodes.every((item) => item.data.dimmed === true)).toBe(true);
+    expect(flow.edges.every((edge) => edge.data.dimmed === true)).toBe(true);
+    expect(flow.matchedNodes).toBe(0);
   });
 
   it("truncates long edge labels", () => {

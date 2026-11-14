@@ -46,6 +46,7 @@ export function RoutedEdge({
   const { path, labelX, labelY } = routePath(data, sourceX, sourceY, targetX, targetY);
   const label = data?.edge.label ?? "";
   const dashed = data?.edge.style === "dashed";
+  const dimmed = data?.dimmed === true;
 
   return (
     <>
@@ -54,13 +55,14 @@ export function RoutedEdge({
         style={{
           stroke: STATUS_COLORS[kind],
           strokeWidth: 1.5,
+          ...(dimmed ? { opacity: 0.18 } : {}),
           ...(dashed ? { strokeDasharray: "6 4" } : {}),
         }}
       />
       {label.length > 0 && (
         <EdgeLabelRenderer>
           <div
-            className="edge-label"
+            className={`edge-label${dimmed ? " edge-label-dimmed" : ""}`}
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
             }}
