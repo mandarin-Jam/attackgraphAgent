@@ -5,6 +5,7 @@ import {
   type AgentRunPort,
   BudgetTracker,
   createCreateAgentTool,
+  createHttpTools,
   createModelProvider,
   createShellTools,
   createTaskAgent,
@@ -45,6 +46,7 @@ import type {
   TaskSpec,
 } from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
+import { TaskHttpSession } from "./http-session.js";
 import {
   createEventGraphToolStore,
   type TaskExecutionControl,
@@ -254,7 +256,17 @@ export class AgentTaskExecutor implements TaskExecutor {
             ...(audit === undefined ? {} : { audit }),
             ...(this.quota === undefined ? {} : { quota: this.quota }),
           });
-    const actionTools = shell === undefined ? [] : createShellTools(shell);
+    const http = new TaskHttpSession({
+      taskId: task.id,
+      targets: task.targets,
+      runDir,
+      ...(audit === undefined ? {} : { audit }),
+      now,
+    });
+    const actionTools = [
+      ...createHttpTools(http),
+      ...(shell === undefined ? [] : createShellTools(shell)),
+    ];
 
     const providerBundle =
       this.options.modelProvider === undefined
@@ -325,7 +337,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       projection: projectFor(rootStore),
     });
 
-    const result = this.execute(request, loop, reports, shell, now);
+    const result = this.execute(request, loop, reports, shell, http, now);
     return {
       result,
       pause: () => {
@@ -342,6 +354,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     loop: SingleAgentLoop,
     reports: ReportBook,
     shell: TaskShellSession | undefined,
+    http: TaskHttpSession,
     now: () => Date,
   ): Promise<TaskExecutionOutcome> {
     const taskLease = this.quota?.acquireTask(request.task.id);
@@ -368,6 +381,7 @@ export class AgentTaskExecutor implements TaskExecutor {
         },
       };
     } finally {
+      await http.flush();
       await shell?.close();
       taskLease?.release();
     }

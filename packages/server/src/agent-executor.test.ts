@@ -173,6 +173,7 @@ describe("SVC-3 Agent runtime wiring", () => {
     expect(toolNames).toEqual(
       expect.arrayContaining([
         "create_agent",
+        "http_request",
         "run_command",
         "read_file",
         "graph_add",
