@@ -442,12 +442,6 @@ export function CanvasPane({
             ))}
           </select>
         </label>
-        {flow !== null && (
-          <span className="canvas-count" role="status">
-            {filterActive ? "高亮 " : ""}
-            {flow.matchedNodes} / {flow.totalNodes} 节点 · {flow.edges.length} 条边
-          </span>
-        )}
         {filterActive && (
           <button
             type="button"

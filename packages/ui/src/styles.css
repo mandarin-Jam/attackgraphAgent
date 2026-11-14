@@ -325,54 +325,6 @@ button:disabled {
   color: var(--muted);
 }
 
-.app-topbar {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px 16px;
-}
-
-.app-topnav {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.topbar-task {
-  display: flex;
-  min-width: 0;
-  max-width: min(52vw, 640px);
-  align-items: center;
-  gap: 8px;
-  border-left: 1px solid var(--line);
-  padding-left: 14px;
-}
-
-.topbar-task-title {
-  overflow: hidden;
-  color: var(--text);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.topbar-task-meta {
-  color: var(--muted);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.topbar-task-meta:first-of-type {
-  overflow: hidden;
-  max-width: 180px;
-  text-overflow: ellipsis;
-}
-
 .app-main {
   width: 100%;
   max-width: 1760px;
@@ -1250,15 +1202,6 @@ button:disabled {
   background-color: var(--surface-hover);
 }
 
-.canvas-count {
-  margin-left: auto;
-  align-self: center;
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 .canvas-hint {
   align-self: center;
   color: var(--muted);
@@ -1975,21 +1918,6 @@ button:disabled {
     align-items: flex-start;
   }
 
-  .app-topbar {
-    justify-content: flex-start;
-    gap: 8px;
-  }
-
-  .topbar-task {
-    max-width: 100%;
-    border-left: none;
-    padding-left: 0;
-  }
-
-  .topbar-task-meta {
-    display: none;
-  }
-
   .section-heading {
     flex-direction: column;
     align-items: stretch;
@@ -2027,11 +1955,6 @@ button:disabled {
 
   .health {
     padding: 4px 9px;
-  }
-
-  .canvas-count {
-    width: 100%;
-    margin-left: 0;
   }
 }
 

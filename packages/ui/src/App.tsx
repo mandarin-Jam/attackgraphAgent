@@ -1,7 +1,6 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AttackgraphApiClient } from "./api/client.js";
-import { StatusBadge } from "./components/StatusBadge.js";
 import { HomePage, type TaskOpenOptions } from "./pages/HomePage.js";
 import { TaskDetail } from "./pages/TaskDetail.js";
 
@@ -153,25 +152,6 @@ export function App() {
               title="返回主页（Alt+←）"
               onClick={backToHome}
             />
-          )}
-        </div>
-        <div className="app-topbar">
-          {selected !== null && (
-            <nav className="app-topnav" aria-label="任务导航">
-              <section className="topbar-task" aria-label="当前任务">
-                <strong className="topbar-task-title" title={selected.name}>
-                  {selected.name}
-                </strong>
-                <StatusBadge status={selected.status} pauseReason={selected.pauseReason} />
-                <span className="topbar-task-meta mono" title={selected.id} translate="no">
-                  {selected.id}
-                </span>
-                <span className="topbar-task-meta">
-                  {selected.mode === "multi" ? "多 Agent" : "单 Agent"}
-                </span>
-                <span className="topbar-task-meta">{selected.targets.length} 个目标</span>
-              </section>
-            </nav>
           )}
         </div>
       </header>
