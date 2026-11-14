@@ -30,6 +30,8 @@ export interface LayoutEdgeRoute {
 export interface LayoutResult {
   chain: string;
   revision: number;
+  /** Structural fingerprint; text/status changes do not alter it. */
+  fingerprint: string;
   width: number;
   height: number;
   nodes: LayoutNodeBox[];
@@ -48,4 +50,11 @@ export interface LayoutOptions {
   measure?: NodeMeasurer;
   /** Additional ELK layout options; merged over the frozen defaults. */
   layoutOptions?: Readonly<Record<string, string>>;
+}
+
+export type LayoutStrategy = "cached" | "incremental" | "full";
+
+export interface IncrementalLayoutResult {
+  layout: LayoutResult;
+  strategy: LayoutStrategy;
 }

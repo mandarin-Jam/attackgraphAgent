@@ -109,6 +109,7 @@ describe("layoutGraph", () => {
     await expect(layoutGraph(projection([]))).resolves.toEqual({
       chain: "task",
       revision: 7,
+      fingerprint: "nodes=;edges=",
       width: 0,
       height: 0,
       nodes: [],

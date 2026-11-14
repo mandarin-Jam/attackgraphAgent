@@ -59,22 +59,44 @@ function visibleGraph(projection: GraphProjection): {
   return { nodes, edges };
 }
 
+/**
+ * Structural fingerprint (DESIGN F.5.3): only node/edge identity and type
+ * changes invalidate a cached layout; status and text changes do not.
+ */
+export function structuralFingerprint(projection: GraphProjection): string {
+  const { nodes, edges } = visibleGraph(projection);
+  const nodePart = nodes.map((node) => `${node.id}:${node.type}`).join(",");
+  const edgePart = edges.map((edge) => `${edge.from}>${edge.to}`).join(",");
+  return `nodes=${nodePart};edges=${edgePart}`;
+}
+
+export interface ElkGraphBuildOptions {
+  /** Previous coordinates used as interactive hints. */
+  positions?: ReadonlyMap<string, { x: number; y: number }>;
+  /** Extra layout options merged over the frozen defaults. */
+  layoutOptions?: Readonly<Record<string, string>>;
+}
+
 /** Build the ELK input graph (LAY-2 keeps this pure and testable). */
 export function buildElkGraph(
   projection: GraphProjection,
   measure: (node: GraphNode) => NodeMeasurement,
+  options: ElkGraphBuildOptions = {},
 ): ElkNode {
   const { nodes, edges } = visibleGraph(projection);
+  const layoutOptions = { ...DEFAULT_LAYOUT_OPTIONS, ...options.layoutOptions };
 
   return {
     id: "root",
-    layoutOptions: { ...DEFAULT_LAYOUT_OPTIONS },
+    layoutOptions,
     children: nodes.map((node) => {
       const size = measure(node);
+      const position = options.positions?.get(node.id);
       return {
         id: node.id,
         width: size.width,
         height: size.height,
+        ...(position === undefined ? {} : { x: position.x, y: position.y }),
       };
     }),
     edges: edges.map(
@@ -117,11 +139,42 @@ function toResult(
   return {
     chain: projection.chain,
     revision: projection.revision,
+    fingerprint: structuralFingerprint(projection),
     width: round(laidOut.width ?? 0),
     height: round(laidOut.height ?? 0),
     nodes,
     edges: routes,
   };
+}
+
+function emptyLayout(projection: GraphProjection): LayoutResult {
+  return {
+    chain: projection.chain,
+    revision: projection.revision,
+    fingerprint: structuralFingerprint(projection),
+    width: 0,
+    height: 0,
+    nodes: [],
+    edges: [],
+  };
+}
+
+// elkjs is CommonJS: Node's default import is `module.exports` (the
+// constructor), while its typings declare a default export.
+const ELKNode = ElkConstructor as unknown as new () => ELK;
+
+/** Execute a prepared ELK graph and adapt the result. */
+export async function executeLayout(
+  projection: GraphProjection,
+  graph: ElkNode,
+): Promise<LayoutResult> {
+  if ((graph.children ?? []).length === 0) {
+    return emptyLayout(projection);
+  }
+
+  const elk = new ELKNode();
+  const laidOut = await elk.layout(graph);
+  return toResult(projection, laidOut, (graph.edges ?? []) as ElkExtendedEdge[]);
 }
 
 /**
@@ -133,30 +186,8 @@ export async function layoutGraph(
   options: LayoutOptions = {},
 ): Promise<LayoutResult> {
   const measure = options.measure ?? measureNode;
-  const graph = buildElkGraph(projection, measure);
-
-  if ((graph.children ?? []).length === 0) {
-    return {
-      chain: projection.chain,
-      revision: projection.revision,
-      width: 0,
-      height: 0,
-      nodes: [],
-      edges: [],
-    };
-  }
-
-  // elkjs is CommonJS: Node's default import is `module.exports` (the
-  // constructor), while its typings declare a default export.
-  const ELKNode = ElkConstructor as unknown as new () => ELK;
-  const elk = new ELKNode();
-  const elkGraph = options.layoutOptions
-    ? {
-        ...graph,
-        layoutOptions: { ...DEFAULT_LAYOUT_OPTIONS, ...options.layoutOptions },
-      }
-    : graph;
-
-  const laidOut = await elk.layout(elkGraph);
-  return toResult(projection, laidOut, (elkGraph.edges ?? []) as ElkExtendedEdge[]);
+  const graph = buildElkGraph(projection, measure, {
+    ...(options.layoutOptions === undefined ? {} : { layoutOptions: options.layoutOptions }),
+  });
+  return executeLayout(projection, graph);
 }
