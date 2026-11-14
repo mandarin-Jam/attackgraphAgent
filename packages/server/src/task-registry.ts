@@ -1,0 +1,156 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir } from "node:fs/promises";
+import {
+  AttackgraphError,
+  type TaskMode,
+  type TaskRecord,
+  TaskRecordSchema,
+  type TaskState,
+} from "@attackgraph/shared";
+import { createRunDirectory, readTaskRecord, taskRunDir, writeTaskRecord } from "./run-dir.js";
+import {
+  recoverTaskAfterRestart,
+  type TaskTransitionOptions,
+  transitionTask,
+} from "./task-state.js";
+
+export interface CreateTaskInput {
+  name: string;
+  targets: string[];
+  mode: TaskMode;
+  model: string;
+  configPath?: string;
+  /** Optional overrides used by tests and the CLI resume path. */
+  id?: string;
+  chain?: string;
+  now?: string;
+}
+
+export interface TaskRegistryOptions {
+  /** Root of all task run directories, usually `<cwd>/runs`. */
+  runsRoot: string;
+  now?: () => Date;
+  idFactory?: (now: Date) => string;
+}
+
+function defaultIdFactory(now: Date): string {
+  const stamp = now.toISOString().replace(/\D/g, "").slice(0, 14);
+  return `task-${stamp}-${randomUUID().slice(0, 8)}`;
+}
+
+/**
+ * In-memory task index backed by `runs/<task-id>/run.json` (SVC-1). The
+ * registry is the only owner of task lifecycle mutations in the server.
+ */
+export class TaskRegistry {
+  private readonly tasks = new Map<string, TaskRecord>();
+  private readonly runsRoot: string;
+  private readonly now: () => Date;
+  private readonly idFactory: (now: Date) => string;
+
+  constructor(options: TaskRegistryOptions) {
+    this.runsRoot = options.runsRoot;
+    this.now = options.now ?? (() => new Date());
+    this.idFactory = options.idFactory ?? defaultIdFactory;
+  }
+
+  get(id: string): TaskRecord | undefined {
+    return this.tasks.get(id);
+  }
+
+  list(): TaskRecord[] {
+    return [...this.tasks.values()].sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+    );
+  }
+
+  /** Create the task record and its run directory skeleton. */
+  async create(input: CreateTaskInput): Promise<TaskRecord> {
+    const now = input.now ?? this.now().toISOString();
+    const id = input.id ?? this.idFactory(new Date(now));
+
+    if (this.tasks.has(id)) {
+      throw new AttackgraphError("CONFLICT", "task already exists", { id });
+    }
+
+    try {
+      await readTaskRecord(taskRunDir(this.runsRoot, id));
+      throw new AttackgraphError("CONFLICT", "task run directory already exists", { id });
+    } catch (error) {
+      if (!(error instanceof AttackgraphError) || error.code !== "NOT_FOUND") throw error;
+    }
+
+    const record = TaskRecordSchema.parse({
+      id,
+      name: input.name,
+      targets: input.targets,
+      mode: input.mode,
+      model: input.model,
+      status: "pending",
+      createdAt: now,
+      ...(input.configPath === undefined ? {} : { configPath: input.configPath }),
+      runDir: taskRunDir(this.runsRoot, id),
+      chains: [input.chain ?? "root"],
+    });
+
+    await createRunDirectory(this.runsRoot, record);
+    this.tasks.set(record.id, record);
+    return record;
+  }
+
+  /** Read one task from disk into the index. */
+  async load(id: string): Promise<TaskRecord> {
+    const record = await readTaskRecord(taskRunDir(this.runsRoot, id));
+    this.tasks.set(record.id, record);
+    return record;
+  }
+
+  /** Read every run directory; missing roots and incomplete run dirs are skipped. */
+  async loadAll(): Promise<TaskRecord[]> {
+    await mkdir(this.runsRoot, { recursive: true });
+    const entries = await readdir(this.runsRoot, { withFileTypes: true });
+    const records: TaskRecord[] = [];
+
+    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+      if (!entry.isDirectory()) continue;
+      try {
+        records.push(await this.load(entry.name));
+      } catch (error) {
+        if (error instanceof AttackgraphError && error.code === "NOT_FOUND") continue;
+        throw error;
+      }
+    }
+
+    return records;
+  }
+
+  /** Validate and persist one lifecycle transition. */
+  async transition(
+    id: string,
+    to: TaskState,
+    options: TaskTransitionOptions = {},
+  ): Promise<TaskRecord> {
+    const current = this.tasks.get(id) ?? (await this.load(id));
+    const next = transitionTask(current, to, options);
+    await writeTaskRecord(taskRunDir(this.runsRoot, id), next);
+    this.tasks.set(id, next);
+    return next;
+  }
+
+  /**
+   * Startup recovery: persist `running -> paused(restart)` for every task.
+   * Returns only the records that changed, in deterministic order.
+   */
+  async recoverAfterRestart(options: { now?: string } = {}): Promise<TaskRecord[]> {
+    const changed: TaskRecord[] = [];
+    for (const record of await this.loadAll()) {
+      const next = recoverTaskAfterRestart(record, options);
+      if (next === record) continue;
+      await writeTaskRecord(taskRunDir(this.runsRoot, record.id), next);
+      this.tasks.set(next.id, next);
+      changed.push(next);
+    }
+    return changed;
+  }
+}
