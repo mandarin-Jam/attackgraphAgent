@@ -14,6 +14,9 @@ const taskConfig = {
     sandbox: {
       image: "attackgraph/pentest:latest",
       resources: { cpu: "2", memory: "4g" },
+      extra_hosts: ["host.docker.internal:host-gateway"],
+      env: { CTF_BASE_URL: "http://host.docker.internal:8080" },
+      browser: true,
     },
   },
 };
@@ -42,6 +45,18 @@ describe("task config file", () => {
     const result = TaskConfigFileSchema.safeParse({
       ...taskConfig,
       task: { ...taskConfig.task, targets: [] },
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects malformed sandbox extra_hosts", () => {
+    const result = TaskConfigFileSchema.safeParse({
+      ...taskConfig,
+      task: {
+        ...taskConfig.task,
+        sandbox: { ...taskConfig.task.sandbox, extra_hosts: ["bad host"] },
+      },
     });
 
     expect(result.success).toBe(false);

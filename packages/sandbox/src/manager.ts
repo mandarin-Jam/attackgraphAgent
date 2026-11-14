@@ -37,6 +37,8 @@ export interface CreateSandboxOptions {
   resources?: ResourceSpec;
   name?: string;
   env?: Record<string, string>;
+  /** Docker `--add-host` entries; must be `host:ip` or `host:host-gateway`. */
+  extraHosts?: readonly string[];
   labels?: Record<string, string>;
   command?: readonly string[];
   workingDir?: string;
@@ -52,6 +54,8 @@ export interface SandboxManagerOptions {
   /** Default SBX-4 network policy; `mode` overrides `network` when set. */
   networkPolicy?: NetworkPolicy;
   pidsLimit?: number;
+  /** Default Docker `--add-host` entries for created sandboxes. */
+  extraHosts?: readonly string[];
   /** Timeout for each Docker API call (default 30s). */
   timeoutMs?: number;
   randomSuffix?: () => string;
@@ -96,6 +100,20 @@ function sanitizeNamePart(value: string): string {
   return cleaned.length === 0 ? "task" : cleaned;
 }
 
+const EXTRA_HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*:(?:host-gateway|[0-9A-Fa-f:.]+)$/;
+
+/** Reject malformed `--add-host` entries before they reach the Docker API. */
+export function assertExtraHosts(values: readonly string[] | undefined): string[] {
+  if (values === undefined) return [];
+  return values.map((value) => {
+    const trimmed = value.trim();
+    if (!EXTRA_HOST_PATTERN.test(trimmed)) {
+      throw new AttackgraphError("VALIDATION_ERROR", "无效的 extra_hosts 条目", { value });
+    }
+    return trimmed;
+  });
+}
+
 /**
  * SBX-1: Docker container lifecycle with resource limits. The manager only
  * knows a narrow Docker port, so fake-Docker tests cover every transition.
@@ -107,6 +125,7 @@ export class SandboxManager {
   private readonly network: string;
   private readonly networkPolicy: NetworkPolicy | undefined;
   private readonly pidsLimit: number;
+  private readonly extraHosts: string[];
   private readonly timeoutMs: number;
   private readonly randomSuffix: () => string;
   private readonly now: () => Date;
@@ -122,6 +141,7 @@ export class SandboxManager {
     this.network = options.network ?? "bridge";
     this.networkPolicy = options.networkPolicy;
     this.pidsLimit = options.pidsLimit ?? DEFAULT_PIDS_LIMIT;
+    this.extraHosts = assertExtraHosts(options.extraHosts);
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.randomSuffix = options.randomSuffix ?? (() => randomBytes(4).toString("hex"));
     this.now = options.now ?? (() => new Date());
@@ -163,6 +183,7 @@ export class SandboxManager {
       ...options.labels,
     };
     const env = Object.entries(options.env ?? {}).map(([key, value]) => `${key}=${value}`);
+    const extraHosts = assertExtraHosts(options.extraHosts ?? this.extraHosts);
     const lease = this.quota?.acquireSandbox(taskId, {
       taskMaxSandboxes: options.taskMaxSandboxes ?? this.taskMaxSandboxes,
       ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
@@ -188,6 +209,7 @@ export class SandboxManager {
             CapDrop: ["ALL"],
             SecurityOpt: ["no-new-privileges:true"],
             NetworkMode: network,
+            ...(extraHosts.length === 0 ? {} : { ExtraHosts: extraHosts }),
             AutoRemove: false,
           },
         }),

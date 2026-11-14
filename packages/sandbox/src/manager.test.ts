@@ -239,6 +239,25 @@ describe("SandboxManager.create", () => {
     expect(docker.options[1]?.HostConfig).toMatchObject({ NetworkMode: "bridge" });
   });
 
+  it("injects extra hosts for reaching a host-local target", async () => {
+    const { docker, manager } = setup();
+    await manager.create({
+      ...baseCreate,
+      extraHosts: ["host.docker.internal:host-gateway", "ctf.local:10.0.0.7"],
+    });
+
+    expect(docker.options[0]?.HostConfig).toMatchObject({
+      ExtraHosts: ["host.docker.internal:host-gateway", "ctf.local:10.0.0.7"],
+    });
+  });
+
+  it("rejects malformed extra hosts", async () => {
+    const { manager } = setup();
+    await expect(manager.create({ ...baseCreate, extraHosts: ["bad host"] })).rejects.toMatchObject(
+      { code: "VALIDATION_ERROR" },
+    );
+  });
+
   it("applies the SBX-4 network policy and records the allowed scope", async () => {
     const docker = new FakeDocker();
     const manager = new SandboxManager({

@@ -23,9 +23,18 @@ export const SandboxResourcesSchema = z.strictObject({
 
 export type SandboxResources = z.infer<typeof SandboxResourcesSchema>;
 
+const EXTRA_HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*:(?:host-gateway|[0-9A-Fa-f:.]+)$/;
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 export const SandboxConfigSchema = z.strictObject({
   image: z.string().min(1).max(512),
   resources: SandboxResourcesSchema.optional(),
+  /** Docker `--add-host` entries, e.g. `host.docker.internal:host-gateway`. */
+  extra_hosts: z.array(z.string().regex(EXTRA_HOST_PATTERN).max(512)).max(32).optional(),
+  /** Environment variables injected into the sandbox container. */
+  env: z.record(z.string().regex(ENV_NAME_PATTERN).max(256), z.string().max(8192)).optional(),
+  /** Enable the in-sandbox browser tool set. */
+  browser: z.boolean().optional(),
 });
 
 export type SandboxConfig = z.infer<typeof SandboxConfigSchema>;

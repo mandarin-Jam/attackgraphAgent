@@ -126,6 +126,9 @@ class TaskShellSession implements ShellToolPort {
         ? {}
         : { resources: options.spec.sandbox.resources }),
       networkPolicy: networkPolicyFor(new TargetScope(options.task.targets), "bridge"),
+      ...(options.spec.sandbox?.extra_hosts === undefined
+        ? {}
+        : { extraHosts: options.spec.sandbox.extra_hosts }),
       ...(options.quota === undefined ? {} : { quota: options.quota }),
     });
     this.runner = new ShellRunner(options.docker);
@@ -203,6 +206,9 @@ class TaskShellSession implements ShellToolPort {
     const sandbox = await this.manager.create({
       taskId: this.options.task.id,
       command: ["sleep", "infinity"],
+      ...(this.options.spec.sandbox?.env === undefined
+        ? {}
+        : { env: this.options.spec.sandbox.env }),
       ...(this.options.spec.sandbox?.resources === undefined
         ? {}
         : { resources: this.options.spec.sandbox.resources }),
