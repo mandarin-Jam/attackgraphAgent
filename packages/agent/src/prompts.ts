@@ -98,6 +98,7 @@ export interface TaskCapabilities {
   shell?: boolean;
   files?: boolean;
   processes?: boolean;
+  network?: boolean;
 }
 
 export interface TaskPromptOptions {
@@ -132,6 +133,11 @@ function capabilityLines(capabilities: TaskCapabilities): string[] {
   if (capabilities.processes === true) {
     lines.push(
       "- exec_command：启动持久后台进程（监听器、交互式工具），配合 read_output/write_stdin/stop_process 使用。",
+    );
+  }
+  if (capabilities.network === true) {
+    lines.push(
+      "- port_scan：经任务出口代理做 TCP connect 端口扫描；tcp_request：经同一代理发送/接收任意 TCP 协议字节。两者都必须在任务授权范围内。",
     );
   }
   return lines;

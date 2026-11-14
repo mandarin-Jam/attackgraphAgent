@@ -44,6 +44,8 @@ export interface EgressProxy {
   /** SOCKS5 listener, for non-HTTP/non-proxy-aware tooling. */
   socksHost: string;
   socksPort: number;
+  socksUsername: string;
+  socksPassword: string;
   /** `socks5h://` URL including credentials, for ALL_PROXY. */
   socksUrl: string;
   close(): Promise<void>;
@@ -517,6 +519,8 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
     authorization: expectedAuthorization,
     socksHost: options.bindHost,
     socksPort: socksAddress.port,
+    socksUsername: SOCKS_USERNAME,
+    socksPassword: token,
     socksUrl: socksUrl(options.bindHost, socksAddress.port, token),
     close: async () => {
       const closed = [

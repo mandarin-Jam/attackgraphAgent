@@ -10,11 +10,14 @@ import {
   createCreateAgentTool,
   createHttpTools,
   createModelProvider,
+  createNetworkTools,
   createProcessTools,
   createShellTools,
   createTaskAgent,
   LoopSubAgentExecutor,
   MultiAgentCoordinator,
+  type NetworkToolPort,
+  type PortScanResult,
   type ProcessStartInput,
   type ProcessToolPort,
   parseModelRef,
@@ -22,6 +25,7 @@ import {
   type ShellToolPort,
   SingleAgentLoop,
   type SubAgentExecutor,
+  type TcpRequestResult,
 } from "@attackgraph/agent";
 import {
   buildTaskSummary,
@@ -42,6 +46,7 @@ import {
   FileReader,
   FileWriter,
   HTTP_CLIENT_SCRIPT,
+  NET_CLIENT_SCRIPT,
   networkPolicyFor,
   type ProcessExecResult,
   type ProcessReadResult,
@@ -107,18 +112,30 @@ export interface AgentTaskExecutorOptions {
 }
 
 const HTTP_CLIENT_CONTAINER_PATH = "/opt/attackgraph-http-client.mjs";
+const NET_CLIENT_CONTAINER_PATH = "/opt/attackgraph-net-client.mjs";
 const TASK_SUPPORT_DIR = ".attackgraph";
 
 function proxyEnv(proxy: EgressProxy): Record<string, string> {
   return {
     HTTP_PROXY: proxy.url,
     HTTPS_PROXY: proxy.url,
-    ALL_PROXY: proxy.url,
+    ALL_PROXY: proxy.socksUrl,
+    SOCKS5_PROXY: proxy.socksUrl,
     http_proxy: proxy.url,
     https_proxy: proxy.url,
-    all_proxy: proxy.url,
+    all_proxy: proxy.socksUrl,
+    socks5_proxy: proxy.socksUrl,
     NO_PROXY: "",
     no_proxy: "",
+  };
+}
+
+function socksProxyConfig(proxy: EgressProxy): Record<string, unknown> {
+  return {
+    host: proxy.socksHost,
+    port: proxy.socksPort,
+    username: proxy.socksUsername,
+    password: proxy.socksPassword,
   };
 }
 
@@ -136,6 +153,7 @@ function taskPromptOptions(
       shell: shell !== undefined,
       files: shell !== undefined,
       processes: shell !== undefined,
+      network: shell !== undefined,
     },
   };
 }
@@ -156,7 +174,7 @@ async function loadReportBook(runDir: string): Promise<ReportBook> {
 }
 
 /** Lazily created task sandbox; Docker is contacted only on first command. */
-class TaskShellSession implements ShellToolPort, ProcessToolPort {
+class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPort {
   private readonly manager: SandboxManager;
   private readonly runner: ShellRunner;
   private readonly files: FileReader;
@@ -315,82 +333,33 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
    * task egress proxy; the host process never opens the target connection.
    */
   async httpRequest(input: HttpTransportRequest): Promise<HttpTransportResponse> {
-    const containerId = await this.ensure();
-    const proxy = this.egress?.proxy;
-    if (proxy === undefined) {
-      throw new Error("sandbox egress proxy is not running");
-    }
-    const id = randomBytes(8).toString("hex");
-    const requestPath = `/tmp/attackgraph-http-${id}.json`;
-    const responsePath = `/tmp/attackgraph-http-${id}.out`;
-    const wire = {
-      url: input.url,
-      method: input.method,
-      headers: input.headers,
-      ...(input.body === undefined
-        ? {}
-        : { bodyBase64: Buffer.from(input.body, "utf8").toString("base64") }),
-      proxy: {
-        host: proxy.host,
-        port: proxy.port,
-        authorization: proxy.authorization,
-      },
-      timeoutMs: input.timeoutMs,
-      maxBytes: input.maxBytes,
-    };
-    await this.writer.writeFile({
-      containerId,
-      path: requestPath,
-      content: JSON.stringify(wire),
-      maxBytes: 16 * 1024 * 1024,
-    });
-    const command = `node ${HTTP_CLIENT_CONTAINER_PATH} ${requestPath} ${responsePath}`;
-    let payload: {
+    const proxy = await this.ensureProxy();
+    const payload = await this.runHelper<{
       status?: number;
       statusText?: string;
       headers?: Array<[string, string]>;
       bodyBase64?: string;
       truncated?: boolean;
-      error?: string;
-    };
-    let helper: { exitCode: number; stderr: string } | undefined;
-    try {
-      helper = await this.runner.run({
-        containerId,
-        command,
-        workingDir: SANDBOX_WORKSPACE_DIR,
-        timeoutMs: Math.min(600_000, input.timeoutMs + 5_000),
-      });
-      let outputText: string;
-      try {
-        const output = await this.files.readText({
-          containerId,
-          path: responsePath,
-          maxBytes: Math.min(32 * 1024 * 1024, Math.ceil((input.maxBytes * 4) / 3) + 65_536),
-        });
-        outputText = output.text;
-      } catch (error) {
-        if (helper.exitCode !== 0) {
-          throw new Error(helper.stderr.trim() || `HTTP helper exited with ${helper.exitCode}`);
-        }
-        throw error;
-      }
-      payload = JSON.parse(outputText) as typeof payload;
-      if (helper.exitCode !== 0 || payload.error !== undefined) {
-        throw new Error(
-          payload.error ?? helper.stderr.trim() ?? `HTTP helper exited with ${helper.exitCode}`,
-        );
-      }
-    } finally {
-      await this.runner
-        .run({
-          containerId,
-          command: `rm -f ${requestPath} ${responsePath}`,
-          workingDir: SANDBOX_WORKSPACE_DIR,
-          timeoutMs: 5_000,
-        })
-        .catch(() => undefined);
-    }
+    }>({
+      scriptPath: HTTP_CLIENT_CONTAINER_PATH,
+      scriptInput: {
+        url: input.url,
+        method: input.method,
+        headers: input.headers,
+        ...(input.body === undefined
+          ? {}
+          : { bodyBase64: Buffer.from(input.body, "utf8").toString("base64") }),
+        proxy: {
+          host: proxy.host,
+          port: proxy.port,
+          authorization: proxy.authorization,
+        },
+        timeoutMs: input.timeoutMs,
+        maxBytes: input.maxBytes,
+      },
+      timeoutMs: Math.min(600_000, input.timeoutMs + 5_000),
+      outputLimitBytes: Math.min(32 * 1024 * 1024, Math.ceil((input.maxBytes * 4) / 3) + 65_536),
+    });
     const headers = new Headers();
     for (const [name, value] of payload.headers ?? []) {
       headers.append(name, value);
@@ -402,6 +371,161 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
       body: Buffer.from(payload.bodyBase64 ?? "", "base64").toString("utf8"),
       truncated: payload.truncated === true,
     };
+  }
+
+  /** Connect-scan allowed ports through the task SOCKS5 proxy. */
+  async scan(input: {
+    host: string;
+    ports: number[];
+    timeoutMs?: number;
+    concurrency?: number;
+  }): Promise<PortScanResult> {
+    const proxy = await this.ensureProxy();
+    await this.audit?.record({
+      ts: new Date().toISOString(),
+      taskId: this.options.task.id,
+      action: "network.scan",
+      target: input.host,
+      outcome: "allowed",
+      detail: {
+        ports: input.ports.length,
+        timeoutMs: input.timeoutMs ?? 3_000,
+        concurrency: input.concurrency ?? 32,
+      },
+    });
+    const timeoutMs = input.timeoutMs ?? 3_000;
+    const concurrency = input.concurrency ?? 32;
+    return this.runHelper<PortScanResult>({
+      scriptPath: NET_CLIENT_CONTAINER_PATH,
+      scriptInput: {
+        action: "scan",
+        target: { host: input.host },
+        ports: input.ports,
+        timeoutMs,
+        concurrency,
+        proxy: socksProxyConfig(proxy),
+      },
+      timeoutMs: Math.min(
+        600_000,
+        Math.ceil(input.ports.length / concurrency) * timeoutMs + 15_000,
+      ),
+      outputLimitBytes: 4 * 1024 * 1024,
+    });
+  }
+
+  /** Exchange raw bytes with an allowed TCP service through SOCKS5. */
+  async exchange(input: {
+    host: string;
+    port: number;
+    payloadBase64?: string;
+    idleTimeoutMs?: number;
+    timeoutMs?: number;
+    maxBytes?: number;
+  }): Promise<TcpRequestResult> {
+    const proxy = await this.ensureProxy();
+    await this.audit?.record({
+      ts: new Date().toISOString(),
+      taskId: this.options.task.id,
+      action: "network.tcp",
+      target: `${input.host}:${input.port}`,
+      outcome: "allowed",
+      detail: {
+        bytes: input.payloadBase64 === undefined ? 0 : input.payloadBase64.length,
+        maxBytes: input.maxBytes ?? 65_536,
+      },
+    });
+    return this.runHelper<TcpRequestResult>({
+      scriptPath: NET_CLIENT_CONTAINER_PATH,
+      scriptInput: {
+        action: "exchange",
+        target: { host: input.host, port: input.port },
+        ...(input.payloadBase64 === undefined ? {} : { payloadBase64: input.payloadBase64 }),
+        idleTimeoutMs: input.idleTimeoutMs ?? 3_000,
+        timeoutMs: input.timeoutMs ?? 5_000,
+        maxBytes: input.maxBytes ?? 65_536,
+        proxy: socksProxyConfig(proxy),
+      },
+      timeoutMs: Math.min(
+        600_000,
+        (input.timeoutMs ?? 5_000) + (input.idleTimeoutMs ?? 3_000) + 10_000,
+      ),
+      outputLimitBytes: Math.min(
+        8 * 1024 * 1024,
+        Math.ceil(((input.maxBytes ?? 65_536) * 4) / 3) + 65_536,
+      ),
+    });
+  }
+
+  private async ensureProxy(): Promise<EgressProxy> {
+    await this.ensure();
+    const proxy = this.egress?.proxy;
+    if (proxy === undefined) {
+      throw new Error("sandbox egress proxy is not running");
+    }
+    return proxy;
+  }
+
+  /**
+   * Write a JSON request into the container, run a mounted Node helper, and
+   * read its JSON result. Temp files live in /tmp and are always removed.
+   */
+  private async runHelper<T extends object>(options: {
+    scriptPath: string;
+    scriptInput: unknown;
+    timeoutMs: number;
+    outputLimitBytes: number;
+  }): Promise<T> {
+    const containerId = await this.ensure();
+    const id = randomBytes(8).toString("hex");
+    const requestPath = `/tmp/attackgraph-helper-${id}.json`;
+    const responsePath = `/tmp/attackgraph-helper-${id}.out`;
+    await this.writer.writeFile({
+      containerId,
+      path: requestPath,
+      content: JSON.stringify(options.scriptInput),
+      maxBytes: 16 * 1024 * 1024,
+    });
+    let payload: T;
+    let helper: { exitCode: number; stderr: string } | undefined;
+    try {
+      helper = await this.runner.run({
+        containerId,
+        command: `node ${options.scriptPath} ${requestPath} ${responsePath}`,
+        workingDir: SANDBOX_WORKSPACE_DIR,
+        timeoutMs: options.timeoutMs,
+      });
+      let outputText: string;
+      try {
+        const output = await this.files.readText({
+          containerId,
+          path: responsePath,
+          maxBytes: options.outputLimitBytes,
+        });
+        outputText = output.text;
+      } catch (error) {
+        if (helper.exitCode !== 0) {
+          throw new Error(helper.stderr.trim() || `helper exited with ${helper.exitCode}`);
+        }
+        throw error;
+      }
+      payload = JSON.parse(outputText) as T;
+      const helperError = (payload as { error?: string }).error;
+      if (helper.exitCode !== 0 || helperError !== undefined) {
+        throw new Error(
+          helperError ?? helper.stderr.trim() ?? `helper exited with ${helper.exitCode}`,
+        );
+      }
+      return payload;
+    } finally {
+      await this.runner
+        .run({
+          containerId,
+          command: `rm -f ${requestPath} ${responsePath}`,
+          workingDir: SANDBOX_WORKSPACE_DIR,
+          timeoutMs: 5_000,
+        })
+        .catch(() => undefined);
+    }
   }
 
   async close(): Promise<void> {
@@ -437,6 +561,8 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     await mkdir(supportDir, { recursive: true });
     const httpClientPath = join(supportDir, "http-client.mjs");
     await writeFile(httpClientPath, HTTP_CLIENT_SCRIPT, { encoding: "utf8", mode: 0o644 });
+    const netClientPath = join(supportDir, "net-client.mjs");
+    await writeFile(netClientPath, NET_CLIENT_SCRIPT, { encoding: "utf8", mode: 0o644 });
 
     let network: TaskEgressNetwork | undefined;
     let proxy: EgressProxy | undefined;
@@ -457,6 +583,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
         mounts: [
           { source: workspaceDir, target: SANDBOX_WORKSPACE_DIR },
           { source: httpClientPath, target: HTTP_CLIENT_CONTAINER_PATH, readOnly: true },
+          { source: netClientPath, target: NET_CLIENT_CONTAINER_PATH, readOnly: true },
         ],
         env: { ...this.options.spec?.sandbox?.env, ...proxyEnv(proxy) },
         ...(this.options.spec?.sandbox?.resources === undefined
@@ -532,7 +659,9 @@ export class AgentTaskExecutor implements TaskExecutor {
     });
     const actionTools = [
       ...createHttpTools(http),
-      ...(shell === undefined ? [] : [...createShellTools(shell), ...createProcessTools(shell)]),
+      ...(shell === undefined
+        ? []
+        : [...createShellTools(shell), ...createProcessTools(shell), ...createNetworkTools(shell)]),
     ];
 
     const providerBundle =

@@ -5,6 +5,7 @@ export * from "./egress-proxy.js";
 export * from "./files.js";
 export * from "./http-client-script.js";
 export * from "./manager.js";
+export * from "./net-client-script.js";
 export * from "./process.js";
 export * from "./quota.js";
 export * from "./resources.js";

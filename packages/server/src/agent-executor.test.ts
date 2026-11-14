@@ -283,6 +283,8 @@ describe("SVC-3 Agent runtime wiring", () => {
       expect.arrayContaining([
         "create_agent",
         "http_request",
+        "port_scan",
+        "tcp_request",
         "run_command",
         "read_file",
         "write_file",
@@ -337,12 +339,16 @@ describe("SVC-3 Agent runtime wiring", () => {
       Binds: [
         `${workspace}:/workspace:rw`,
         `${join(task.runDir, ".attackgraph", "http-client.mjs")}:/opt/attackgraph-http-client.mjs:ro`,
+        `${join(task.runDir, ".attackgraph", "net-client.mjs")}:/opt/attackgraph-net-client.mjs:ro`,
       ],
       NetworkMode: docker.networks[0],
     });
     expect(docker.createCalls[0]?.Env?.some((entry) => entry.startsWith("HTTPS_PROXY="))).toBe(
       true,
     );
+    expect(
+      docker.createCalls[0]?.Env?.some((entry) => entry.startsWith("ALL_PROXY=socks5h://")),
+    ).toBe(true);
     expect(docker.container.execCalls[0]?.WorkingDir).toBe("/workspace");
   });
 

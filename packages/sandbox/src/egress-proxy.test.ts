@@ -1,8 +1,8 @@
 import { createServer, request as httpRequest, type Server } from "node:http";
 import {
   createServer as createNetServer,
-  connect as netConnect,
   type Server as NetServer,
+  connect as netConnect,
   type Socket,
 } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
