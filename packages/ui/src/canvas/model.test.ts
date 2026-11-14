@@ -1,11 +1,12 @@
 import type { LayoutResult } from "@attackgraph/layout";
-import type { GraphNode, GraphProjection } from "@attackgraph/shared";
+import { type GraphNode, type GraphProjection, NODE_TYPES } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
 import {
   buildFlowGraph,
   EMPTY_FILTERS,
   filtersActive,
   matchesFilters,
+  NODE_TYPE_LABELS,
   truncateEdgeLabel,
 } from "./model.js";
 
@@ -163,5 +164,13 @@ describe("buildFlowGraph", () => {
   it("truncates long edge labels", () => {
     expect(truncateEdgeLabel("short")).toBe("short");
     expect(truncateEdgeLabel("12345678901234567")).toBe("1234567890123456…");
+  });
+
+  it("labels every node type in Chinese for display only", () => {
+    for (const type of [...NODE_TYPES, "note" as const]) {
+      expect(NODE_TYPE_LABELS[type]).toMatch(/[一-鿿]/);
+    }
+    expect(NODE_TYPE_LABELS.observation).toBe("观察");
+    expect(NODE_TYPE_LABELS.vulnerability).toBe("漏洞");
   });
 });

@@ -61,7 +61,12 @@ test("task tabs switch a single canvas with type filtering", async ({ page }) =>
 
   const pane = page.locator(".canvas-tabpanel");
   await expect(pane).toBeVisible();
-  await expect(pane.locator(".graph-node").filter({ hasText: "发现登录接口" })).toBeVisible();
+  const observationNode = pane.locator(".graph-node").filter({ hasText: "发现登录接口" });
+  await expect(observationNode).toBeVisible();
+  await expect(observationNode.locator(".graph-node-type")).toHaveText("观察");
+  await expect(
+    pane.locator('select[name="node-type-filter"] option[value="observation"]'),
+  ).toHaveText("◉ 观察");
   await expect(page.locator(".canvas-count")).toContainText("3 / 3 节点");
 
   await pane.locator('select[name="node-type-filter"]').selectOption("observation");

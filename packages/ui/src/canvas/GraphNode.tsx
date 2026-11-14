@@ -1,7 +1,7 @@
 import { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "@attackgraph/layout/theme";
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { type KeyboardEvent, type MouseEvent, useId, useState } from "react";
-import type { GraphNodeData } from "./model.js";
+import { type GraphNodeData, NODE_TYPE_LABELS } from "./model.js";
 import { nodePlainText } from "./refs.js";
 
 export type CanvasFlowNode = Node<GraphNodeData, "graphNode">;
@@ -59,7 +59,7 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
         <span className="graph-node-type-icon" aria-hidden="true">
           {TYPE_ICONS[node.type]}
         </span>
-        <span className="graph-node-type">{node.type.toUpperCase()}</span>
+        <span className="graph-node-type">{NODE_TYPE_LABELS[node.type]}</span>
         {isNote && <span className="graph-node-origin">用户</span>}
         {!isNote && <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>}
         {editing === undefined && (

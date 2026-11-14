@@ -36,6 +36,7 @@ import {
   type FlowNode,
   filtersActive,
   type GraphNodeData,
+  NODE_TYPE_LABELS,
 } from "./model.js";
 import { RoutedEdge } from "./RoutedEdge.js";
 
@@ -436,7 +437,7 @@ export function CanvasPane({
             <option value="all">全部</option>
             {NODE_TYPES.map((type) => (
               <option value={type} key={type}>
-                {TYPE_ICONS[type]} {type.toUpperCase()}
+                {TYPE_ICONS[type]} {NODE_TYPE_LABELS[type]}
               </option>
             ))}
           </select>
