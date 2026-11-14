@@ -32,7 +32,11 @@ export const FULL_RELAYOUT_RATIO = 0.4;
 export const FULL_RELAYOUT_MIN_CHANGES = 5;
 
 function visibleNodeIds(projection: GraphProjection): Set<string> {
-  return new Set(projection.nodes.filter((node) => !node.archived).map((node) => node.id));
+  return new Set(
+    projection.nodes
+      .filter((node) => !node.archived && node.type !== "note")
+      .map((node) => node.id),
+  );
 }
 
 function edgeKeys(projection: GraphProjection, visible: ReadonlySet<string>): Set<string> {
@@ -79,7 +83,7 @@ export function seedNodePositions(
   const edges = layoutEdges(projection, visible);
 
   for (const node of projection.nodes) {
-    if (node.archived || boxes.has(node.id)) continue;
+    if (node.archived || node.type === "note" || boxes.has(node.id)) continue;
 
     const predecessor = edges.find((edge) => edge.to === node.id && boxes.has(edge.from));
     if (predecessor !== undefined) {

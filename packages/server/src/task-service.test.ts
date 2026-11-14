@@ -259,7 +259,7 @@ describe("TaskService graph, layout, and SVG", () => {
     expect(note).toBeDefined();
     expect(anchor).toBeDefined();
     expect(note).not.toMatchObject({ x: 42, y: 84 });
-    expect((note?.x ?? 0) - ((anchor?.x ?? 0) + (anchor?.width ?? 0))).toBe(120);
+    expect((note?.x ?? 0) - ((anchor?.x ?? 0) + (anchor?.width ?? 0))).toBe(32);
     expect(await readdir(join(root, "task-1", "layout"))).toEqual(
       expect.arrayContaining(["root.json", "root.user.json"]),
     );

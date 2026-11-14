@@ -264,6 +264,9 @@ export function CanvasPane({
 
     const visibleIds = new Set(nodes.map((item) => item.id));
     const dimmedById = new Map(nodes.map((item) => [item.id, item.data.dimmed === true]));
+    const sectionsByEdge = new Map(
+      data.layout.edges.map((route) => [`${route.from}\u0000${route.to}`, route.sections]),
+    );
     const bindingEdges: FlowBindingEdge[] = [];
 
     for (const flowNode of nodes) {
@@ -279,6 +282,7 @@ export function CanvasPane({
         data: {
           noteId: graphNode.id,
           anchorId: graphNode.anchor,
+          sections: sectionsByEdge.get(`${graphNode.anchor}\u0000${graphNode.id}`) ?? [],
           dimmed:
             dimmedById.get(graphNode.anchor) === true || dimmedById.get(graphNode.id) === true,
         },

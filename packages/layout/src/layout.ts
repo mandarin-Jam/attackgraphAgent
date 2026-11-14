@@ -54,33 +54,22 @@ function point(value: { x: number; y: number }): LayoutPoint {
 }
 
 /**
- * Edges participating in layout. Operator notes are isolated in the stored
- * projection, so their immutable `anchor` binding is materialized here: ELK
- * then places each note next to the node it annotates instead of piling
- * unconnected notes on top of existing cards.
+ * Edges participating in the main attack-chain layout. Operator notes live in
+ * a separate annotation layer (see `placeNotesAroundAnchors`); including them
+ * here would let annotations reshape the graph they describe.
  */
 export function layoutEdges(
   projection: GraphProjection,
   visible: ReadonlySet<string>,
 ): GraphProjection["edges"] {
-  const edges = projection.edges.filter((edge) => visible.has(edge.from) && visible.has(edge.to));
-  const seen = new Set(edges.map((edge) => `${edge.from}\u0000${edge.to}`));
-  for (const node of projection.nodes) {
-    if (node.archived || node.type !== "note" || node.anchor === undefined) continue;
-    if (!visible.has(node.id) || !visible.has(node.anchor)) continue;
-    const key = `${node.anchor}\u0000${node.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    edges.push({ from: node.anchor, to: node.id, kind: "success", label: "绑定", style: "" });
-  }
-  return edges;
+  return projection.edges.filter((edge) => visible.has(edge.from) && visible.has(edge.to));
 }
 
 function visibleGraph(projection: GraphProjection): {
   nodes: GraphNode[];
   edges: GraphProjection["edges"];
 } {
-  const nodes = projection.nodes.filter((node) => !node.archived);
+  const nodes = projection.nodes.filter((node) => !node.archived && node.type !== "note");
   const visible = new Set(nodes.map((node) => node.id));
   return { nodes, edges: layoutEdges(projection, visible) };
 }
@@ -204,7 +193,11 @@ export async function executeLayout(
 }
 
 const NOTE_SLOT_GAP = 12;
-const NOTE_SLOT_ATTEMPTS = 12;
+const NOTE_OFFSET = 32;
+const NOTE_OFFSETS = [32, 56, 80, 112, 152, 200, 256] as const;
+const NOTE_SHIFTS = [0, 24, -24, 48, -48, 72, -72, 108, -108] as const;
+type NoteSide = "right" | "left" | "below" | "above";
+const NOTE_SIDES: readonly NoteSide[] = ["right", "left", "below", "above"];
 
 function overlaps(left: LayoutNodeBox, right: LayoutNodeBox, gap = NOTE_SLOT_GAP): boolean {
   return (
@@ -215,128 +208,367 @@ function overlaps(left: LayoutNodeBox, right: LayoutNodeBox, gap = NOTE_SLOT_GAP
   );
 }
 
-function findNoteSlot(
-  anchor: LayoutNodeBox,
-  note: LayoutNodeBox,
-  occupied: readonly LayoutNodeBox[],
-): LayoutPoint {
-  const step = note.height + ROW_GAP;
-  const fits = (x: number, y: number): boolean => {
-    if (x < 0 || y < 0) return false;
-    const candidate = { ...note, x, y };
-    return !occupied.some((box) => overlaps(candidate, box));
-  };
-
-  const rightX = anchor.x + anchor.width + COLUMN_GAP;
-  for (let index = 0; index < NOTE_SLOT_ATTEMPTS; index += 1) {
-    const y = anchor.y + index * step;
-    if (fits(rightX, y)) return { x: rightX, y };
-  }
-  for (let index = 1; index < NOTE_SLOT_ATTEMPTS; index += 1) {
-    const y = anchor.y - index * step;
-    if (fits(rightX, y)) return { x: rightX, y };
-  }
-
-  const belowY = anchor.y + anchor.height + ROW_GAP;
-  for (let index = 0; index < NOTE_SLOT_ATTEMPTS; index += 1) {
-    const x = anchor.x + index * (note.width + COLUMN_GAP);
-    if (fits(x, belowY)) return { x, y: belowY };
-  }
-
-  const aboveY = anchor.y - note.height - ROW_GAP;
-  for (let index = 0; index < NOTE_SLOT_ATTEMPTS; index += 1) {
-    const x = anchor.x + index * (note.width + COLUMN_GAP);
-    if (fits(x, aboveY)) return { x, y: aboveY };
-  }
-
-  const leftX = anchor.x - note.width - COLUMN_GAP;
-  for (let index = 0; index < NOTE_SLOT_ATTEMPTS; index += 1) {
-    const y = anchor.y + index * step;
-    if (fits(leftX, y)) return { x: leftX, y };
-  }
-
-  return { x: rightX, y: anchor.y };
+function fitsIn(box: LayoutNodeBox, occupied: readonly LayoutNodeBox[]): boolean {
+  return box.x >= 0 && box.y >= 0 && !occupied.some((other) => overlaps(box, other));
 }
 
-function bindingSection(anchor: LayoutNodeBox, note: LayoutNodeBox): LayoutEdgeSection {
-  if (note.x >= anchor.x + anchor.width) {
-    return {
-      start: { x: anchor.x + anchor.width, y: anchor.y + anchor.height / 2 },
-      end: { x: note.x, y: note.y + note.height / 2 },
-      bends: [],
-    };
-  }
-  if (note.x + note.width <= anchor.x) {
-    return {
-      start: { x: anchor.x, y: anchor.y + anchor.height / 2 },
-      end: { x: note.x + note.width, y: note.y + note.height / 2 },
-      bends: [],
-    };
-  }
-  if (note.y >= anchor.y + anchor.height) {
-    return {
-      start: { x: anchor.x + anchor.width / 2, y: anchor.y + anchor.height },
-      end: { x: note.x + note.width / 2, y: note.y },
-      bends: [],
-    };
-  }
-  return {
-    start: { x: anchor.x + anchor.width / 2, y: anchor.y },
-    end: { x: note.x + note.width / 2, y: note.y + note.height },
-    bends: [],
-  };
+/** Vertical stack of one anchor's notes, aligned to `side`, before collision checks. */
+function noteStack(
+  anchor: LayoutNodeBox,
+  notes: readonly LayoutNodeBox[],
+  side: NoteSide,
+  offset: number,
+  shift: number,
+): LayoutNodeBox[] {
+  const height =
+    notes.reduce((sum, note) => sum + note.height, 0) + NOTE_SLOT_GAP * (notes.length - 1);
+  const stackY =
+    anchor.y + (anchor.height - height) / 2 + (side === "right" || side === "left" ? shift : 0);
+  const stackX =
+    anchor.x +
+    (anchor.width - Math.max(...notes.map((note) => note.width))) / 2 +
+    (side === "below" || side === "above" ? shift : 0);
+
+  let cursor =
+    side === "below"
+      ? anchor.y + anchor.height + offset
+      : side === "above"
+        ? anchor.y - height - offset
+        : stackY;
+
+  return notes.map((note) => {
+    const x =
+      side === "right"
+        ? anchor.x + anchor.width + offset
+        : side === "left"
+          ? anchor.x - offset - note.width
+          : stackX + (Math.max(...notes.map((item) => item.width)) - note.width) / 2;
+    const box = { ...note, x, y: cursor };
+    cursor += note.height + NOTE_SLOT_GAP;
+    return box;
+  });
 }
 
 /**
- * Notes are presentation satellites: keep them next to their anchor after
- * ELK has positioned the attack chain. Slot assignment is deterministic and
- * collision-aware so multiple notes on one anchor stack neatly.
+ * Nearest collision-free vertical stack around the anchor. Deterministic:
+ * offsets and shifts are tried in a fixed order, so identical input yields
+ * identical annotations.
+ */
+function placeNoteCluster(
+  anchor: LayoutNodeBox,
+  notes: readonly LayoutNodeBox[],
+  occupied: readonly LayoutNodeBox[],
+): LayoutNodeBox[] {
+  for (const offset of NOTE_OFFSETS) {
+    for (const shift of NOTE_SHIFTS) {
+      for (const side of NOTE_SIDES) {
+        const boxes = noteStack(anchor, notes, side, offset, shift);
+        if (boxes.every((box) => fitsIn(box, occupied))) return boxes;
+      }
+    }
+  }
+
+  // Extremely dense graphs: park the stack in a free column right of everything.
+  const right = occupied.reduce((max, box) => Math.max(max, box.x + box.width), 0) + NOTE_OFFSET;
+  let cursor = 0;
+  return notes.map((note) => {
+    const box = { ...note, x: right, y: cursor };
+    cursor += note.height + NOTE_SLOT_GAP;
+    return box;
+  });
+}
+
+const ROUTE_CLEARANCE = 6;
+
+function clamp(value: number, low: number, high: number): number {
+  return Math.max(low, Math.min(high, value));
+}
+
+function pathPoints(
+  start: LayoutPoint,
+  bends: readonly LayoutPoint[],
+  end: LayoutPoint,
+): LayoutPoint[] {
+  return [start, ...bends, end];
+}
+
+/** Drops duplicate and collinear points so routed leaders stay simple. */
+function simplify(points: readonly LayoutPoint[]): LayoutPoint[] {
+  const result: LayoutPoint[] = [];
+  for (const point of points) {
+    const last = result[result.length - 1];
+    if (last !== undefined && last.x === point.x && last.y === point.y) continue;
+    result.push(point);
+  }
+  let index = 1;
+  while (index < result.length - 1) {
+    const previous = result[index - 1];
+    const current = result[index];
+    const next = result[index + 1];
+    if (
+      previous !== undefined &&
+      current !== undefined &&
+      next !== undefined &&
+      ((previous.x === current.x && current.x === next.x) ||
+        (previous.y === current.y && current.y === next.y))
+    ) {
+      result.splice(index, 1);
+      continue;
+    }
+    index += 1;
+  }
+  return result;
+}
+
+function within(value: number, low: number, high: number, pad: number): boolean {
+  return value > low - pad && value < high + pad;
+}
+
+/** Axis-aligned segment vs. expanded box; diagonal segments are sampled. */
+function segmentClear(
+  from: LayoutPoint,
+  to: LayoutPoint,
+  obstacles: readonly LayoutNodeBox[],
+): boolean {
+  if (from.x !== to.x && from.y !== to.y) {
+    const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 8);
+    for (let step = 1; step < steps; step += 1) {
+      const point = {
+        x: from.x + ((to.x - from.x) * step) / steps,
+        y: from.y + ((to.y - from.y) * step) / steps,
+      };
+      if (
+        obstacles.some(
+          (box) =>
+            within(point.x, box.x, box.x + box.width, ROUTE_CLEARANCE) &&
+            within(point.y, box.y, box.y + box.height, ROUTE_CLEARANCE),
+        )
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  return !obstacles.some((box) => {
+    if (from.y === to.y) {
+      return (
+        within(from.y, box.y, box.y + box.height, ROUTE_CLEARANCE) &&
+        Math.max(Math.min(from.x, to.x), box.x) <
+          Math.min(Math.max(from.x, to.x), box.x + box.width) + ROUTE_CLEARANCE
+      );
+    }
+    return (
+      within(from.x, box.x, box.x + box.width, ROUTE_CLEARANCE) &&
+      Math.max(Math.min(from.y, to.y), box.y) <
+        Math.min(Math.max(from.y, to.y), box.y + box.height) + ROUTE_CLEARANCE
+    );
+  });
+}
+
+function routeClear(points: readonly LayoutPoint[], obstacles: readonly LayoutNodeBox[]): boolean {
+  for (let index = 1; index < points.length; index += 1) {
+    const from = points[index - 1];
+    const to = points[index];
+    if (from === undefined || to === undefined) return false;
+    if (!segmentClear(from, to, obstacles)) return false;
+  }
+  return true;
+}
+
+/**
+ * Leader line from anchor to note. Prefers the direct elbow, then detours
+ * through the nearest free vertical or horizontal corridor so a note stacked
+ * past an intervening node still reads clearly.
+ */
+function bindingSection(
+  anchor: LayoutNodeBox,
+  note: LayoutNodeBox,
+  obstacles: readonly LayoutNodeBox[],
+): LayoutEdgeSection {
+  const anchorRight = anchor.x + anchor.width;
+  const anchorBottom = anchor.y + anchor.height;
+  let start: LayoutPoint;
+  let end: LayoutPoint;
+
+  if (note.x >= anchorRight) {
+    start = {
+      x: anchorRight,
+      y: clamp(note.y + note.height / 2, anchor.y + 8, anchorBottom - 8),
+    };
+    end = { x: note.x, y: note.y + note.height / 2 };
+  } else if (note.x + note.width <= anchor.x) {
+    start = {
+      x: anchor.x,
+      y: clamp(note.y + note.height / 2, anchor.y + 8, anchorBottom - 8),
+    };
+    end = { x: note.x + note.width, y: note.y + note.height / 2 };
+  } else if (note.y >= anchorBottom) {
+    start = {
+      x: clamp(note.x + note.width / 2, anchor.x + 8, anchorRight - 8),
+      y: anchorBottom,
+    };
+    end = { x: note.x + note.width / 2, y: note.y };
+  } else {
+    start = {
+      x: clamp(note.x + note.width / 2, anchor.x + 8, anchorRight - 8),
+      y: anchor.y,
+    };
+    end = { x: note.x + note.width / 2, y: note.y + note.height };
+  }
+
+  const candidates: LayoutPoint[][] = [
+    pathPoints(start, [], end),
+    pathPoints(start, [{ x: end.x, y: start.y }], end),
+    pathPoints(start, [{ x: start.x, y: end.y }], end),
+  ];
+
+  const xs = new Set<number>();
+  const ys = new Set<number>();
+  for (const box of obstacles) {
+    xs.add(box.x - ROUTE_CLEARANCE);
+    xs.add(box.x + box.width + ROUTE_CLEARANCE);
+    ys.add(box.y - ROUTE_CLEARANCE);
+    ys.add(box.y + box.height + ROUTE_CLEARANCE);
+  }
+  const byDistance =
+    (target: number) =>
+    (left: number, right: number): number =>
+      Math.abs(left - target) - Math.abs(right - target);
+  for (const x of [...xs].sort(byDistance(end.x))) {
+    if (x >= 0) {
+      candidates.push(
+        pathPoints(
+          start,
+          [
+            { x, y: start.y },
+            { x, y: end.y },
+          ],
+          end,
+        ),
+      );
+    }
+  }
+  for (const y of [...ys].sort(byDistance(end.y))) {
+    if (y >= 0) {
+      candidates.push(
+        pathPoints(
+          start,
+          [
+            { x: start.x, y },
+            { x: end.x, y },
+          ],
+          end,
+        ),
+      );
+    }
+  }
+
+  for (const points of candidates) {
+    if (!routeClear(points, obstacles)) continue;
+    const simplified = simplify(points);
+    const first = simplified[0];
+    const last = simplified[simplified.length - 1];
+    if (first === undefined || last === undefined) continue;
+    return {
+      start: first,
+      end: last,
+      bends: simplified.slice(1, -1),
+    };
+  }
+
+  return { start, end, bends: [] };
+}
+
+/**
+ * Annotation layer: the main graph is laid out without notes, then each
+ * anchor's notes are packed into one neat stack in the nearest free space.
+ * Notes therefore never widen the attack chain, while their binding routes
+ * still point at the anchor.
  */
 export function placeNotesAroundAnchors(
   projection: GraphProjection,
   layout: LayoutResult,
   measure: NodeMeasurer = measureNode,
 ): LayoutResult {
-  const noteNodes = projection.nodes.filter(
-    (node) => !node.archived && node.type === "note" && node.anchor !== undefined,
-  );
+  const noteNodes = projection.nodes.filter((node) => !node.archived && node.type === "note");
   if (noteNodes.length === 0) return layout;
 
-  const boxes = new Map(layout.nodes.map((box) => [box.id, { ...box }]));
-  const noteIds = new Set(noteNodes.map((node) => node.id));
-  const occupied = layout.nodes.filter((box) => !noteIds.has(box.id)).map((box) => ({ ...box }));
+  const mainIds = new Set(
+    projection.nodes
+      .filter((node) => !node.archived && node.type !== "note")
+      .map((node) => node.id),
+  );
+  // Drop stale boxes/routes left in cached layouts by archived or removed nodes.
+  const mainNodes = layout.nodes.filter((box) => mainIds.has(box.id)).map((box) => ({ ...box }));
+  const anchors = new Map(mainNodes.map((box) => [box.id, box]));
+  const occupied = mainNodes.map((box) => ({ ...box }));
 
+  const groups = new Map<string, LayoutNodeBox[]>();
+  const parked: LayoutNodeBox[] = [];
   for (const note of noteNodes) {
-    const box = boxes.get(note.id) ?? {
-      id: note.id,
-      ...measure(note),
-      x: 0,
-      y: 0,
-    };
-    const anchor = note.anchor === undefined ? undefined : boxes.get(note.anchor);
-    if (anchor === undefined) {
-      boxes.set(note.id, box);
+    const size = { id: note.id, ...measure(note) };
+    const anchorId = note.anchor;
+    if (anchorId === undefined || !anchors.has(anchorId)) {
+      parked.push({ ...size, x: 0, y: 0 });
       continue;
     }
-    const slot = findNoteSlot(anchor, box, occupied);
-    box.x = slot.x;
-    box.y = slot.y;
-    boxes.set(note.id, box);
-    occupied.push({ ...box });
+    const group = groups.get(anchorId) ?? [];
+    group.push({ ...size, x: 0, y: 0 });
+    groups.set(anchorId, group);
   }
 
-  const noteByAnchor = new Map(noteNodes.map((node) => [node.id, node.anchor] as const));
-  const edges = layout.edges.map((route) => {
-    if (noteByAnchor.get(route.to) !== route.from) return route;
-    const anchor = boxes.get(route.from);
-    const note = boxes.get(route.to);
-    if (anchor === undefined || note === undefined) return route;
-    return { ...route, sections: [bindingSection(anchor, note)] };
+  const placed: LayoutNodeBox[] = [];
+  for (const [anchorId, notes] of groups) {
+    const anchor = anchors.get(anchorId);
+    if (anchor === undefined) continue;
+    const boxes = placeNoteCluster(anchor, notes, occupied);
+    placed.push(...boxes);
+    occupied.push(...boxes);
+  }
+
+  if (parked.length > 0) {
+    const right = occupied.reduce((max, box) => Math.max(max, box.x + box.width), 0) + NOTE_OFFSET;
+    let cursor = 0;
+    for (const note of parked) {
+      const box = { ...note, x: right, y: cursor };
+      cursor += note.height + NOTE_SLOT_GAP;
+      placed.push(box);
+      occupied.push(box);
+    }
+  }
+
+  const noteAnchor = new Map<string, string>();
+  for (const node of noteNodes) {
+    if (node.anchor !== undefined && anchors.has(node.anchor)) {
+      noteAnchor.set(node.id, node.anchor);
+    }
+  }
+  const mainRoutes = layout.edges.filter(
+    (route) => mainIds.has(route.from) && mainIds.has(route.to),
+  );
+  const bindingRoutes = placed.flatMap((note) => {
+    const anchorId = noteAnchor.get(note.id);
+    const anchor = anchorId === undefined ? undefined : anchors.get(anchorId);
+    if (anchorId === undefined || anchor === undefined) return [];
+    const existing = layout.edges.find((route) => route.from === anchorId && route.to === note.id);
+    const obstacles = [...mainNodes, ...placed].filter(
+      (box) => box.id !== note.id && box.id !== anchorId,
+    );
+    return [
+      {
+        id: existing?.id ?? `note:${note.id}`,
+        from: anchorId,
+        to: note.id,
+        sections: [bindingSection(anchor, note, obstacles)],
+      },
+    ];
   });
 
+  const nodes = [...mainNodes, ...placed];
   let width = 0;
   let height = 0;
-  for (const box of boxes.values()) {
+  for (const box of nodes) {
     width = Math.max(width, box.x + box.width);
     height = Math.max(height, box.y + box.height);
   }
@@ -345,8 +577,8 @@ export function placeNotesAroundAnchors(
     ...layout,
     width: round(width),
     height: round(height),
-    nodes: layout.nodes.map((box) => boxes.get(box.id) ?? box),
-    edges,
+    nodes,
+    edges: [...mainRoutes, ...bindingRoutes],
   };
 }
 

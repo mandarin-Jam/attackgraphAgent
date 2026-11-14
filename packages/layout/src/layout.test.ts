@@ -63,13 +63,14 @@ describe("buildElkGraph", () => {
     expect(ELK_VERSION).toBe("0.12.1");
   });
 
-  it("turns note anchors into layout edges", () => {
+  it("keeps notes out of the main ELK graph", () => {
     const graph = buildElkGraph(
       projection([node("N1"), node("U1", { type: "note", title: "备注", anchor: "N1" })]),
       fixedNodeMeasurement,
     );
 
-    expect(graph.edges).toEqual([{ id: "e1", sources: ["N1"], targets: ["U1"] }]);
+    expect(graph.children?.map((child) => child.id)).toEqual(["N1"]);
+    expect(graph.edges).toEqual([]);
   });
 });
 
@@ -103,7 +104,7 @@ describe("layoutGraph", () => {
     expect(result.height).toBeGreaterThan(0);
   });
 
-  it("places a note in the layer right of its anchor", async () => {
+  it("places a note just right of its anchor", async () => {
     const result = await layoutGraph(
       projection([node("N1"), node("U1", { type: "note", title: "备注", anchor: "N1" })]),
     );
@@ -112,10 +113,44 @@ describe("layoutGraph", () => {
 
     expect(anchor).toBeDefined();
     expect(note).toBeDefined();
-    expect((note?.x ?? 0) - ((anchor?.x ?? 0) + (anchor?.width ?? 0))).toBe(120);
+    expect((note?.x ?? 0) - ((anchor?.x ?? 0) + (anchor?.width ?? 0))).toBe(32);
     expect(note?.y).toBe(anchor?.y);
     const binding = result.edges.find((route) => route.from === "N1" && route.to === "U1");
     expect(binding?.sections).toHaveLength(1);
+  });
+
+  it("does not let notes reshape the main graph", async () => {
+    const chain = [node("N1"), node("N2"), node("N3")];
+    const edges = [edge("N1", "N2"), edge("N2", "N3")];
+    const plain = await layoutGraph(projection(chain, edges));
+    const annotated = await layoutGraph(
+      projection([...chain, node("U1", { type: "note", title: "备注", anchor: "N2" })], edges),
+    );
+
+    expect(annotated.nodes.filter((value) => value.id !== "U1")).toEqual(plain.nodes);
+    expect(annotated.edges.filter((route) => route.to !== "U1")).toEqual(plain.edges);
+  });
+
+  it("routes note leaders around intervening nodes", async () => {
+    const result = await layoutGraph(
+      projection(
+        [
+          node("N1"),
+          node("N2"),
+          node("N3"),
+          node("U1", { type: "note", title: "备注一", anchor: "N2" }),
+          node("U2", { type: "note", title: "备注二", anchor: "N2" }),
+          node("U3", { type: "note", title: "备注三", anchor: "N2" }),
+        ],
+        [edge("N1", "N2"), edge("N2", "N3")],
+      ),
+    );
+
+    const route = result.edges.find((value) => value.to === "U2");
+    expect(route?.sections[0]?.bends.length).toBeGreaterThan(0);
+    const anchor = result.nodes.find((value) => value.id === "N2");
+    const note = result.nodes.find((value) => value.id === "U2");
+    expect((note?.y ?? 0) > (anchor?.y ?? 0)).toBe(true);
   });
 
   it("stacks several notes on one anchor without overlap", async () => {

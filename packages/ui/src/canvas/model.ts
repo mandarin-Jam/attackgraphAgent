@@ -42,6 +42,8 @@ export interface RoutedEdgeData extends Record<string, unknown> {
 export interface BindingEdgeData extends Record<string, unknown> {
   noteId: string;
   anchorId: string;
+  /** Obstacle-aware leader route computed by the annotation layer. */
+  sections: LayoutEdgeSection[];
   dimmed?: boolean;
 }
 
