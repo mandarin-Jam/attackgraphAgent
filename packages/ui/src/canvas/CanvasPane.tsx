@@ -85,9 +85,26 @@ interface ContextMenuState {
 const MENU_WIDTH = 200;
 const MENU_HEIGHT = 190;
 const MENU_MARGIN = 8;
+const NOTES_VISIBLE_KEY = "attackgraph.canvas.notesVisible";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function readNotesVisible(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(NOTES_VISIBLE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function writeNotesVisible(visible: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(NOTES_VISIBLE_KEY, visible ? "1" : "0");
+  } catch {
+    // Private mode or disabled storage: the toggle still works for this session.
+  }
 }
 
 function clampMenu(x: number, y: number): { x: number; y: number } {
@@ -110,6 +127,7 @@ export function CanvasPane({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<CanvasFilters>(EMPTY_FILTERS);
+  const [showNotes, setShowNotes] = useState(readNotesVisible);
   const [annotation, setAnnotation] = useState<AnnotationTarget | null>(null);
   const [annotationError, setAnnotationError] = useState<string | null>(null);
   const [annotationSaving, setAnnotationSaving] = useState(false);
@@ -202,6 +220,11 @@ export function CanvasPane({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleFullscreen]);
 
+  const updateNotesVisible = useCallback((visible: boolean) => {
+    setShowNotes(visible);
+    writeNotesVisible(visible);
+  }, []);
+
   const closeAnnotation = useCallback(() => {
     if (annotationSaving) return;
     setAnnotation(null);
@@ -219,13 +242,14 @@ export function CanvasPane({
         .create({ anchor: annotation.anchorId, lines })
         .then(() => {
           setAnnotation(null);
+          updateNotesVisible(true);
           setLiveMessage("用户注释已保存，已加入自动布局。");
           setReloadKey((value) => value + 1);
         })
         .catch((reason: unknown) => setAnnotationError(messageOf(reason)))
         .finally(() => setAnnotationSaving(false));
     },
-    [annotation, annotationSaving, nodeApi],
+    [annotation, annotationSaving, nodeApi, updateNotesVisible],
   );
 
   const openCreate = useCallback(
@@ -241,7 +265,9 @@ export function CanvasPane({
 
   const flow = useMemo(() => {
     if (data === null) return null;
-    const base = buildFlowGraph(data.projection, data.layout, filters);
+    const base = buildFlowGraph(data.projection, data.layout, filters, {
+      includeNotes: showNotes,
+    });
 
     const nodes: FlowNode[] = base.nodes.map((flowNode) => {
       const highlighted = flowNode.id === highlightNodeId;
@@ -296,7 +322,7 @@ export function CanvasPane({
     };
     latestFlowRef.current = next;
     return next;
-  }, [data, filters, onOpenRef, highlightNodeId, focusNode, nodeApi, openCreate, chain]);
+  }, [data, filters, onOpenRef, highlightNodeId, focusNode, nodeApi, openCreate, chain, showNotes]);
 
   useEffect(() => {
     if (highlightNodeId === undefined || data === null) return;
@@ -411,6 +437,19 @@ export function CanvasPane({
         {nodeApi !== undefined && (
           <span className="canvas-hint">右键节点或使用节点上的 ✎ 按钮新增注释</span>
         )}
+        <button
+          type="button"
+          className="button button-small"
+          aria-pressed={!showNotes}
+          title={showNotes ? "隐藏全部注释节点" : "显示全部注释节点"}
+          onClick={() => {
+            updateNotesVisible(!showNotes);
+            setLiveMessage(showNotes ? "已隐藏注释节点。" : "已显示注释节点。");
+          }}
+        >
+          <span aria-hidden="true">{showNotes ? "◉" : "○"}</span>{" "}
+          {showNotes ? "隐藏注释" : "显示注释"}
+        </button>
         <button
           type="button"
           className="button button-small canvas-fullscreen-toggle"

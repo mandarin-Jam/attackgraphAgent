@@ -161,6 +161,26 @@ describe("buildFlowGraph", () => {
     expect(flow.nodes[0]).toMatchObject({ id: "U1", position: { x: 1, y: 2 }, draggable: false });
   });
 
+  it("can hide operator notes while keeping the main graph intact", () => {
+    const annotated: GraphProjection = {
+      ...projection,
+      nodes: [...projection.nodes, node({ id: "U1", type: "note", title: "人工备注" })],
+    };
+    const annotatedLayout: LayoutResult = {
+      ...layout,
+      nodes: [...layout.nodes, { id: "U1", x: 500, y: 40, width: 220, height: 96 }],
+    };
+
+    const shown = buildFlowGraph(annotated, annotatedLayout);
+    const hidden = buildFlowGraph(annotated, annotatedLayout, EMPTY_FILTERS, {
+      includeNotes: false,
+    });
+
+    expect(shown.nodes.map((item) => item.id)).toContain("U1");
+    expect(hidden.nodes.map((item) => item.id)).toEqual(["N1", "N2", "N3"]);
+    expect(hidden.edges).toEqual(shown.edges);
+  });
+
   it("truncates long edge labels", () => {
     expect(truncateEdgeLabel("short")).toBe("short");
     expect(truncateEdgeLabel("12345678901234567")).toBe("1234567890123456…");

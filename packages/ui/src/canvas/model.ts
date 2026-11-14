@@ -102,13 +102,22 @@ export function truncateEdgeLabel(label: string, max = 16): string {
   return label.length > max ? `${label.slice(0, max)}…` : label;
 }
 
+export interface FlowGraphOptions {
+  /** Operator annotations can be hidden without touching the main graph. */
+  includeNotes?: boolean;
+}
+
 export function buildFlowGraph(
   projection: GraphProjection,
   layout: LayoutResult,
   filters: CanvasFilters = EMPTY_FILTERS,
+  options: FlowGraphOptions = {},
 ): FlowGraph {
   const boxes = new Map(layout.nodes.map((box) => [box.id, box]));
-  const candidates = projection.nodes.filter((node) => !node.archived && boxes.has(node.id));
+  const includeNotes = options.includeNotes !== false;
+  const candidates = projection.nodes.filter(
+    (node) => !node.archived && boxes.has(node.id) && (includeNotes || node.type !== "note"),
+  );
   const candidateIds = new Set(candidates.map((node) => node.id));
   const active = filtersActive(filters);
   const matchedIds = new Set(
