@@ -23,6 +23,8 @@ export const TASK_RUN_DIRS = Object.freeze({
   layout: "layout",
   render: "render",
   vulnerabilities: "vulnerabilities",
+  /** Host path bind-mounted into every task container at `/workspace`. */
+  workspace: "workspace",
 });
 
 export interface TaskRunPaths {
@@ -37,6 +39,7 @@ export interface TaskRunPaths {
   layoutDir: string;
   renderDir: string;
   vulnerabilitiesDir: string;
+  workspaceDir: string;
 }
 
 export interface ArtifactFile {
@@ -59,6 +62,7 @@ export function taskRunPaths(runDir: string): TaskRunPaths {
     layoutDir: join(runDir, TASK_RUN_DIRS.layout),
     renderDir: join(runDir, TASK_RUN_DIRS.render),
     vulnerabilitiesDir: join(runDir, TASK_RUN_DIRS.vulnerabilities),
+    workspaceDir: join(runDir, TASK_RUN_DIRS.workspace),
   };
 }
 
@@ -70,6 +74,7 @@ export async function ensureTaskRunDir(runDir: string): Promise<TaskRunPaths> {
     mkdir(paths.layoutDir, { recursive: true }),
     mkdir(paths.renderDir, { recursive: true }),
     mkdir(paths.vulnerabilitiesDir, { recursive: true }),
+    mkdir(paths.workspaceDir, { recursive: true }),
   ]);
   return paths;
 }

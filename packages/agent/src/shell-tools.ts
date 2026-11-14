@@ -55,7 +55,7 @@ const ShellInputSchema = z.strictObject({
     .min(1)
     .max(1024)
     .optional()
-    .describe("可选：命令的工作目录，必须是绝对路径"),
+    .describe("可选：命令的工作目录，必须是绝对路径；默认 /workspace"),
   timeoutMs: z
     .number()
     .int()

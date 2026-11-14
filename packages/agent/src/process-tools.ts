@@ -29,7 +29,7 @@ export interface ProcessToolPort {
 
 const ExecInputSchema = z.strictObject({
   command: z.string().min(1).max(65_536).describe("在沙箱内执行的 shell 命令"),
-  workingDir: z.string().min(1).max(1024).optional().describe("绝对工作目录"),
+  workingDir: z.string().min(1).max(1024).optional().describe("绝对工作目录；默认 /workspace"),
   env: z.record(z.string().min(1).max(256), z.string().max(8192)).optional(),
   background: z
     .boolean()

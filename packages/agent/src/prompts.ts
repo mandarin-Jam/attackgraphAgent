@@ -108,6 +108,10 @@ export interface TaskPromptOptions {
   description?: string;
 }
 
+const WORKSPACE_SECTION = `## 工作区
+- 沙箱的默认工作目录固定为 \`/workspace\`，run_command 未指定 workingDir 时在该目录执行。
+- \`/workspace\` 挂载自本任务的宿主产出目录，容器重建后文件仍在；图、事件、报告与审计文件在容器外，不可通过文件工具读写。`;
+
 function descriptionSection(description: string | undefined): string {
   if (description === undefined || description.trim().length === 0) return "";
   return `\n## 任务说明\n${description.trim()}\n`;
@@ -122,7 +126,7 @@ function capabilityLines(capabilities: TaskCapabilities): string[] {
   }
   if (capabilities.shell === true) {
     lines.push(
-      "- run_command：在隔离沙箱执行 shell；read_file/write_file 读写容器内文件与生成 payload。",
+      "- run_command：在隔离沙箱执行 shell（默认 /workspace）；read_file/write_file 读写容器内文件与生成 payload。",
     );
   }
   if (capabilities.processes === true) {
@@ -154,7 +158,7 @@ export function buildTaskStartPrompt(options: TaskPromptOptions): string {
   return `开始执行任务「${options.taskName}」。
 目标：
 ${targets}
-${descriptionSection(options.description)}
+${descriptionSection(options.description)}${capabilities.shell === true ? `\n${WORKSPACE_SECTION}\n` : ""}
 ## 可用动作
 ${capabilityLines(capabilities).join("\n")}
 
@@ -169,8 +173,8 @@ export function buildTaskResumePrompt(options: TaskPromptOptions): string {
   const capabilities = options.capabilities ?? {};
   return `继续执行任务「${options.taskName}」。
 
-沙箱容器、后台进程和浏览器页面在暂停/重启后不会保留；图、事件与报告会保留。先调用 graph_status 读取已完成、未完成与已有总结，再按需重建会话，不要重复已记录的步骤。
-${descriptionSection(options.description)}
+沙箱容器与后台进程在暂停/重启后不会保留，/workspace 中的文件会保留；图、事件与报告也会保留。先调用 graph_status 读取已完成、未完成与已有总结，再按需重建会话，不要重复已记录的步骤。
+${descriptionSection(options.description)}${capabilities.shell === true ? `\n${WORKSPACE_SECTION}\n` : ""}
 ## 可用动作
 ${capabilityLines(capabilities).join("\n")}
 

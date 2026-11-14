@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { resolve } from "node:path";
 import {
   ensureTaskRunDir,
   readTaskRecord as readPersistedTask,
@@ -24,7 +24,8 @@ export function assertTaskId(id: string): void {
 
 export function taskRunDir(runsRoot: string, id: string): string {
   assertTaskId(id);
-  return join(runsRoot, id);
+  // Absolute host paths are required for Docker bind mounts.
+  return resolve(runsRoot, id);
 }
 
 /** Create the run directory skeleton and persist the initial `run.json`. */

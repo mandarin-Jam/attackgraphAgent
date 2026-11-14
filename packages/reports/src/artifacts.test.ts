@@ -46,12 +46,13 @@ describe("taskRunPaths / ensureTaskRunDir", () => {
     expect(paths.runJson).toBe(join(runDir, TASK_RUN_FILES.run));
     expect(paths.events).toBe(join(runDir, TASK_RUN_FILES.events));
     expect(paths.layoutDir).toBe(join(runDir, TASK_RUN_DIRS.layout));
+    expect(paths.workspaceDir).toBe(join(runDir, TASK_RUN_DIRS.workspace));
   });
 
   it("creates the standard directory skeleton", async () => {
     await ensureTaskRunDir(runDir);
     const entries = (await readdir(runDir)).sort();
-    expect(entries).toEqual(["layout", "render", "vulnerabilities"]);
+    expect(entries).toEqual(["layout", "render", "vulnerabilities", "workspace"]);
   });
 });
 

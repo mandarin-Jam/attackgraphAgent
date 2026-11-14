@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { isAbsolute } from "node:path";
 import { AttackgraphError, type SandboxResources } from "@attackgraph/shared";
 import type Dockerode from "dockerode";
 import {
@@ -11,6 +12,12 @@ import {
 import type { QuotaLease, QuotaManager } from "./quota.js";
 import { type ResourceSpec, resolveResources } from "./resources.js";
 import { assertNetworkMode, type NetworkPolicy } from "./scope.js";
+
+/**
+ * Fixed mount point for the task workspace. The host backing directory differs
+ * per task, but the container path is part of the agent-facing contract.
+ */
+export const SANDBOX_WORKSPACE_DIR = "/workspace";
 
 export const MANAGED_LABEL = "attackgraph.managed";
 export const TASK_LABEL = "attackgraph.task";
@@ -42,8 +49,18 @@ export interface CreateSandboxOptions {
   labels?: Record<string, string>;
   command?: readonly string[];
   workingDir?: string;
+  /** Host paths bind-mounted into the container. */
+  mounts?: readonly SandboxMount[];
   /** Per-task sandbox cap; overrides the manager default. */
   taskMaxSandboxes?: number;
+}
+
+export interface SandboxMount {
+  /** Absolute host path. */
+  source: string;
+  /** Absolute container path. */
+  target: string;
+  readOnly?: boolean;
 }
 
 export interface SandboxManagerOptions {
@@ -111,6 +128,34 @@ export function assertExtraHosts(values: readonly string[] | undefined): string[
       throw new AttackgraphError("VALIDATION_ERROR", "无效的 extra_hosts 条目", { value });
     }
     return trimmed;
+  });
+}
+
+/** Validate bind mounts before building Docker `Binds` entries. */
+export function assertMounts(mounts: readonly SandboxMount[] | undefined): string[] {
+  if (mounts === undefined) return [];
+  const targets = new Set<string>();
+  return mounts.map((mount) => {
+    const source = mount.source.trim();
+    const target = mount.target.trim();
+    if (
+      !isAbsolute(source) ||
+      !isAbsolute(target) ||
+      source.includes(":") ||
+      target.includes(":") ||
+      source.includes("\0") ||
+      target.includes("\0")
+    ) {
+      throw new AttackgraphError("VALIDATION_ERROR", "无效的沙箱挂载", {
+        source: mount.source,
+        target: mount.target,
+      });
+    }
+    if (targets.has(target)) {
+      throw new AttackgraphError("VALIDATION_ERROR", "挂载目标重复", { target });
+    }
+    targets.add(target);
+    return `${source}:${target}:${mount.readOnly === true ? "ro" : "rw"}`;
   });
 }
 
@@ -184,6 +229,7 @@ export class SandboxManager {
     };
     const env = Object.entries(options.env ?? {}).map(([key, value]) => `${key}=${value}`);
     const extraHosts = assertExtraHosts(options.extraHosts ?? this.extraHosts);
+    const binds = assertMounts(options.mounts);
     const lease = this.quota?.acquireSandbox(taskId, {
       taskMaxSandboxes: options.taskMaxSandboxes ?? this.taskMaxSandboxes,
       ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
@@ -210,6 +256,7 @@ export class SandboxManager {
             SecurityOpt: ["no-new-privileges:true"],
             NetworkMode: network,
             ...(extraHosts.length === 0 ? {} : { ExtraHosts: extraHosts }),
+            ...(binds.length === 0 ? {} : { Binds: binds }),
             AutoRemove: false,
           },
         }),

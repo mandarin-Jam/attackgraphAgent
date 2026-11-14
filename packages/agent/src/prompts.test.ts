@@ -79,6 +79,8 @@ describe("buildTaskStartPrompt", () => {
     });
     expect(httpOnly).toContain("http_request");
     expect(httpOnly).not.toContain("run_command");
+    expect(prompt).toContain("/workspace");
+    expect(httpOnly).not.toContain("/workspace");
   });
 
   it("includes the web CTF workflow and anti-fabrication rule", () => {
@@ -100,10 +102,11 @@ describe("buildTaskStartPrompt", () => {
     expect(buildTaskStartPrompt(taskPrompt)).not.toContain("## 任务说明");
   });
 
-  it("resume prompt warns that processes and pages are recreated", () => {
+  it("resume prompt warns that containers and processes are recreated", () => {
     const prompt = buildTaskResumePrompt(taskPrompt);
     expect(prompt).toContain("不会保留");
-    expect(prompt).toContain("事件与报告会保留");
+    expect(prompt).toContain("事件与报告也会保留");
+    expect(prompt).toContain("/workspace 中的文件会保留");
     expect(prompt).toContain("graph_status");
     expect(prompt).toContain("不要重复已记录的步骤");
   });

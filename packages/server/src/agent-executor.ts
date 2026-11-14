@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AgentControl,
@@ -26,6 +26,7 @@ import {
   buildTaskSummary,
   parseVulnerabilityList,
   ReportBook,
+  TASK_RUN_DIRS,
   writeCoverageJson,
   writeSarif,
   writeTaskSummary,
@@ -43,6 +44,7 @@ import {
   type ProcessStopResult,
   type ProcessWriteResult,
   QuotaManager,
+  SANDBOX_WORKSPACE_DIR,
   SandboxManager,
   ShellProcessManager,
   ShellRunner,
@@ -183,7 +185,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     return this.runner.run({
       containerId,
       command: input.command,
-      ...(input.workingDir === undefined ? {} : { workingDir: input.workingDir }),
+      workingDir: input.workingDir ?? SANDBOX_WORKSPACE_DIR,
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
     });
   }
@@ -241,7 +243,11 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
       outcome: "allowed",
       detail: { mode: input.wait === true ? "wait" : "background" },
     });
-    return this.processes.start({ containerId, ...input });
+    return this.processes.start({
+      ...input,
+      containerId,
+      workingDir: input.workingDir ?? SANDBOX_WORKSPACE_DIR,
+    });
   }
 
   async write(sessionId: string, chars: string): Promise<ProcessWriteResult> {
@@ -291,9 +297,14 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
 
   private async open(): Promise<string> {
     await this.manager.ensureAvailable();
+    // The host directory is task-specific; the container path never changes.
+    const workspaceDir = join(this.options.task.runDir, TASK_RUN_DIRS.workspace);
+    await mkdir(workspaceDir, { recursive: true });
     const sandbox = await this.manager.create({
       taskId: this.options.task.id,
       command: ["sleep", "infinity"],
+      workingDir: SANDBOX_WORKSPACE_DIR,
+      mounts: [{ source: workspaceDir, target: SANDBOX_WORKSPACE_DIR }],
       ...(this.options.spec.sandbox?.env === undefined
         ? {}
         : { env: this.options.spec.sandbox.env }),

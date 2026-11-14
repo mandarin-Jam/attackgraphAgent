@@ -9,6 +9,7 @@ import type {
 import {
   type CreateSandboxOptions,
   MANAGED_LABEL,
+  SANDBOX_WORKSPACE_DIR,
   SandboxManager,
   SCOPE_LABEL,
   TASK_LABEL,
@@ -241,6 +242,42 @@ describe("SandboxManager.create", () => {
     expect(docker.options[0]?.HostConfig).toMatchObject({ NetworkMode: "none" });
     expect(docker.options[1]?.Image).toBe("custom:2");
     expect(docker.options[1]?.HostConfig).toMatchObject({ NetworkMode: "bridge" });
+  });
+
+  it("bind-mounts the task workspace at a fixed container path", async () => {
+    const { docker, manager } = setup();
+    await manager.create({
+      ...baseCreate,
+      workingDir: SANDBOX_WORKSPACE_DIR,
+      mounts: [
+        { source: "/runs/task-1/workspace", target: SANDBOX_WORKSPACE_DIR },
+        { source: "/runs/task-1/evidence", target: "/evidence", readOnly: true },
+      ],
+    });
+
+    expect(docker.options[0]?.WorkingDir).toBe("/workspace");
+    expect(docker.options[0]?.HostConfig).toMatchObject({
+      Binds: ["/runs/task-1/workspace:/workspace:rw", "/runs/task-1/evidence:/evidence:ro"],
+    });
+  });
+
+  it("rejects relative or duplicate mounts", async () => {
+    const { manager } = setup();
+    await expect(
+      manager.create({
+        ...baseCreate,
+        mounts: [{ source: "runs/task-1/workspace", target: SANDBOX_WORKSPACE_DIR }],
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(
+      manager.create({
+        ...baseCreate,
+        mounts: [
+          { source: "/a", target: SANDBOX_WORKSPACE_DIR },
+          { source: "/b", target: SANDBOX_WORKSPACE_DIR },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 
   it("injects extra hosts for reaching a host-local target", async () => {

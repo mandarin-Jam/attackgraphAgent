@@ -1,7 +1,16 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import type {
+  DockerPort,
+  SandboxContainer,
+  SandboxContainerInfo,
+  SandboxExec,
+  SandboxInspect,
+} from "@attackgraph/sandbox";
 import type { TaskConfigFile } from "@attackgraph/shared";
+import { RunContext } from "@openai/agents";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentTaskExecutor } from "./agent-executor.js";
 import { TaskService } from "./task-service.js";
@@ -43,6 +52,90 @@ afterEach(async () => {
   service = undefined;
   await rm(root, { recursive: true, force: true });
 });
+
+function dockerFrame(text: string): Buffer {
+  const payload = Buffer.from(text);
+  const header = Buffer.alloc(8);
+  header[0] = 1;
+  header.writeUInt32BE(payload.length, 4);
+  return Buffer.concat([header, payload]);
+}
+
+class FakeExec implements SandboxExec {
+  async start(): Promise<NodeJS.ReadableStream> {
+    return Readable.from([dockerFrame("ok\n")]);
+  }
+
+  async inspect(): Promise<{ ExitCode: number | null; Running: boolean }> {
+    return { ExitCode: 0, Running: false };
+  }
+}
+
+class FakeWorkspaceContainer implements SandboxContainer {
+  readonly id = "container-workspace";
+  readonly execCalls: Array<{ WorkingDir?: string }> = [];
+
+  async start(): Promise<unknown> {
+    return undefined;
+  }
+
+  async stop(): Promise<unknown> {
+    return undefined;
+  }
+
+  async remove(): Promise<unknown> {
+    return undefined;
+  }
+
+  async inspect(): Promise<SandboxInspect> {
+    return {
+      Id: this.id,
+      Name: "/fake-workspace",
+      State: { Status: "running", Running: true, ExitCode: 0, Pid: 1 },
+    };
+  }
+
+  async exec(options: { WorkingDir?: string }): Promise<SandboxExec> {
+    this.execCalls.push(options);
+    return new FakeExec();
+  }
+
+  async getArchive(): Promise<never> {
+    throw new Error("not implemented");
+  }
+
+  async putArchive(): Promise<never> {
+    throw new Error("not implemented");
+  }
+}
+
+class FakeWorkspaceDocker implements DockerPort {
+  readonly container = new FakeWorkspaceContainer();
+  readonly createCalls: Array<Parameters<DockerPort["createContainer"]>[0]> = [];
+
+  async createContainer(
+    options: Parameters<DockerPort["createContainer"]>[0],
+  ): Promise<SandboxContainer> {
+    this.createCalls.push(options);
+    return this.container;
+  }
+
+  getContainer(): SandboxContainer {
+    return this.container;
+  }
+
+  async listContainers(): Promise<SandboxContainerInfo[]> {
+    return [];
+  }
+
+  async ping(): Promise<unknown> {
+    return "OK";
+  }
+}
+
+type InvokableTool = {
+  invoke: (context: RunContext, input: string) => Promise<unknown>;
+};
 
 describe("SVC-3 Agent runtime wiring", () => {
   it("starts the loop on resume and persists graph, summary, and task spec", async () => {
@@ -186,6 +279,48 @@ describe("SVC-3 Agent runtime wiring", () => {
         "create_vulnerability_report",
       ]),
     );
+  });
+
+  it("mounts the per-task workspace into the container at /workspace", async () => {
+    const docker = new FakeWorkspaceDocker();
+    let taskId = "";
+    const executor = new AgentTaskExecutor({
+      docker,
+      runnerFactory: (agent) => ({
+        run: async () => {
+          const tool = agent.tools.find((entry) => entry.name === "run_command") as
+            | InvokableTool
+            | undefined;
+          if (tool === undefined) throw new Error("missing run_command");
+          await tool.invoke(new RunContext(), JSON.stringify({ command: "pwd" }));
+          return { output: "done", turns: 1, usage: { inputTokens: 1, outputTokens: 1 } };
+        },
+      }),
+    });
+    service = new TaskService({ runsRoot: root, executor });
+    await service.init();
+    const task = await service.createTask({
+      version: 1,
+      task: {
+        name: "runtime.workspace",
+        targets: ["https://example.com"],
+        mode: "single",
+        model: "fake/model",
+        sandbox: { image: "fake-sandbox:latest" },
+      },
+    });
+    taskId = task.id;
+
+    await service.resumeTask(task.id);
+    await waitFor(() => service?.getTask(taskId).status === "completed");
+
+    const workspace = join(task.runDir, "workspace");
+    await expect(access(workspace)).resolves.toBeUndefined();
+    expect(docker.createCalls[0]?.WorkingDir).toBe("/workspace");
+    expect(docker.createCalls[0]?.HostConfig).toMatchObject({
+      Binds: [`${workspace}:/workspace:rw`],
+    });
+    expect(docker.container.execCalls[0]?.WorkingDir).toBe("/workspace");
   });
 
   it("records a budget violation as an error outcome", async () => {
