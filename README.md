@@ -214,23 +214,28 @@ limits:
 
 服务仅监听 loopback 地址（`127.0.0.1`、`localhost`、`::1`），拒绝 `0.0.0.0` 等对外接口。
 
-| 方法     | 路径                                     | 说明                         |
-| -------- | ---------------------------------------- | ---------------------------- |
-| `GET`    | `/api/health`                            | 健康检查                     |
-| `GET`    | `/api/tasks`                             | 任务列表                     |
-| `POST`   | `/api/tasks`                             | 创建任务（任务配置 JSON）    |
-| `GET`    | `/api/tasks/:id`                         | 任务详情                     |
-| `DELETE` | `/api/tasks/:id?deleteRun=true`          | 删除任务（可选删除 run）     |
-| `POST`   | `/api/tasks/:id/pause`                   | 暂停                         |
-| `POST`   | `/api/tasks/:id/resume`                  | 恢复                         |
-| `POST`   | `/api/tasks/:id/cancel`                  | 取消                         |
-| `GET`    | `/api/tasks/:id/stream`                  | SSE：状态、图 revision、产物 |
-| `GET`    | `/api/tasks/:id/chains`                  | 画布摘要                     |
-| `GET`    | `/api/tasks/:id/chains/:chain/graph`     | 图投影                       |
-| `GET`    | `/api/tasks/:id/chains/:chain/layout`    | 固化布局                     |
-| `GET`    | `/api/tasks/:id/chains/:chain/svg?rev=N` | SVG 导出                     |
-| `GET`    | `/api/tasks/:id/artifacts`               | 产出物索引                   |
-| `GET`    | `/api/tasks/:id/reports`                 | 任务总结与漏洞列表           |
+| 方法     | 路径                                                  | 说明                         |
+| -------- | ----------------------------------------------------- | ---------------------------- |
+| `GET`    | `/api/health`                                         | 健康检查                     |
+| `GET`    | `/api/tasks`                                          | 任务列表                     |
+| `POST`   | `/api/tasks`                                          | 创建任务（任务配置 JSON）    |
+| `GET`    | `/api/tasks/:id`                                      | 任务详情                     |
+| `DELETE` | `/api/tasks/:id?deleteRun=true`                       | 删除任务（可选删除 run）     |
+| `POST`   | `/api/tasks/:id/pause`                                | 暂停                         |
+| `POST`   | `/api/tasks/:id/resume`                               | 恢复                         |
+| `POST`   | `/api/tasks/:id/cancel`                               | 取消                         |
+| `GET`    | `/api/tasks/:id/stream`                               | SSE：状态、图 revision、产物 |
+| `GET`    | `/api/tasks/:id/chains`                               | 画布摘要                     |
+| `GET`    | `/api/tasks/:id/chains/:chain/graph`                  | 图投影                       |
+| `GET`    | `/api/tasks/:id/chains/:chain/layout`                 | 固化布局                     |
+| `GET`    | `/api/tasks/:id/chains/:chain/svg?rev=N`              | SVG 导出                     |
+| `POST`   | `/api/tasks/:id/chains/:chain/nodes`                  | 新建用户注释节点（`U*`）     |
+| `PATCH`  | `/api/tasks/:id/chains/:chain/nodes/:nodeId`          | 编辑用户注释节点             |
+| `PUT`    | `/api/tasks/:id/chains/:chain/nodes/:nodeId/position` | 保存节点拖拽位置             |
+| `GET`    | `/api/tasks/:id/artifacts`                            | 产出物索引                   |
+| `GET`    | `/api/tasks/:id/reports`                              | 任务总结与漏洞列表           |
+
+用户注释节点由操作者创建，类型限于 observation/milestone/goal/communication，状态限于 ready/success/fail/partial；Agent 既不能创建 `U*` 编号，也不能修改这些节点。节点拖拽位置持久化在 `layout/<chain>.user.json`，并在布局响应中覆盖 ELK 坐标，重新布局不会丢失。
 
 错误统一返回 `{ "error": { "code", "message", "details?" } }`；`VALIDATION_ERROR`/`INVALID_CONFIG` 为 400，`NOT_FOUND` 为 404，`CONFLICT`/`INVALID_STATE` 为 409。
 
@@ -272,6 +277,7 @@ runs/<task-id>/
   coverage.json
   report.sarif
   layout/<chain>.json      # 固化布局缓存
+  layout/<chain>.user.json # 用户节点拖拽位置
 ```
 
 ## 状态

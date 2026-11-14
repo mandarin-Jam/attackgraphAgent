@@ -262,6 +262,26 @@ async function route(
     return;
   }
 
+  if (
+    parts.length === 8 &&
+    parts[3] === "chains" &&
+    parts[5] === "nodes" &&
+    parts[7] === "position" &&
+    method === "PUT"
+  ) {
+    const chain = parts[4];
+    const nodeId = parts[6];
+    if (chain === undefined || nodeId === undefined) {
+      throw new AttackgraphError("NOT_FOUND", "route not found", { path: url.pathname });
+    }
+    sendJson(
+      res,
+      200,
+      await service.setUserNodePosition(taskId, chain, nodeId, await readJsonBody(req)),
+    );
+    return;
+  }
+
   if (parts.length === 6 && parts[3] === "chains" && method === "GET") {
     const chain = parts[4];
     const resource = parts[5];

@@ -255,6 +255,37 @@ describe("TaskService graph, layout, and SVG", () => {
     });
   });
 
+  it("persists operator drag positions and overlays them on layout", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    await tasks.createUserNode("task-1", "root", { type: "observation", title: "人工备注" });
+    await tasks.layout("task-1", "root");
+
+    const moved = await tasks.setUserNodePosition("task-1", "root", "U1", { x: 42, y: 84 });
+    expect(moved).toEqual({ chain: "root", node: "U1", position: { x: 42, y: 84 } });
+
+    const layout = await tasks.layout("task-1", "root");
+    expect(layout.revision).toBe(1);
+    expect(layout.nodes.find((node) => node.id === "U1")).toMatchObject({ x: 42, y: 84 });
+    expect(await readdir(join(root, "task-1", "layout"))).toEqual(
+      expect.arrayContaining(["root.json", "root.user.json"]),
+    );
+
+    const events = await tasks.eventStore("task-1");
+    await events.append("root", [
+      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
+    ]);
+    await expect(
+      tasks.setUserNodePosition("task-1", "root", "N1", { x: 1, y: 2 }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(
+      tasks.setUserNodePosition("task-1", "root", "U1", { x: Number.NaN, y: 2 }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(
+      tasks.setUserNodePosition("task-1", "root", "U9", { x: 1, y: 2 }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("reports empty artifacts and reports", async () => {
     const tasks = service();
     await tasks.createTask(config());

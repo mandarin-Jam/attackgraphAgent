@@ -26,8 +26,8 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
   return (
     <div
       className={`graph-node graph-node-${node.status}${
-        selected ? " graph-node-selected" : ""
-      }${highlightClass}${dimmedClass}`}
+        node.origin === "user" ? " graph-node-user" : ""
+      }${selected ? " graph-node-selected" : ""}${highlightClass}${dimmedClass}`}
       style={{ borderColor: selected || data.highlighted ? "#ffffff" : "#2a3140" }}
     >
       <Handle type="target" position={Position.Left} className="flow-handle-hidden" />
@@ -36,6 +36,7 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
           {TYPE_ICONS[node.type]}
         </span>
         <span className="graph-node-type">{node.type.toUpperCase()}</span>
+        {node.origin === "user" && <span className="graph-node-origin">用户</span>}
         <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>
         <button
           type="button"

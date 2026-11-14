@@ -585,6 +585,68 @@ body {
   font-size: 11px;
 }
 
+.canvas-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--panel-border);
+  background: rgba(77, 163, 255, 0.05);
+}
+
+.canvas-editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.canvas-editor-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.canvas-editor-title {
+  flex: 1;
+}
+
+.canvas-editor-title input {
+  min-width: 220px;
+}
+
+.canvas-editor-static {
+  padding-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.canvas-editor textarea {
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.canvas-editor textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.canvas-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.canvas-editor-error {
+  margin: 0;
+}
+
 .canvas-flow {
   height: 56vh;
   min-height: 320px;
@@ -632,6 +694,18 @@ body {
 
 .graph-node-type-icon {
   font-size: 11px;
+}
+
+.graph-node-user {
+  cursor: grab;
+}
+
+.graph-node-origin {
+  border: 1px solid #8a7bff;
+  border-radius: 999px;
+  padding: 0 5px;
+  color: #b9b0ff;
+  font-size: 9px;
 }
 
 .graph-node-status {

@@ -1,8 +1,14 @@
 import type { ChainSummary } from "@attackgraph/core";
-import type { GraphProjection, TaskRecord } from "@attackgraph/shared";
+import type {
+  GraphNode,
+  GraphProjection,
+  TaskRecord,
+  UserNodeAddInput,
+  UserNodeUpdateInput,
+} from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
-import { type CanvasApi, CanvasPane } from "../canvas/CanvasPane.js";
+import { type CanvasApi, type CanvasNodeApi, CanvasPane } from "../canvas/CanvasPane.js";
 import { type CrossChainRef, collectChainRefs, parseCanvasRef } from "../canvas/refs.js";
 import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 import { StatusBadge } from "../components/StatusBadge.js";
@@ -12,6 +18,23 @@ import { StatusBadge } from "../components/StatusBadge.js";
 export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
   chains(taskId: string): Promise<ChainSummary[]>;
   taskStreamUrl?(taskId: string): string;
+  createUserNode?(
+    taskId: string,
+    chain: string,
+    input: UserNodeAddInput,
+  ): Promise<{ revision: number; node: GraphNode }>;
+  updateUserNode?(
+    taskId: string,
+    chain: string,
+    nodeId: string,
+    input: UserNodeUpdateInput,
+  ): Promise<{ revision: number; node: GraphNode }>;
+  setUserNodePosition?(
+    taskId: string,
+    chain: string,
+    nodeId: string,
+    position: { x: number; y: number },
+  ): Promise<unknown>;
 }
 
 const STREAM_LABELS: Record<TaskStreamState, string> = {
@@ -245,6 +268,21 @@ export function TaskDetail({
     [chains, view, openChains, highlight],
   );
 
+  const nodeApiFor = useCallback(
+    (chain: string): CanvasNodeApi | undefined => {
+      const create = client.createUserNode;
+      const update = client.updateUserNode;
+      const move = client.setUserNodePosition;
+      if (create === undefined || update === undefined || move === undefined) return undefined;
+      return {
+        create: (input) => create.call(client, task.id, chain, input),
+        update: (nodeId, input) => update.call(client, task.id, chain, nodeId, input),
+        move: (nodeId, position) => move.call(client, task.id, chain, nodeId, position),
+      };
+    },
+    [client, task.id],
+  );
+
   const goBack = useCallback(() => {
     const previous = refStack[refStack.length - 1];
     if (previous === undefined) return;
@@ -454,6 +492,7 @@ export function TaskDetail({
                     chain={chain.chain}
                     revision={chain.revision}
                     client={client}
+                    nodeApi={nodeApiFor(chain.chain)}
                     onOpenRef={openRef}
                     highlightNodeId={highlight[chain.chain]}
                   />

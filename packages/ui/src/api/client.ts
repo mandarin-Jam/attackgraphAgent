@@ -1,7 +1,14 @@
 import type { ChainSummary } from "@attackgraph/core";
 import type { LayoutResult } from "@attackgraph/layout";
 import type { Vulnerability } from "@attackgraph/reports";
-import type { GraphProjection, TaskConfigFile, TaskRecord } from "@attackgraph/shared";
+import type {
+  GraphNode,
+  GraphProjection,
+  TaskConfigFile,
+  TaskRecord,
+  UserNodeAddInput,
+  UserNodeUpdateInput,
+} from "@attackgraph/shared";
 
 /** UI-1: typed HTTP client for the local task service. */
 
@@ -43,6 +50,18 @@ export interface TaskReports {
 
 export interface DeleteTaskOptions {
   deleteRun?: boolean;
+}
+
+export interface UserNodeResult {
+  chain: string;
+  revision: number;
+  node: GraphNode;
+}
+
+export interface UserNodePositionResult {
+  chain: string;
+  node: string;
+  position: { x: number; y: number };
 }
 
 export interface ApiClientOptions {
@@ -140,6 +159,37 @@ export class AttackgraphApiClient {
   layout(taskId: string, chain: string): Promise<LayoutResult> {
     return this.request(
       `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/layout`,
+    );
+  }
+
+  createUserNode(taskId: string, chain: string, input: UserNodeAddInput): Promise<UserNodeResult> {
+    return this.request(
+      `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/nodes`,
+      { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(input) },
+    );
+  }
+
+  updateUserNode(
+    taskId: string,
+    chain: string,
+    nodeId: string,
+    input: UserNodeUpdateInput,
+  ): Promise<UserNodeResult> {
+    return this.request(
+      `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/nodes/${encodeURIComponent(nodeId)}`,
+      { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify(input) },
+    );
+  }
+
+  setUserNodePosition(
+    taskId: string,
+    chain: string,
+    nodeId: string,
+    position: { x: number; y: number },
+  ): Promise<UserNodePositionResult> {
+    return this.request(
+      `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/nodes/${encodeURIComponent(nodeId)}/position`,
+      { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(position) },
     );
   }
 

@@ -37,7 +37,8 @@ export interface FlowNode {
   position: { x: number; y: number };
   width: number;
   height: number;
-  draggable: false;
+  /** Operator annotations may be dragged; Agent nodes stay read-only. */
+  draggable: boolean;
   selectable: boolean;
   data: GraphNodeData;
 }
@@ -110,7 +111,7 @@ export function buildFlowGraph(
         position: { x: box.x, y: box.y },
         width: box.width,
         height: box.height,
-        draggable: false,
+        draggable: node.origin === "user",
         selectable: true,
         data: { node, dimmed: active && !matchedIds.has(node.id) },
       };

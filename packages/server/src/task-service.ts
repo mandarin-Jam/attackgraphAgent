@@ -2,10 +2,14 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ChainSummary, nextUserNodeId, summarizeChains } from "@attackgraph/core";
 import {
+  applyPositionOverrides,
   FileLayoutCache,
+  FileUserPositionStore,
   isLayoutFresh,
   type LayoutResult,
   layoutIncremental,
+  type NodePosition,
+  NodePositionSchema,
   renderSvg,
 } from "@attackgraph/layout";
 import { listTaskArtifacts, writeJsonAtomic } from "@attackgraph/reports";
@@ -52,6 +56,7 @@ export interface TaskServiceOptions {
 interface TaskRuntime {
   events: TaskEventStore;
   cache: FileLayoutCache;
+  positions: FileUserPositionStore;
   streamSeq: number;
 }
 
@@ -455,18 +460,48 @@ export class TaskService {
     const projection = await this.graph(id, chain);
     const runtime = await this.runtimeFor(this.getTask(id));
     const previous = await runtime.cache.read(chain);
+    const positions = await runtime.positions.read(chain);
 
     if (
       previous !== null &&
       isLayoutFresh(previous, projection) &&
       previous.revision === projection.revision
     ) {
-      return previous;
+      return applyPositionOverrides(previous, positions);
     }
 
     const { layout } = await layoutIncremental(projection, previous);
     await runtime.cache.write(layout);
-    return layout;
+    return applyPositionOverrides(layout, positions);
+  }
+
+  /** Persist an operator drag position; layout responses overlay these over ELK output. */
+  async setUserNodePosition(
+    id: string,
+    chain: string,
+    nodeId: string,
+    input: unknown,
+  ): Promise<{ chain: string; node: string; position: NodePosition }> {
+    const parsed = NodePositionSchema.safeParse(input);
+    if (!parsed.success) {
+      throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error), {
+        issues: parsed.error.issues,
+      });
+    }
+    await this.assertChain(id, chain);
+    const runtime = await this.runtimeFor(this.getTask(id));
+    const node = runtime.events.projectionOf(chain).nodes.find((item) => item.id === nodeId);
+    if (node === undefined) {
+      throw new AttackgraphError("NOT_FOUND", "node not found in chain", { chain, node: nodeId });
+    }
+    if (node.origin !== "user") {
+      throw new AttackgraphError("VALIDATION_ERROR", "只能移动用户创建的节点", { node: nodeId });
+    }
+    if (node.archived) {
+      throw new AttackgraphError("CONFLICT", "node is archived", { node: nodeId });
+    }
+    const positions = await runtime.positions.set(chain, nodeId, parsed.data);
+    return { chain, node: nodeId, position: positions[nodeId] ?? parsed.data };
   }
 
   async svg(id: string, chain: string, revision?: number): Promise<string> {
@@ -564,6 +599,7 @@ export class TaskService {
     const runtime: TaskRuntime = {
       events,
       cache: new FileLayoutCache(join(record.runDir, RUN_DIRS.layout)),
+      positions: new FileUserPositionStore(join(record.runDir, RUN_DIRS.layout)),
       streamSeq: 0,
     };
     this.runtimes.set(record.id, runtime);

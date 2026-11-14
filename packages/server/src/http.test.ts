@@ -202,6 +202,31 @@ describe("HTTP graph endpoints", () => {
       node: { id: "U1", status: "success", origin: "user" },
     });
 
+    const moved = await call(`${base}/U1/position`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ x: 120, y: 80 }),
+    });
+    expect(moved.status).toBe(200);
+    expect(moved.body).toEqual({
+      chain: "root",
+      node: "U1",
+      position: { x: 120, y: 80 },
+    });
+    const layout = await call(`/api/tasks/${taskId}/chains/root/layout`);
+    expect(
+      (layout.body as { nodes: Array<{ id: string; x: number; y: number }> }).nodes.find(
+        (node) => node.id === "U1",
+      ),
+    ).toMatchObject({ x: 120, y: 80 });
+
+    const badPosition = await call(`${base}/U1/position`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ x: 1 }),
+    });
+    expect(badPosition.status).toBe(400);
+
     const bad = await call(base, {
       method: "POST",
       headers: { "content-type": "application/json" },

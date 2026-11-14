@@ -152,6 +152,22 @@ describe("buildFlowGraph", () => {
     expect(flow.matchedNodes).toBe(0);
   });
 
+  it("allows operator nodes to be dragged while agent nodes stay fixed", () => {
+    const userProjection: GraphProjection = {
+      ...projection,
+      nodes: [node({ id: "U1", origin: "user", title: "人工备注" })],
+      edges: [],
+    };
+    const userLayout: LayoutResult = {
+      ...layout,
+      nodes: [{ id: "U1", x: 1, y: 2, width: 100, height: 50 }],
+      edges: [],
+    };
+
+    const flow = buildFlowGraph(userProjection, userLayout);
+    expect(flow.nodes[0]).toMatchObject({ id: "U1", position: { x: 1, y: 2 }, draggable: true });
+  });
+
   it("truncates long edge labels", () => {
     expect(truncateEdgeLabel("short")).toBe("short");
     expect(truncateEdgeLabel("12345678901234567")).toBe("1234567890123456…");
