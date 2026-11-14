@@ -1372,18 +1372,22 @@ button:disabled {
 .graph-node-refs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
 }
 
 .ref-chip {
+  display: inline-flex;
   max-width: 100%;
+  min-height: 26px;
+  flex: 1 1 96px;
+  align-items: center;
   overflow: hidden;
   border: 1px solid #3a4252;
   border-radius: var(--radius-pill);
-  padding: 1px 7px;
+  padding: 4px 10px;
   background: #0d1017;
   color: #9fa9bd;
-  font-size: 10px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
