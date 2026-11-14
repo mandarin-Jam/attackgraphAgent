@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@attackgraph/core": "workspace:*",
-    "@attackgraph/shared": "workspace:*"
+    "@attackgraph/shared": "workspace:*",
+    "zod": "^4.6.7"
   }
 }
