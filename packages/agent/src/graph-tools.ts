@@ -1,0 +1,404 @@
+import { type NewEventInput, nextNodeId, planSummary, SUMMARY_STATUSES } from "@attackgraph/core";
+import {
+  AttackgraphError,
+  ChainNameSchema,
+  EdgeAddSchema,
+  type GraphProjection,
+  LinesSchema,
+  NodeAddSchema,
+  NodeIdSchema,
+  NodeStatusSchema,
+  NodeTypeSchema,
+  RefsSchema,
+  TitleSchema,
+} from "@attackgraph/shared";
+import { type FunctionTool, type ToolInputParameters, tool } from "@openai/agents";
+import { z } from "zod";
+
+/** Append result exposed by the runtime; mirrors `AppendResult`. */
+export interface GraphAppendOutcome {
+  revision: number;
+  duplicates?: number;
+}
+
+/** Narrow port so tools do not depend on the server package. */
+export interface GraphToolStore {
+  readonly chain: string;
+  readonly agent: string;
+  projection: () => GraphProjection;
+  append: (inputs: readonly NewEventInput[]) => Promise<GraphAppendOutcome>;
+}
+
+const ClientEventIdSchema = z.string().min(1).max(190);
+
+const ChainArgSchema = ChainNameSchema.optional();
+const AgentArgSchema = z.string().min(1).max(200).optional();
+
+const GraphAddInputSchema = z.strictObject({
+  chain: ChainArgSchema,
+  nodes: z.array(NodeAddSchema).max(64).optional(),
+  edges: z.array(EdgeAddSchema).max(128).optional(),
+  agent: AgentArgSchema,
+  client_event_id: ClientEventIdSchema.optional(),
+});
+
+const GraphUpdateInputSchema = z.strictObject({
+  chain: ChainArgSchema,
+  id: NodeIdSchema,
+  status: NodeStatusSchema.optional(),
+  type: NodeTypeSchema.optional(),
+  title: TitleSchema.optional(),
+  lines: LinesSchema.optional(),
+  refs: RefsSchema.optional(),
+  agent: AgentArgSchema,
+  client_event_id: ClientEventIdSchema.optional(),
+});
+
+const GraphSummaryInputSchema = z.strictObject({
+  chain: ChainArgSchema,
+  title: TitleSchema,
+  lines: LinesSchema.optional(),
+  status: z.enum(SUMMARY_STATUSES).optional(),
+  node_ids: z.array(NodeIdSchema).max(256).optional(),
+  agent: AgentArgSchema,
+  client_event_id: ClientEventIdSchema.optional(),
+});
+
+const GraphLinkInputSchema = z.strictObject({
+  chain: ChainArgSchema,
+  title: TitleSchema,
+  lines: LinesSchema.optional(),
+  status: NodeStatusSchema.optional(),
+  refs: RefsSchema.min(1),
+  agent: AgentArgSchema,
+  client_event_id: ClientEventIdSchema.optional(),
+});
+
+const GraphObserveInputSchema = z.strictObject({
+  chain: ChainArgSchema,
+  kind: z.string().min(1).max(100),
+  summary: z.string().min(1).max(4096),
+  agent: AgentArgSchema,
+  client_event_id: ClientEventIdSchema.optional(),
+});
+
+const GraphStatusInputSchema = z.strictObject({
+  chain: ChainArgSchema,
+});
+
+export interface NodeRef {
+  id: string;
+  title: string;
+  type: string;
+  status: string;
+}
+
+export interface GraphStatus {
+  chain: string;
+  revision: number;
+  counts: {
+    nodes: number;
+    edges: number;
+    running: number;
+    milestones: number;
+    reports: number;
+  };
+  running: NodeRef[];
+  isolated: NodeRef[];
+  summaries: NodeRef[];
+  refs: Array<{ id: string; refs: string[] }>;
+  recent: NodeRef[];
+  hints: string[];
+}
+
+function toNodeRef(node: GraphProjection["nodes"][number]): NodeRef {
+  return { id: node.id, title: node.title, type: node.type, status: node.status };
+}
+
+/** AGT-4 will reuse this compact context; keep it deterministic. */
+export function graphStatus(projection: GraphProjection): GraphStatus {
+  const visible = projection.nodes.filter((node) => !node.archived);
+  const degree = new Map<string, number>();
+  const visibleIds = new Set(visible.map((node) => node.id));
+  for (const edge of projection.edges) {
+    if (!visibleIds.has(edge.from) || !visibleIds.has(edge.to)) continue;
+    degree.set(edge.from, (degree.get(edge.from) ?? 0) + 1);
+    degree.set(edge.to, (degree.get(edge.to) ?? 0) + 1);
+  }
+
+  const running = visible.filter((node) => node.status === "running").map(toNodeRef);
+  const isolated = visible.filter((node) => (degree.get(node.id) ?? 0) === 0).map(toNodeRef);
+  const summaries = visible.filter((node) => node.type === "report").map(toNodeRef);
+  const milestones = visible.filter((node) => node.type === "milestone");
+  const refs = visible
+    .filter((node) => node.refs.length > 0)
+    .map((node) => ({ id: node.id, refs: [...node.refs] }));
+
+  const hints: string[] = [];
+  if (running.length > 0) {
+    hints.push(`有 ${running.length} 个 running 节点未收尾，完成或放弃后请 graph_update`);
+  }
+  if (isolated.length >= 2) {
+    hints.push(`有 ${isolated.length} 个节点没有连线，检查是否需要补因果/时序边`);
+  }
+  if (visible.length >= 4 && summaries.length === 0) {
+    hints.push("任务尚无 REPORT 总结；结果明确时调用 graph_summary");
+  }
+
+  return {
+    chain: projection.chain,
+    revision: projection.revision,
+    counts: {
+      nodes: visible.length,
+      edges: projection.edges.length,
+      running: running.length,
+      milestones: milestones.length,
+      reports: summaries.length,
+    },
+    running,
+    isolated,
+    summaries,
+    refs,
+    recent: visible.slice(-5).map(toNodeRef),
+    hints,
+  };
+}
+
+/** Derive per-event idempotency keys so an atomic batch can be retried safely. */
+export function deriveClientEventIds(base: string, count: number): string[] {
+  if (count === 0) return [];
+  return Array.from({ length: count }, (_value, index) =>
+    index === 0 ? base : `${base}#${index + 1}`,
+  );
+}
+
+export interface AddResult {
+  revision: number;
+  ids: string[];
+  duplicates: number;
+}
+
+export interface UpdateResult {
+  revision: number;
+  changed: boolean;
+  duplicates: number;
+}
+
+export interface SummaryResult {
+  revision: number;
+  summary_id: string;
+  node_ids: string[];
+  duplicates: number;
+}
+
+export interface LinkResult {
+  revision: number;
+  id: string;
+  duplicates: number;
+}
+
+export interface ObserveResult {
+  revision: number;
+  detections: string[];
+  duplicates: number;
+}
+
+/**
+ * AGT-3: graph tools over a narrow append/projection port. Tools never touch
+ * the service internals; they validate input and submit one atomic batch.
+ */
+export class GraphToolService {
+  constructor(private readonly store: GraphToolStore) {}
+
+  private assertChain(chain: string | undefined): void {
+    if (chain !== undefined && chain !== this.store.chain) {
+      throw new AttackgraphError("VALIDATION_ERROR", "chain does not match this task", {
+        expected: this.store.chain,
+        actual: chain,
+      });
+    }
+  }
+
+  private stamp(events: NewEventInput[], clientEventId: string | undefined): NewEventInput[] {
+    if (clientEventId === undefined) return events;
+    const ids = deriveClientEventIds(clientEventId, events.length);
+    return events.map((event, index) => ({ ...event, client_event_id: ids[index] }));
+  }
+
+  private async append(
+    events: NewEventInput[],
+    clientEventId: string | undefined,
+  ): Promise<GraphAppendOutcome> {
+    return this.store.append(this.stamp(events, clientEventId));
+  }
+
+  async add(input: z.input<typeof GraphAddInputSchema>): Promise<AddResult> {
+    input = GraphAddInputSchema.parse(input);
+    this.assertChain(input.chain);
+    const projection = this.store.projection();
+    const used = new Set(projection.nodes.map((node) => node.id));
+    const events: NewEventInput[] = [];
+    const ids: string[] = [];
+    const agent = input.agent ?? this.store.agent;
+
+    for (const node of input.nodes ?? []) {
+      const id = node.id ?? nextNodeId(used);
+      if (used.has(id)) {
+        throw new AttackgraphError("VALIDATION_ERROR", `duplicate node id: ${id}`, { id });
+      }
+      used.add(id);
+      ids.push(id);
+      events.push({ op: "node.add", data: { ...node, id }, agent });
+    }
+    for (const edge of input.edges ?? []) {
+      events.push({ op: "edge.add", data: edge, agent });
+    }
+
+    const outcome = await this.append(events, input.client_event_id);
+    return { revision: outcome.revision, ids, duplicates: outcome.duplicates ?? 0 };
+  }
+
+  async update(input: z.input<typeof GraphUpdateInputSchema>): Promise<UpdateResult> {
+    input = GraphUpdateInputSchema.parse(input);
+    this.assertChain(input.chain);
+    const data = {
+      id: input.id,
+      ...(input.status === undefined ? {} : { status: input.status }),
+      ...(input.type === undefined ? {} : { type: input.type }),
+      ...(input.title === undefined ? {} : { title: input.title }),
+      ...(input.lines === undefined ? {} : { lines: input.lines }),
+      ...(input.refs === undefined ? {} : { refs: input.refs }),
+    };
+    const outcome = await this.append(
+      [{ op: "node.update", data, agent: input.agent ?? this.store.agent }],
+      input.client_event_id,
+    );
+    return {
+      revision: outcome.revision,
+      changed: (outcome.duplicates ?? 0) === 0,
+      duplicates: outcome.duplicates ?? 0,
+    };
+  }
+
+  async summary(input: z.input<typeof GraphSummaryInputSchema>): Promise<SummaryResult> {
+    input = GraphSummaryInputSchema.parse(input);
+    this.assertChain(input.chain);
+    const plan = planSummary({
+      projection: this.store.projection(),
+      title: input.title,
+      ...(input.lines === undefined ? {} : { lines: input.lines }),
+      ...(input.status === undefined ? {} : { status: input.status }),
+      ...(input.node_ids === undefined ? {} : { nodeIds: input.node_ids }),
+    });
+    const agent = input.agent ?? this.store.agent;
+    const events = plan.events.map((event) => ({ ...event, agent }));
+    const outcome = await this.append(events, input.client_event_id);
+    return {
+      revision: outcome.revision,
+      summary_id: plan.summaryId,
+      node_ids: plan.targetNodeIds,
+      duplicates: outcome.duplicates ?? 0,
+    };
+  }
+
+  async link(input: z.input<typeof GraphLinkInputSchema>): Promise<LinkResult> {
+    input = GraphLinkInputSchema.parse(input);
+    this.assertChain(input.chain);
+    const projection = this.store.projection();
+    const id = nextNodeId(new Set(projection.nodes.map((node) => node.id)));
+    const outcome = await this.append(
+      [
+        {
+          op: "node.add",
+          data: {
+            id,
+            type: "communication",
+            status: input.status ?? "success",
+            title: input.title,
+            lines: input.lines ?? [],
+            refs: input.refs,
+          },
+          agent: input.agent ?? this.store.agent,
+        },
+      ],
+      input.client_event_id,
+    );
+    return { revision: outcome.revision, id, duplicates: outcome.duplicates ?? 0 };
+  }
+
+  async observe(input: z.input<typeof GraphObserveInputSchema>): Promise<ObserveResult> {
+    input = GraphObserveInputSchema.parse(input);
+    this.assertChain(input.chain);
+    const outcome = await this.append(
+      [
+        {
+          op: "observe",
+          data: { kind: input.kind, summary: input.summary },
+          agent: input.agent ?? this.store.agent,
+        },
+      ],
+      input.client_event_id,
+    );
+    return {
+      revision: outcome.revision,
+      detections: [],
+      duplicates: outcome.duplicates ?? 0,
+    };
+  }
+
+  status(input: z.input<typeof GraphStatusInputSchema> = {}): GraphStatus {
+    input = GraphStatusInputSchema.parse(input);
+    this.assertChain(input.chain);
+    return graphStatus(this.store.projection());
+  }
+
+  tools(): Array<FunctionTool<unknown, ToolInputParameters, unknown>> {
+    const json = (value: unknown): string => JSON.stringify(value);
+
+    return [
+      tool({
+        name: "graph_add",
+        description:
+          "记录动作/观察/证据节点与因果或时序边。未完成的节点用 running，完成后用 graph_update 收尾。",
+        parameters: GraphAddInputSchema,
+        execute: async (input) => json(await this.add(input)),
+      }),
+      tool({
+        name: "graph_update",
+        description: "推进已有节点：状态、类型、标题、lines 或 refs。必须用于收尾 running 节点。",
+        parameters: GraphUpdateInputSchema,
+        execute: async (input) => json(await this.update(input)),
+      }),
+      tool({
+        name: "graph_summary",
+        description:
+          "任务收尾：原子创建 REPORT 总结节点，并把任务前沿（或 node_ids 指定节点）连到总结。",
+        parameters: GraphSummaryInputSchema,
+        execute: async (input) => json(await this.summary(input)),
+      }),
+      tool({
+        name: "graph_link",
+        description:
+          "创建 communication 节点并写跨任务/agent 引用；refs 元素为 chain 或 chain/node。",
+        parameters: GraphLinkInputSchema,
+        execute: async (input) => json(await this.link(input)),
+      }),
+      tool({
+        name: "graph_observe",
+        description: "记录低层观察摘要（工具输出、响应差异等），供显著性规则匹配。",
+        parameters: GraphObserveInputSchema,
+        execute: async (input) => json(await this.observe(input)),
+      }),
+      tool({
+        name: "graph_status",
+        description: "读取任务图上下文：running、孤立节点、已有总结、refs、最近节点与 hints。",
+        parameters: GraphStatusInputSchema,
+        execute: async (input) => json(this.status(input)),
+      }),
+    ];
+  }
+}
+
+export function createGraphTools(store: GraphToolStore): FunctionTool[] {
+  return new GraphToolService(store).tools();
+}
