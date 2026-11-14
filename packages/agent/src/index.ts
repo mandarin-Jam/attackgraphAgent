@@ -1,3 +1,4 @@
+export * from "./agent-loop.js";
 export * from "./budget.js";
 export * from "./checkpoints.js";
 export * from "./graph-tools.js";
