@@ -61,12 +61,13 @@ import {
   TargetScope,
   type TaskEgressNetwork,
 } from "@attackgraph/sandbox";
-import type {
-  Budget,
-  GlobalLimits,
-  GraphProjection,
-  TaskRecord,
-  TaskSpec,
+import {
+  AttackgraphError,
+  type Budget,
+  type GlobalLimits,
+  type GraphProjection,
+  type TaskRecord,
+  type TaskSpec,
 } from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
 import {
@@ -595,6 +596,24 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
       });
       sandboxId = sandbox.id;
       await this.manager.start(sandbox.id);
+      // Fail on first sandbox use if the image cannot run the helpers or
+      // write the fixed workspace. There is no host-side fallback path.
+      const probe = await this.runner.run({
+        containerId: sandbox.id,
+        command: `node --version && test -r ${HTTP_CLIENT_CONTAINER_PATH} && test -r ${NET_CLIENT_CONTAINER_PATH} && test -w ${SANDBOX_WORKSPACE_DIR}`,
+        workingDir: SANDBOX_WORKSPACE_DIR,
+        timeoutMs: 10_000,
+      });
+      if (probe.exitCode !== 0) {
+        throw new AttackgraphError(
+          "SANDBOX_ERROR",
+          "工具集镜像预检失败：需要 node，且 helper 与 /workspace 必须可用",
+          {
+            exitCode: probe.exitCode,
+            stderr: probe.stderr.slice(0, 1000),
+          },
+        );
+      }
       this.egress = { proxy, network };
       this.containerId = sandbox.id;
       return sandbox.id;
