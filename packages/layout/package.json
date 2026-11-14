@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@attackgraph/core": "workspace:*",
-    "@attackgraph/shared": "workspace:*"
+    "@attackgraph/shared": "workspace:*",
+    "elkjs": "^0.12.1"
   }
 }
