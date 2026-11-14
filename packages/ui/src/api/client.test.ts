@@ -55,6 +55,27 @@ describe("AttackgraphApiClient", () => {
     expect(JSON.parse(String(init?.body))).toMatchObject({ task: { name: "评估" } });
   });
 
+  it("reads and updates global profiles", async () => {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      jsonResponse({ profiles: { fast: { budget: { max_usd: 5, max_turns: 40 } } }, limits: {} }),
+    );
+    const client = new AttackgraphApiClient({ fetch: fetchImpl as unknown as typeof fetch });
+
+    await expect(client.config()).resolves.toMatchObject({ profiles: { fast: {} } });
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe("/api/config");
+
+    await client.updateProfiles({ deep: { concurrency: { max_agents: 2, max_sandboxes: 1 } } });
+    const [url, init] = fetchImpl.mock.calls.at(-1) ?? [];
+    expect(url).toBe("/api/config/profiles");
+    expect(init).toMatchObject({
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+    });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      profiles: { deep: { concurrency: { max_agents: 2, max_sandboxes: 1 } } },
+    });
+  });
+
   it("maps error payloads to ApiClientError", async () => {
     const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
       jsonResponse(

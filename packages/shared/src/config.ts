@@ -9,12 +9,20 @@ export const BudgetSchema = z.strictObject({
 
 export type Budget = z.infer<typeof BudgetSchema>;
 
+/** Defaults applied when neither the CLI, task YAML, nor a profile provides a value. */
+export const DEFAULT_BUDGET: Budget = Object.freeze({ max_usd: 20, max_turns: 200 });
+
 export const ConcurrencySchema = z.strictObject({
   max_agents: z.number().int().positive(),
   max_sandboxes: z.number().int().positive(),
 });
 
 export type Concurrency = z.infer<typeof ConcurrencySchema>;
+
+export const DEFAULT_CONCURRENCY: Concurrency = Object.freeze({
+  max_agents: 4,
+  max_sandboxes: 2,
+});
 
 export const SandboxResourcesSchema = z.strictObject({
   cpu: z.string().min(1).max(32),
@@ -81,9 +89,26 @@ export const GlobalLimitsSchema = z.strictObject({
 
 export type GlobalLimits = z.infer<typeof GlobalLimitsSchema>;
 
+export const ProfilesSchema = z.record(z.string().min(1).max(64), ProfileSchema);
+
+export type Profiles = z.infer<typeof ProfilesSchema>;
+
+/** Body accepted by `PUT /api/config/profiles`. */
+export const ProfilesUpdateSchema = z.strictObject({ profiles: ProfilesSchema });
+
 export const GlobalConfigSchema = z.strictObject({
-  profiles: z.record(z.string().min(1).max(64), ProfileSchema).default({}),
+  profiles: ProfilesSchema.default({}),
   limits: GlobalLimitsSchema,
 });
 
 export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
+
+/** Defaults for `~/.config/attackgraph/config.yaml`. */
+export const DEFAULT_GLOBAL_CONFIG: GlobalConfig = Object.freeze({
+  profiles: {},
+  limits: {
+    max_concurrent_tasks: 2,
+    max_total_agents: 8,
+    max_total_sandboxes: 4,
+  },
+});

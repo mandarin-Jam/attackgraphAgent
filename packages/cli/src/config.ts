@@ -6,6 +6,9 @@ import {
   BudgetSchema,
   type Concurrency,
   ConcurrencySchema,
+  DEFAULT_BUDGET,
+  DEFAULT_CONCURRENCY,
+  DEFAULT_GLOBAL_CONFIG,
   formatZodError,
   type GlobalConfig,
   GlobalConfigSchema,
@@ -20,22 +23,7 @@ import {
 } from "@attackgraph/shared";
 import { parse as parseYaml } from "yaml";
 
-/** Defaults applied when neither the CLI, task YAML, nor a profile provides a value. */
-export const DEFAULT_BUDGET: Budget = Object.freeze({ max_usd: 20, max_turns: 200 });
-export const DEFAULT_CONCURRENCY: Concurrency = Object.freeze({
-  max_agents: 4,
-  max_sandboxes: 2,
-});
-
-/** Design example defaults for `~/.config/attackgraph/config.yaml`. */
-export const DEFAULT_GLOBAL_CONFIG: GlobalConfig = Object.freeze({
-  profiles: {},
-  limits: {
-    max_concurrent_tasks: 2,
-    max_total_agents: 8,
-    max_total_sandboxes: 4,
-  },
-});
+export { DEFAULT_BUDGET, DEFAULT_CONCURRENCY, DEFAULT_GLOBAL_CONFIG };
 
 export const DEFAULT_TASK_CONFIG_FILENAME = "attackgraph-task.yaml";
 
