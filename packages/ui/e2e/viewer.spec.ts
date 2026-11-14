@@ -35,6 +35,16 @@ test("task console passes accessibility checks", async ({ page }) => {
   await expectAccessible(page, "vulnerabilities");
 });
 
+test("brand target and Alt+Left return to the home page", async ({ page }) => {
+  await openDemoTask(page);
+  await page.getByRole("button", { name: "返回主页" }).click();
+  await expect(page.getByRole("heading", { name: "任务控制台" })).toBeVisible();
+
+  await openDemoTask(page);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(page.getByRole("heading", { name: "任务控制台" })).toBeVisible();
+});
+
 test("vulnerability board opens the task report at the selected finding", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("tab", { name: "漏洞管理" }).click();

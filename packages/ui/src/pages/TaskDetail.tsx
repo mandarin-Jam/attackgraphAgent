@@ -89,7 +89,6 @@ export type DetailView = "canvases" | "reports";
 export interface TaskDetailProps {
   task: TaskRecord;
   client: TaskDetailApi;
-  onBack: () => void;
   refreshIntervalMs?: number;
   /** Injectable EventSource factory; when omitted the browser global is used. */
   streamFactory?: EventSourceFactory;
@@ -120,7 +119,6 @@ function tabPanelId(chain: string): string {
 export function TaskDetail({
   task,
   client,
-  onBack,
   refreshIntervalMs = 10_000,
   streamFactory,
   initialView = "canvases",
@@ -314,9 +312,6 @@ export function TaskDetail({
             status={liveTask.status}
             pauseReason={liveTask.pauseReason}
           />
-          <button type="button" className="button" onClick={onBack}>
-            返回任务列表
-          </button>
         </div>
       </div>
 

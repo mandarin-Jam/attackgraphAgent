@@ -110,6 +110,19 @@ export function App() {
     clearHash();
   }, []);
 
+  // Alt+Left mirrors the header back arrow on non-home pages.
+  useEffect(() => {
+    if (selected === null) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== "ArrowLeft") return;
+      event.preventDefault();
+      backToHome();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [backToHome, selected]);
+
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main">
@@ -132,18 +145,19 @@ export function App() {
               </span>
             </div>
           </div>
-        </div>
-        <div className="app-topbar">
-          <nav className="app-topnav" aria-label="视图">
+          {selected !== null && (
             <button
               type="button"
-              className={`top-nav-button${selected === null ? " top-nav-button-active" : ""}`}
-              aria-current={selected === null ? "page" : undefined}
+              className="app-brand-home"
+              aria-label="返回主页"
+              title="返回主页（Alt+←）"
               onClick={backToHome}
-            >
-              主页
-            </button>
-            {selected !== null && (
+            />
+          )}
+        </div>
+        <div className="app-topbar">
+          {selected !== null && (
+            <nav className="app-topnav" aria-label="任务导航">
               <section className="topbar-task" aria-label="当前任务">
                 <strong className="topbar-task-title" title={selected.name}>
                   {selected.name}
@@ -157,8 +171,8 @@ export function App() {
                 </span>
                 <span className="topbar-task-meta">{selected.targets.length} 个目标</span>
               </section>
-            )}
-          </nav>
+            </nav>
+          )}
         </div>
       </header>
 
@@ -175,7 +189,6 @@ export function App() {
             key={selected.id}
             task={selected}
             client={client}
-            onBack={backToHome}
             {...(detailOptions.view === undefined ? {} : { initialView: detailOptions.view })}
             {...(detailOptions.vulnerabilityId === undefined
               ? {}

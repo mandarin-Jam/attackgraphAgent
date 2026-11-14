@@ -170,14 +170,7 @@ describe("TaskDetail", () => {
       chain(),
       chain({ chain: "sub-1", title: "子任务 A", agent: "sub", revision: 7, summaryCount: 0 }),
     ]);
-    render(
-      <TaskDetail
-        task={task()}
-        client={api}
-        onBack={() => undefined}
-        refreshIntervalMs={1_000_000}
-      />,
-    );
+    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
     const rootTab = await screen.findByRole("tab", { name: /主画布/ });
     const subTab = screen.getByRole("tab", { name: /子任务 A/ });
@@ -202,7 +195,6 @@ describe("TaskDetail", () => {
       <TaskDetail
         task={task()}
         client={fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A" })])}
-        onBack={() => undefined}
         refreshIntervalMs={1_000_000}
       />,
     );
@@ -211,14 +203,7 @@ describe("TaskDetail", () => {
     first.unmount();
 
     writeActiveChain(localStorage, TASK_ID, "gone");
-    render(
-      <TaskDetail
-        task={task()}
-        client={fakeApi([chain()])}
-        onBack={() => undefined}
-        refreshIntervalMs={1_000_000}
-      />,
-    );
+    render(<TaskDetail task={task()} client={fakeApi([chain()])} refreshIntervalMs={1_000_000} />);
 
     expect((await screen.findByTestId("canvas-pane")).textContent).toContain("root");
     expect(readActiveChain(localStorage, TASK_ID)).toBe("root");
@@ -233,7 +218,6 @@ describe("TaskDetail", () => {
           chain({ chain: "sub-1", title: "子任务 A" }),
           chain({ chain: "sub-2", title: "子任务 B" }),
         ])}
-        onBack={() => undefined}
         refreshIntervalMs={1_000_000}
       />,
     );
@@ -257,14 +241,7 @@ describe("TaskDetail", () => {
       root: projection("root", [graphNode({ id: "N1", title: "移交凭据", refs: ["sub-1/N3"] })]),
       "sub-1": projection("sub-1", [graphNode({ id: "N3" })]),
     });
-    render(
-      <TaskDetail
-        task={task()}
-        client={api}
-        onBack={() => undefined}
-        refreshIntervalMs={1_000_000}
-      />,
-    );
+    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
     await screen.findByRole("tab", { name: /主画布/ });
     fireEvent.click(screen.getByRole("button", { name: "↗ sub-1/N3" }));
@@ -285,7 +262,6 @@ describe("TaskDetail", () => {
       <TaskDetail
         task={task()}
         client={api}
-        onBack={() => undefined}
         refreshIntervalMs={1_000_000}
         streamFactory={(url) => {
           const source = new FakeEventSource(url);
@@ -335,13 +311,7 @@ describe("TaskDetail", () => {
       reports: vi.fn(async () => ({ summary: "任务完成", vulnerabilities: [] })),
     };
     render(
-      <TaskDetail
-        task={task()}
-        client={api}
-        onBack={() => undefined}
-        refreshIntervalMs={1_000_000}
-        initialView="reports"
-      />,
+      <TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} initialView="reports" />,
     );
 
     expect(await screen.findByText("任务完成")).toBeTruthy();
@@ -357,14 +327,7 @@ describe("TaskDetail", () => {
     const api = fakeApi([chain()], {
       root: projection("root", [graphNode({ refs: ["ghost/N1"] })]),
     });
-    render(
-      <TaskDetail
-        task={task()}
-        client={api}
-        onBack={() => undefined}
-        refreshIntervalMs={1_000_000}
-      />,
-    );
+    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
     await screen.findByRole("tab", { name: /主画布/ });
     fireEvent.click(await screen.findByRole("button", { name: "↗ ghost/N1" }));
@@ -375,12 +338,7 @@ describe("TaskDetail", () => {
 
   it("shows empty states and surfaces chain errors", async () => {
     const empty = render(
-      <TaskDetail
-        task={task()}
-        client={fakeApi([])}
-        onBack={() => undefined}
-        refreshIntervalMs={1_000_000}
-      />,
+      <TaskDetail task={task()} client={fakeApi([])} refreshIntervalMs={1_000_000} />,
     );
 
     expect(await screen.findByText(/尚无画布/)).toBeTruthy();
@@ -392,30 +350,7 @@ describe("TaskDetail", () => {
         throw new Error("加载失败");
       }),
     };
-    render(
-      <TaskDetail
-        task={task()}
-        client={failing}
-        onBack={() => undefined}
-        refreshIntervalMs={1_000_000}
-      />,
-    );
+    render(<TaskDetail task={task()} client={failing} refreshIntervalMs={1_000_000} />);
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "加载失败");
-  });
-
-  it("calls onBack from the header action", async () => {
-    const onBack = vi.fn();
-    render(
-      <TaskDetail
-        task={task()}
-        client={fakeApi([])}
-        onBack={onBack}
-        refreshIntervalMs={1_000_000}
-      />,
-    );
-
-    await waitFor(() => expect(screen.getByText(/尚无画布/)).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "返回任务列表" }));
-    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

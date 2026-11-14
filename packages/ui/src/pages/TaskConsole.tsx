@@ -105,7 +105,6 @@ export function TaskConsole({
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [stateFilter, setStateFilter] = useState<TaskState | "all">("all");
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const activeRef = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -116,7 +115,6 @@ export function TaskConsole({
         setTasks(sorted);
         onTasksChangeRef.current?.(sorted);
         setError(null);
-        setUpdatedAt(new Date());
       }
     } catch (reason) {
       if (activeRef.current) setError(messageOf(reason));
@@ -185,10 +183,6 @@ export function TaskConsole({
       <div className="section-heading">
         <div>
           <h2 id="task-console-title">任务控制台</h2>
-          <p className="section-hint">
-            任务状态每 {Math.round(pollIntervalMs / 1000)} 秒刷新一次
-            {updatedAt === null ? "。" : `，上次更新 ${DATE_FORMAT.format(updatedAt)}。`}
-          </p>
         </div>
         <div className="heading-meta">
           <label className="canvas-control">
@@ -209,9 +203,6 @@ export function TaskConsole({
               ))}
             </select>
           </label>
-          <button type="button" className="button" onClick={() => void refresh()}>
-            刷新
-          </button>
         </div>
       </div>
 
