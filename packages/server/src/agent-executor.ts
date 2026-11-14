@@ -498,6 +498,8 @@ export class AgentTaskExecutor implements TaskExecutor {
     const configuredToolset = (
       this.options.toolsetImage ?? process.env.ATTACKGRAPH_TOOLSET_IMAGE
     )?.trim();
+    // LEGACY(host-fallback): 未配置工具镜像时仍以宿主进程执行 HTTP 与模型侧
+    // 动作工具。规范化目标是工具镜像成为必需项；届时删除该回退分支。
     const sandboxImage =
       spec?.sandbox?.image ?? (configuredToolset === "" ? undefined : configuredToolset);
     const audit =
@@ -523,6 +525,8 @@ export class AgentTaskExecutor implements TaskExecutor {
       targets: task.targets,
       runDir,
       ...(audit === undefined ? {} : { audit }),
+      // LEGACY(host-fetch): 没有 shell 时 TaskHttpSession 回退到宿主 fetch。
+      // 工具镜像成为必需项后，这里改为无条件注入 transport。
       ...(shell === undefined ? {} : { transport: (input) => shell.httpRequest(input) }),
       now,
     });

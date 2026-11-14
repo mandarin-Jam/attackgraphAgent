@@ -137,6 +137,8 @@ cp .env.example .env
 
 `deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 额外获得在隔离容器内执行 `run_command` / `read_file` 的能力，`http_request` 也改为由容器内 helper 发起。容器使用每任务创建的 `--internal` 网络，网络出口只有宿主侧带认证的出口代理；镜像内需有 `node`。
 
+遗留回退实现以 `LEGACY(host-fetch)` 标记：未配置工具镜像时，`http_request` 仍由宿主进程直接发起。工具镜像成为必需项后应删除该分支及其测试替身，避免同时保留两套网络出口。
+
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
 
 ```bash

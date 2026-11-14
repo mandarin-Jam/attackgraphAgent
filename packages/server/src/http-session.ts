@@ -403,6 +403,9 @@ export class TaskHttpSession implements HttpToolPort {
         maxBytes: init.maxBytes,
       });
     }
+    // LEGACY(host-fetch): 未注入容器 transport 时回退到宿主进程发起请求，
+    // 不经过任务出口代理。等工具镜像/Tool Broker 成为唯一路径后删除本分支，
+    // 并移除 fetchImpl 选项与对应测试替身。
     const response = await this.fetchImpl(url, {
       method: init.method,
       headers: init.headers,
