@@ -77,6 +77,7 @@ export class TaskService {
   private readonly registry: TaskRegistry;
   private readonly runtimes = new Map<string, TaskRuntime>();
   private readonly runtimePromises = new Map<string, Promise<TaskRuntime>>();
+  private initialized = false;
 
   constructor(options: TaskServiceOptions) {
     this.registry = new TaskRegistry({
@@ -87,11 +88,31 @@ export class TaskService {
     this.hub = options.hub ?? new SseHub();
   }
 
-  /** Load existing run directories and rehydrate their event stores. */
+  /**
+   * Startup recovery (SVC-4, DESIGN F.2.3): running tasks are persisted as
+   * `paused` with `pause_reason=restart`; no task is auto-resumed.
+   */
   async init(): Promise<TaskRecord[]> {
-    const records = await this.registry.loadAll();
+    if (this.initialized) return this.registry.list();
+
+    await this.registry.recoverAfterRestart();
+    const records = this.registry.list();
     await Promise.all(records.map((record) => this.runtimeFor(record)));
+    this.initialized = true;
     return records;
+  }
+
+  /**
+   * Graceful shutdown: persist running tasks as restart-paused so a later
+   * `init()` starts from a consistent state, then close SSE clients.
+   */
+  async stop(): Promise<void> {
+    for (const record of this.registry.list()) {
+      if (record.status !== "running") continue;
+      await this.registry.transition(record.id, "paused", { pauseReason: "restart" });
+    }
+    this.hub.closeAll();
+    this.initialized = false;
   }
 
   listTasks(): TaskRecord[] {
