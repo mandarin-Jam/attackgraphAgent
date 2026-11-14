@@ -8,5 +8,10 @@
     "tsBuildInfoFile": "dist/.tsbuildinfo"
   },
   "include": ["src"],
-  "references": [{ "path": "../shared" }]
+  "references": [
+    { "path": "../shared" },
+    { "path": "../core" },
+    { "path": "../layout" },
+    { "path": "../reports" }
+  ]
 }

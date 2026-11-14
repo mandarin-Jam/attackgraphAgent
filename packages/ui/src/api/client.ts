@@ -1,0 +1,187 @@
+import type { ChainSummary } from "@attackgraph/core";
+import type { LayoutResult } from "@attackgraph/layout";
+import type { Vulnerability } from "@attackgraph/reports";
+import type { GraphProjection, TaskConfigFile, TaskRecord } from "@attackgraph/shared";
+
+/** UI-1: typed HTTP client for the local task service. */
+
+export interface ApiErrorPayload {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+export interface ApiErrorBody {
+  error: ApiErrorPayload;
+}
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details: Record<string, unknown> | undefined;
+
+  constructor(status: number, payload: ApiErrorPayload) {
+    super(payload.message);
+    this.name = "ApiClientError";
+    this.status = status;
+    this.code = payload.code;
+    this.details = payload.details;
+  }
+}
+
+export interface ArtifactEntry {
+  kind: string;
+  name: string;
+  bytes: number;
+  modifiedAt: string;
+}
+
+export interface TaskReports {
+  summary: string | null;
+  vulnerabilities: Vulnerability[];
+}
+
+export interface DeleteTaskOptions {
+  deleteRun?: boolean;
+}
+
+export interface ApiClientOptions {
+  /** Base URL of the service; empty means same origin. */
+  baseUrl?: string;
+  fetch?: typeof fetch;
+}
+
+const JSON_HEADERS = { "content-type": "application/json" };
+
+function trimBase(baseUrl: string): string {
+  return baseUrl.replace(/\/+$/, "");
+}
+
+async function parseError(response: Response): Promise<ApiClientError> {
+  try {
+    const body = (await response.json()) as Partial<ApiErrorBody>;
+    const payload = body.error;
+    if (payload !== undefined && typeof payload.message === "string") {
+      return new ApiClientError(response.status, {
+        code: typeof payload.code === "string" ? payload.code : "HTTP_ERROR",
+        message: payload.message,
+        ...(payload.details === undefined ? {} : { details: payload.details }),
+      });
+    }
+  } catch {
+    // Fall through to the status-based message.
+  }
+  return new ApiClientError(response.status, {
+    code: "HTTP_ERROR",
+    message: `请求失败（HTTP ${response.status}）`,
+  });
+}
+
+export class AttackgraphApiClient {
+  private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: ApiClientOptions = {}) {
+    this.baseUrl = trimBase(options.baseUrl ?? "");
+    this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+  }
+
+  health(): Promise<{ status: string }> {
+    return this.request("/api/health");
+  }
+
+  listTasks(): Promise<TaskRecord[]> {
+    return this.request<{ tasks: TaskRecord[] }>("/api/tasks").then((body) => body.tasks);
+  }
+
+  getTask(taskId: string): Promise<TaskRecord> {
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}`);
+  }
+
+  createTask(config: TaskConfigFile): Promise<TaskRecord> {
+    return this.request("/api/tasks", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(config),
+    });
+  }
+
+  deleteTask(taskId: string, options: DeleteTaskOptions = {}): Promise<void> {
+    const query = options.deleteRun === true ? "?deleteRun=true" : "";
+    return this.request<void>(`/api/tasks/${encodeURIComponent(taskId)}${query}`, {
+      method: "DELETE",
+    });
+  }
+
+  pauseTask(taskId: string): Promise<TaskRecord> {
+    return this.taskAction(taskId, "pause");
+  }
+
+  resumeTask(taskId: string): Promise<TaskRecord> {
+    return this.taskAction(taskId, "resume");
+  }
+
+  cancelTask(taskId: string): Promise<TaskRecord> {
+    return this.taskAction(taskId, "cancel");
+  }
+
+  chains(taskId: string): Promise<ChainSummary[]> {
+    return this.request<{ chains: ChainSummary[] }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/chains`,
+    ).then((body) => body.chains);
+  }
+
+  graph(taskId: string, chain: string): Promise<GraphProjection> {
+    return this.request(
+      `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/graph`,
+    );
+  }
+
+  layout(taskId: string, chain: string): Promise<LayoutResult> {
+    return this.request(
+      `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/layout`,
+    );
+  }
+
+  /** `<img>`-friendly SVG revision URL; the service rejects stale revisions. */
+  svgUrl(taskId: string, chain: string, revision?: number): string {
+    const path = `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/svg`;
+    return revision === undefined ? this.url(path) : this.url(`${path}?rev=${revision}`);
+  }
+
+  artifacts(taskId: string): Promise<{ taskId: string; artifacts: ArtifactEntry[] }> {
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/artifacts`);
+  }
+
+  reports(taskId: string): Promise<TaskReports> {
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/reports`);
+  }
+
+  taskStreamUrl(taskId: string): string {
+    return this.url(`/api/tasks/${encodeURIComponent(taskId)}/stream`);
+  }
+
+  private taskAction(taskId: string, action: "pause" | "resume" | "cancel"): Promise<TaskRecord> {
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/${action}`, {
+      method: "POST",
+    });
+  }
+
+  private url(path: string): string {
+    return `${this.baseUrl}${path}`;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await this.fetchImpl(this.url(path), {
+      ...init,
+      headers: { accept: "application/json", ...init.headers },
+    });
+    if (!response.ok) {
+      throw await parseError(response);
+    }
+    if (response.status === 204) {
+      return undefined as T;
+    }
+    return (await response.json()) as T;
+  }
+}

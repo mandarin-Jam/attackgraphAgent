@@ -1,0 +1,134 @@
+:root {
+  color-scheme: light dark;
+  --bg: #0f1419;
+  --panel: #161d24;
+  --panel-border: #27323c;
+  --text: #e6edf3;
+  --muted: #8b98a5;
+  --accent: #4c9aff;
+  --ok: #3fb950;
+  --down: #f85149;
+  font-family: "Inter", "Noto Sans SC", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.app-shell {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--panel-border);
+  background: var(--panel);
+}
+
+.app-eyebrow {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.health {
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  border: 1px solid var(--panel-border);
+}
+
+.health-ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.health-down {
+  color: var(--down);
+  border-color: var(--down);
+}
+
+.health-checking {
+  color: var(--muted);
+}
+
+.app-body {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+
+.app-sidebar {
+  padding: 16px;
+  border-right: 1px solid var(--panel-border);
+  background: var(--panel);
+}
+
+.app-sidebar h2,
+.placeholder-panel h2 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.empty-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.app-main {
+  min-width: 0;
+  padding: 24px;
+}
+
+.placeholder-panel {
+  border: 1px dashed var(--panel-border);
+  border-radius: 12px;
+  padding: 32px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.placeholder-panel h2 {
+  color: var(--text);
+  font-size: 16px;
+}
+
+.placeholder-panel p {
+  margin: 0;
+}
+
+@media (max-width: 800px) {
+  .app-body {
+    grid-template-columns: 1fr;
+  }
+
+  .app-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--panel-border);
+  }
+}
