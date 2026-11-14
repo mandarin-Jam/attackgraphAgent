@@ -1,0 +1,204 @@
+// @vitest-environment jsdom
+import type { ChainSummary } from "@attackgraph/core";
+import type { TaskRecord } from "@attackgraph/shared";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  OPEN_CHAINS_STORAGE_PREFIX,
+  readOpenChains,
+  TaskDetail,
+  type TaskDetailApi,
+  writeOpenChains,
+} from "./TaskDetail.js";
+
+const TASK_ID = "t-1";
+
+function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
+  return {
+    id: TASK_ID,
+    name: "任务一",
+    targets: ["https://example.com"],
+    mode: "single",
+    model: "fake-model",
+    status: "running",
+    createdAt: "2026-11-14T00:00:00.000Z",
+    runDir: "/runs/t-1",
+    chains: ["root"],
+    ...overrides,
+  };
+}
+
+function chain(overrides: Partial<ChainSummary> = {}): ChainSummary {
+  return {
+    chain: "root",
+    title: "主画布",
+    agent: "root-agent",
+    revision: 3,
+    nodeCount: 5,
+    archivedCount: 0,
+    edgeCount: 4,
+    summaryCount: 1,
+    refCount: 0,
+    ...overrides,
+  };
+}
+
+function fakeApi(chains: ChainSummary[]): TaskDetailApi {
+  return {
+    chains: vi.fn(async () => chains),
+    svgUrl: (taskId: string, name: string, revision?: number) =>
+      `/svg/${taskId}/${name}?rev=${revision ?? 0}`,
+  };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+describe("open-chain persistence", () => {
+  it("reads and writes a de-duplicated chain list", () => {
+    const storage = {
+      value: null as string | null,
+      getItem: () => storage.value,
+      setItem: (_key: string, next: string) => {
+        storage.value = next;
+      },
+    };
+
+    expect(readOpenChains(storage, TASK_ID)).toEqual([]);
+    writeOpenChains(storage, TASK_ID, ["root", "sub", "root"]);
+    expect(storage.value).toBe('["root","sub","root"]');
+    expect(readOpenChains(storage, TASK_ID)).toEqual(["root", "sub"]);
+    expect(readOpenChains(null, TASK_ID)).toEqual([]);
+  });
+
+  it("ignores malformed persisted values", () => {
+    localStorage.setItem(`${OPEN_CHAINS_STORAGE_PREFIX}${TASK_ID}`, "{not-json");
+    expect(readOpenChains(localStorage, TASK_ID)).toEqual([]);
+    localStorage.setItem(`${OPEN_CHAINS_STORAGE_PREFIX}${TASK_ID}`, '{"chain":"root"}');
+    expect(readOpenChains(localStorage, TASK_ID)).toEqual([]);
+  });
+});
+
+describe("TaskDetail", () => {
+  it("lists chains and opens multiple canvas panes", async () => {
+    const api = fakeApi([
+      chain(),
+      chain({ chain: "sub-1", title: "子任务 A", agent: "sub", revision: 7, summaryCount: 0 }),
+    ]);
+    render(
+      <TaskDetail
+        task={task()}
+        client={api}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+
+    const rootButton = await screen.findByRole("button", { name: /^主画布/ });
+    const subButton = screen.getByRole("button", { name: /^子任务 A/ });
+    expect(rootButton.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(rootButton);
+    fireEvent.click(subButton);
+
+    expect(screen.getByRole("button", { name: /^主画布/ }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    const images = screen.getAllByRole("img") as HTMLImageElement[];
+    expect(images.map((image) => image.getAttribute("src"))).toEqual([
+      `/svg/${TASK_ID}/root?rev=3`,
+      `/svg/${TASK_ID}/sub-1?rev=7`,
+    ]);
+
+    expect(readOpenChains(localStorage, TASK_ID)).toEqual(["root", "sub-1"]);
+  });
+
+  it("restores open panes from localStorage and closes them", async () => {
+    writeOpenChains(localStorage, TASK_ID, ["root"]);
+    render(
+      <TaskDetail
+        task={task()}
+        client={fakeApi([chain()])}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+
+    expect(await screen.findByRole("img")).toHaveProperty("alt", "主画布 画布快照");
+    fireEvent.click(screen.getByRole("button", { name: "关闭画布 主画布" }));
+
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(readOpenChains(localStorage, TASK_ID)).toEqual([]);
+  });
+
+  it("drops persisted chains that no longer exist", async () => {
+    writeOpenChains(localStorage, TASK_ID, ["root", "gone"]);
+    render(
+      <TaskDetail
+        task={task()}
+        client={fakeApi([chain()])}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+
+    await screen.findByRole("img");
+    expect(readOpenChains(localStorage, TASK_ID)).toEqual(["root"]);
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+  });
+
+  it("shows empty states and surfaces chain errors", async () => {
+    const empty = render(
+      <TaskDetail
+        task={task()}
+        client={fakeApi([])}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+
+    expect(await screen.findByText(/尚未产生画布/)).toBeTruthy();
+    expect(screen.getByText(/选择任务画布/)).toBeTruthy();
+    empty.unmount();
+
+    const failing: TaskDetailApi = {
+      ...fakeApi([]),
+      chains: vi.fn(async () => {
+        throw new Error("加载失败");
+      }),
+    };
+    render(
+      <TaskDetail
+        task={task()}
+        client={failing}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "加载失败");
+  });
+
+  it("calls onBack from the header action", async () => {
+    const onBack = vi.fn();
+    render(
+      <TaskDetail
+        task={task()}
+        client={fakeApi([])}
+        onBack={onBack}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText(/尚未产生画布/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "返回任务列表" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+});
