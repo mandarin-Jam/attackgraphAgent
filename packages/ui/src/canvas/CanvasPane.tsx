@@ -134,7 +134,9 @@ export function CanvasPane({
     Record<string, { x: number; y: number }>
   >({});
   const [reloadKey, setReloadKey] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
   const activeRef = useRef(true);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const flowInstanceRef = useRef<ReactFlowInstance<FlowNode, FlowEdge> | null>(null);
   const latestFlowRef = useRef<FlowGraph | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -170,6 +172,53 @@ export function CanvasPane({
       { zoom: 1.15, duration: 350 },
     );
   }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const container = containerRef.current;
+    if (container === null) return;
+    if (document.fullscreenElement === container) {
+      void document.exitFullscreen().catch((reason: unknown) => {
+        setLiveMessage(`退出全屏失败：${messageOf(reason)}`);
+      });
+      return;
+    }
+    if (container.requestFullscreen === undefined) {
+      setLiveMessage("当前浏览器不支持全屏显示");
+      return;
+    }
+    void container.requestFullscreen().catch((reason: unknown) => {
+      setLiveMessage(`无法进入全屏：${messageOf(reason)}`);
+    });
+  }, []);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (container === null) return;
+    const onChange = (): void => setFullscreen(document.fullscreenElement === container);
+    document.addEventListener("fullscreenchange", onChange);
+    onChange();
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      if (document.fullscreenElement === container) void document.exitFullscreen().catch(() => {});
+    };
+  }, []);
+
+  // `F` toggles canvas fullscreen; never intercept typing in form controls.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.shiftKey || event.key.toLowerCase() !== "f") return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        if (target.isContentEditable) return;
+        if (target.matches("input, textarea, select")) return;
+      }
+      event.preventDefault();
+      toggleFullscreen();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleFullscreen]);
 
   const cancelEditor = useCallback(() => {
     if (draft.lines.trim() !== "" && globalThis.confirm?.("放弃未保存的注释内容？") !== true) {
@@ -423,7 +472,7 @@ export function CanvasPane({
       : (latestFlowRef.current?.nodes.find((item) => item.id === menu.nodeId)?.data.node ?? null);
 
   return (
-    <div className="canvas-pane-canvas">
+    <div className="canvas-pane-canvas" ref={containerRef}>
       <div className="canvas-toolbar">
         <label className="canvas-control">
           <span>类型</span>
@@ -454,6 +503,15 @@ export function CanvasPane({
         {nodeApi !== undefined && (
           <span className="canvas-hint">右键节点或使用节点上的 ✎ 按钮新增注释</span>
         )}
+        <button
+          type="button"
+          className="button button-small canvas-fullscreen-toggle"
+          aria-keyshortcuts="F"
+          title={fullscreen ? "退出全屏（F）" : "全屏画布（F）"}
+          onClick={toggleFullscreen}
+        >
+          <span aria-hidden="true">⛶</span> {fullscreen ? "退出全屏" : "全屏"}
+        </button>
       </div>
 
       <p className="visually-hidden" role="status">

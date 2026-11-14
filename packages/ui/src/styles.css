@@ -1208,6 +1208,11 @@ button:disabled {
   font-size: 11px;
 }
 
+.canvas-fullscreen-toggle {
+  margin-left: auto;
+  align-self: center;
+}
+
 .canvas-message {
   padding: 14px 16px;
 }
@@ -1217,6 +1222,17 @@ button:disabled {
   min-height: 340px;
   background: var(--canvas-bg);
   color-scheme: dark;
+}
+
+.canvas-pane-canvas:fullscreen {
+  height: 100vh;
+  background: var(--surface);
+}
+
+.canvas-pane-canvas:fullscreen .canvas-flow {
+  flex: 1;
+  height: auto;
+  min-height: 0;
 }
 
 .canvas-pane .react-flow__controls,
