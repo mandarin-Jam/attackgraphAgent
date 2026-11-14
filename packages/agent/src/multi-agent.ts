@@ -214,7 +214,7 @@ export class MultiAgentCoordinator {
     return tool({
       name: CREATE_AGENT_TOOL,
       description:
-        "创建一个独立 subagent 执行子任务。subagent 拥有自己的 chain；完成后父 chain 会收到一个带 refs 的 communication 节点，并把结果返回给你。",
+        "创建一个独立 subagent 执行子任务。subagent 拥有自己的 chain；完成后父 chain 会收到一个带 refs 的 communication 节点，子 chain 也会创建回指父 chain 的 communication 回执，从而支持双向跳转。",
       parameters: schema,
       execute: async (input) => JSON.stringify(await this.create(input)),
     });

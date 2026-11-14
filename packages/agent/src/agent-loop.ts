@@ -437,6 +437,8 @@ export interface CreateTaskAgentOptions {
   /** Model name passed to the run port's provider. */
   model: string;
   store: GraphToolStore;
+  /** Parent chain for subagents; adds the mandatory cross-chain receipt rule. */
+  parentChain?: string;
   /** When set, the agent can archive, list, and read vulnerability reports. */
   reports?: ReportStore;
   language?: string;
@@ -451,6 +453,7 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
     targets: options.targets,
     mode: options.mode,
     chain: options.chain,
+    ...(options.parentChain === undefined ? {} : { parentChain: options.parentChain }),
     ...(options.language === undefined ? {} : { language: options.language }),
   });
   return new Agent({

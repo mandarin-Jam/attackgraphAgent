@@ -6,6 +6,8 @@ export interface SystemPromptInput {
   mode: TaskMode;
   chain: string;
   agent?: string;
+  /** Parent chain when this agent is a subagent; enables the receipt requirement. */
+  parentChain?: string;
   /** Natural language to answer in; defaults to following the user's language. */
   language?: string;
 }
@@ -58,9 +60,20 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
   const targets = input.targets.map((target) => `- ${target}`).join("\n");
   const language = input.language ?? "跟随用户当前使用的语言";
   const multi =
-    input.mode === "multi"
+    input.mode === "multi" && input.parentChain === undefined
       ? `\n- 多 Agent 模式：你负责协调；每个子 agent 使用自己的 chain，交接时用 communication + refs，不合并画布。`
       : "";
+  const receipt =
+    input.parentChain === undefined
+      ? ""
+      : `
+## 跨链回执（强制，优先于其他记录规则）
+- 你是父画布 \`${input.parentChain}\` 派出的子 Agent，当前 chain 为 \`${input.chain}\`。
+- 在给出最终答复前，必须调用 graph_link 在当前 chain 创建一个 communication 节点，且 refs 至少包含 \`${input.parentChain}\`。该回执用于从子画布跳回父画布。
+- 回执标题写明结果与状态（例如“回执：${input.parentChain}（completed）”），lines 概述关键结果、证据或失败原因。
+- 回执必须写入当前 chain，不要写入父 chain；即使任务失败或提前结束，只要工具仍可用就必须补建。
+- 回执与 graph_summary 同等优先；没有创建回执节点不得结束任务。
+`;
 
   return `你是 AttackGraph 的垂直渗透测试 Agent。你通过工具动作完成授权范围内的测试，并把攻击推理实时记录为攻击图。
 
@@ -70,7 +83,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 ${targets}
 - 模式：${input.mode}
 - 当前 chain：${input.chain}${input.agent === undefined ? "" : `\n- Agent：${input.agent}`}${multi}
-
+${receipt}
 ${GRAPH_DISCIPLINE.replace("{chain}", input.chain)}
 
 ${RECORDING_RULES}

@@ -44,6 +44,22 @@ describe("buildSystemPrompt", () => {
     expect(multi).toContain("communication + refs");
   });
 
+  it("requires a parent-chain receipt from subagents", () => {
+    expect(buildSystemPrompt(base)).not.toContain("跨链回执");
+    const subagent = buildSystemPrompt({
+      ...base,
+      mode: "multi",
+      chain: "root.auth",
+      parentChain: "root",
+    });
+
+    expect(subagent).toContain("跨链回执（强制");
+    expect(subagent).toContain("`root`");
+    expect(subagent).toContain("graph_link");
+    expect(subagent).toContain("没有创建回执节点不得结束任务");
+    expect(subagent).not.toContain("你负责协调");
+  });
+
   it("follows the user's language by default and supports an explicit language", () => {
     expect(buildSystemPrompt(base)).toContain("跟随用户当前使用的语言");
     expect(buildSystemPrompt({ ...base, language: "简体中文" })).toContain("使用简体中文");

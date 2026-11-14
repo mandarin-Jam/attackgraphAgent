@@ -285,6 +285,21 @@ describe("SDK wiring", () => {
     expect(agent.instructions).toContain("task-chain");
   });
 
+  it("adds the cross-chain receipt requirement for subagents", () => {
+    const agent = createTaskAgent({
+      name: "auth 子任务",
+      chain: "root.auth",
+      parentChain: "root",
+      targets: ["https://example.com"],
+      mode: "multi",
+      model: "gpt-4.1",
+      store: new MemoryStore(),
+    });
+
+    expect(agent.instructions).toContain("跨链回执");
+    expect(agent.instructions).toContain("`root`");
+  });
+
   it("adds report tools when a report store is provided", () => {
     const agent = createTaskAgent({
       name: "评估任务",

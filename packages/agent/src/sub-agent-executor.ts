@@ -48,6 +48,7 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
       mode: this.options.task.mode,
       model: context.model ?? this.options.model,
       store,
+      parentChain: context.parent.chain,
       ...(this.options.reports === undefined ? {} : { reports: this.options.reports }),
       ...(this.options.task.language === undefined ? {} : { language: this.options.task.language }),
       ...(this.options.extraTools === undefined ? {} : { extraTools: this.options.extraTools }),
