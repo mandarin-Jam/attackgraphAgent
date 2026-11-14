@@ -15,6 +15,62 @@
 - 前端：React + React Flow（只读交互）
 - 校验 / 测试：zod、Vitest、Playwright + axe
 
+## 架构
+
+实线为当前实现；虚线为工具容器化的目标形态。
+
+```mermaid
+flowchart TB
+  subgraph HOST["宿主控制面（Host，仅 loopback）"]
+    direction TB
+    UI["Web UI / CLI"]
+    API["HTTP API + SSE<br/>TaskService / TaskRegistry"]
+    AGENT["Agent Loop<br/>@openai/agents<br/>Single / Multi Agent"]
+    MODEL["Model Provider<br/>API key 仅宿主"]
+    GRAPH["图工具 / 报告工具"]
+    CONTROL["Agent 控制工具<br/>create_agent / load_skill"]
+    HTTP["http_request<br/>宿主侧执行 + ScopeGuard"]
+    PROXY["Egress Proxy<br/>目标 allowlist（规划）"]
+
+    subgraph RUN["runs/&lt;task-id&gt;/"]
+      direction LR
+      STATE["run.json / events.jsonl"]
+      AUDIT["audit.jsonl / http.jsonl"]
+      REPORTS["报告产物"]
+      WS["workspace/"]
+    end
+  end
+
+  subgraph BOX["Docker 沙箱容器（每任务）"]
+    direction TB
+    TOOLS["动作工具<br/>run_command / read_file / write_file<br/>exec_command / read_output / write_stdin / stop_process"]
+    BROKER["Tool Broker（规划）<br/>固定 typed 工具协议 / 工具清单握手"]
+    WORK["/workspace<br/>WORKDIR 固定"]
+    LIMITS["CapDrop ALL · no-new-privileges<br/>CPU / Memory / PIDs / 配额"]
+  end
+
+  UI --> API --> AGENT
+  AGENT --> MODEL
+  AGENT --> GRAPH
+  AGENT --> CONTROL
+  AGENT --> HTTP
+  HTTP --> TARGET["授权目标"]
+  API --> STATE
+  HTTP --> AUDIT
+  API --> REPORTS
+
+  AGENT -->|"Docker exec（当前）"| TOOLS
+  TOOLS --> WORK
+  WS <-->|"bind mount rw"| WORK
+  LIMITS --- TOOLS
+
+  TOOLS -.->|"目标：工具收入镜像"| BROKER
+  BROKER -.->|"容器网络 --internal"| PROXY
+  PROXY -.->|"按任务 allowlist 转发"| TARGET
+```
+
+当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与审计文件不入容器。动作工具目前仍由宿主侧调用 Docker 执行，容器出站流量尚未做 allowlist 代理，这是下一阶段要补齐的部分。
+
 ## 包结构
 
 | 包                     | 职责                                         |
@@ -23,7 +79,7 @@
 | `@attackgraph/core`    | 事件日志、投影、本体、refs、规则、summary    |
 | `@attackgraph/layout`  | elkjs 封装、布局缓存                         |
 | `@attackgraph/reports` | 任务总结、漏洞报告、CSV/JSON/SARIF、coverage |
-| `@attackgraph/sandbox` | Docker、shell、浏览器、范围校验              |
+| `@attackgraph/sandbox` | Docker、shell、文件/进程、范围校验、工作区挂载 |
 | `@attackgraph/agent`   | Agent 运行时、单/多 Agent、工具、提示词      |
 | `@attackgraph/server`  | 任务管理、HTTP/SSE、本地控制面               |
 | `@attackgraph/ui`      | React + React Flow + 任务控制台              |
@@ -125,8 +181,9 @@ limits:
 - 控制面只绑定 loopback；SSE 与 JSON 响应均为 `no-store`。
 - 任务目标范围（allowlist）同时用于工具调用校验与沙箱网络策略；范围外目标直接拒绝。
 - 沙箱默认丢弃全部 capabilities、启用 `no-new-privileges`，并拒绝 `host` / `container:` 网络模式。
+- 每个任务的工作区位于 `runs/<task-id>/workspace`，以可写 bind mount 固定挂载到容器 `/workspace`；容器内的默认工作目录始终为 `/workspace`。
 - Docker 容器按任务打标签，退出或删除任务时清理；并发受任务、agent、sandbox 三层配额约束。
-- 审计日志以 JSONL 追加，记录每次范围判定（允许/拒绝）与浏览器重定向检查。
+- 审计日志以 JSONL 追加，记录工具调用与范围判定（允许/拒绝）。
 
 ## 开发命令
 
