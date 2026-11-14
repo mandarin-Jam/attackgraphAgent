@@ -785,6 +785,53 @@ button:disabled {
   gap: 24px;
 }
 
+.home-subnav {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 3px;
+  background: var(--surface-2);
+}
+
+.home-subnav-tab {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 7px 18px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.home-subnav-tab:hover {
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.home-subnav-tab[aria-selected="true"] {
+  border-color: var(--line);
+  background: var(--surface-3);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+}
+
+.home-view {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.home-view[hidden] {
+  display: none;
+}
+
 .home-note {
   margin: 10px 0 0;
   color: var(--muted);
@@ -2014,6 +2061,7 @@ button:disabled {
   .skip-link,
   .button,
   .top-nav-button,
+  .home-subnav-tab,
   .chain-tab,
   .vuln-item,
   .task-table tbody tr,

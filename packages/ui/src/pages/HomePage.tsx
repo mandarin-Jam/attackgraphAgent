@@ -5,7 +5,7 @@ import {
   type TaskConfigFile,
   type TaskRecord,
 } from "@attackgraph/shared";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { TaskReports } from "../api/client.js";
 import { SEVERITY_LABELS, SEVERITY_ORDER, severityRank } from "../components/ReportPanel.js";
 import { TaskConsole, type TaskConsoleApi } from "./TaskConsole.js";
@@ -16,6 +16,15 @@ export interface HomePageApi extends TaskConsoleApi {
   createTask(config: TaskConfigFile): Promise<TaskRecord>;
   reports(taskId: string): Promise<TaskReports>;
 }
+
+type HomeView = "tasks" | "vulnerabilities";
+
+const HOME_VIEW_LABELS: Readonly<Record<HomeView, string>> = Object.freeze({
+  tasks: "任务管理",
+  vulnerabilities: "漏洞管理",
+});
+
+const HOME_VIEW_ORDER: readonly HomeView[] = ["tasks", "vulnerabilities"];
 
 export interface TaskOpenOptions {
   view?: "canvases" | "reports";
@@ -132,6 +141,7 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
   const [vulnLoading, setVulnLoading] = useState(false);
   const [vulnError, setVulnError] = useState<string | null>(null);
   const [vulnReload, setVulnReload] = useState(0);
+  const [view, setView] = useState<HomeView>("tasks");
   const [createOpen, setCreateOpen] = useState(false);
   const createTriggerRef = useRef<HTMLButtonElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -252,22 +262,75 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
     onSelectTask(task, { view: "reports", vulnerabilityId });
   };
 
+  const selectView = (next: HomeView): void => {
+    setView(next);
+    setCreateOpen(false);
+  };
+
+  const handleViewKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    const nextIndex = (index + delta + HOME_VIEW_ORDER.length) % HOME_VIEW_ORDER.length;
+    const next = HOME_VIEW_ORDER[nextIndex];
+    if (next === undefined) return;
+    selectView(next);
+    const tabs =
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    tabs?.[nextIndex]?.focus();
+  };
+
   return (
     <section className="home-page" aria-label="工作台">
-      <div className="home-toolbar">
-        {formNotice !== null && (
-          <p className="home-note" role="status">
-            {formNotice}
-          </p>
-        )}
-        <button
-          type="button"
-          ref={createTriggerRef}
-          className="button button-primary"
-          onClick={() => setCreateOpen(true)}
-        >
-          新建任务
-        </button>
+      <div className="home-subnav" role="tablist" aria-label="工作台视图">
+        {HOME_VIEW_ORDER.map((item, index) => (
+          <button
+            type="button"
+            role="tab"
+            id={`home-tab-${item}`}
+            aria-selected={view === item}
+            aria-controls={`home-panel-${item}`}
+            tabIndex={view === item ? 0 : -1}
+            className="home-subnav-tab"
+            key={item}
+            onClick={() => selectView(item)}
+            onKeyDown={(event) => handleViewKeyDown(event, index)}
+          >
+            {HOME_VIEW_LABELS[item]}
+          </button>
+        ))}
+      </div>
+
+      <div
+        className="home-view"
+        id="home-panel-tasks"
+        role="tabpanel"
+        aria-labelledby="home-tab-tasks"
+        hidden={view !== "tasks"}
+      >
+        <div className="home-toolbar">
+          {formNotice !== null && (
+            <p className="home-note" role="status">
+              {formNotice}
+            </p>
+          )}
+          <button
+            type="button"
+            ref={createTriggerRef}
+            className="button button-primary"
+            onClick={() => setCreateOpen(true)}
+          >
+            新建任务
+          </button>
+        </div>
+
+        <TaskConsole
+          client={client}
+          onSelectTask={(task) => onSelectTask(task)}
+          onTasksChange={setTasks}
+          refreshKey={tasksRefreshKey}
+          {...(taskPollIntervalMs === 10_000 ? {} : { pollIntervalMs: taskPollIntervalMs })}
+        />
       </div>
 
       {createOpen && (
@@ -418,144 +481,144 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
         </div>
       )}
 
-      <section className="home-card vuln-board" aria-labelledby="vuln-board-title">
-        <header className="home-card-header">
-          <div>
-            <h3 id="vuln-board-title">漏洞管理</h3>
-            <p className="section-hint">汇总所有任务的漏洞；点击条目打开对应任务的报告详情。</p>
-          </div>
-          <div className="heading-meta">
-            <label className="canvas-control">
-              <span>严重度</span>
-              <select
-                name="vuln-severity-filter"
-                value={severityFilter}
-                onChange={(event) => setSeverityFilter(event.target.value)}
+      <div
+        className="home-view"
+        id="home-panel-vulnerabilities"
+        role="tabpanel"
+        aria-labelledby="home-tab-vulnerabilities"
+        hidden={view !== "vulnerabilities"}
+      >
+        <section className="home-card vuln-board" aria-labelledby="vuln-board-title">
+          <header className="home-card-header">
+            <div>
+              <h3 id="vuln-board-title">漏洞管理</h3>
+              <p className="section-hint">汇总所有任务的漏洞；点击条目打开对应任务的报告详情。</p>
+            </div>
+            <div className="heading-meta">
+              <label className="canvas-control">
+                <span>严重度</span>
+                <select
+                  name="vuln-severity-filter"
+                  value={severityFilter}
+                  onChange={(event) => setSeverityFilter(event.target.value)}
+                >
+                  <option value="all">全部（{vulnerabilities.length}）</option>
+                  {SEVERITY_ORDER.map((severity) => (
+                    <option value={severity} key={severity}>
+                      {SEVERITY_LABELS[severity]}（{severityCounts.get(severity) ?? 0}）
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="canvas-control">
+                <span>任务</span>
+                <select
+                  name="vuln-task-filter"
+                  value={taskFilter}
+                  onChange={(event) => setTaskFilter(event.target.value)}
+                >
+                  <option value="all">全部任务</option>
+                  {tasks.map((task) => (
+                    <option value={task.id} key={task.id}>
+                      {task.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="button button-small"
+                onClick={() => setVulnReload((value) => value + 1)}
               >
-                <option value="all">全部（{vulnerabilities.length}）</option>
-                {SEVERITY_ORDER.map((severity) => (
-                  <option value={severity} key={severity}>
-                    {SEVERITY_LABELS[severity]}（{severityCounts.get(severity) ?? 0}）
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="canvas-control">
-              <span>任务</span>
-              <select
-                name="vuln-task-filter"
-                value={taskFilter}
-                onChange={(event) => setTaskFilter(event.target.value)}
-              >
-                <option value="all">全部任务</option>
-                {tasks.map((task) => (
-                  <option value={task.id} key={task.id}>
-                    {task.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              className="button button-small"
-              onClick={() => setVulnReload((value) => value + 1)}
-            >
-              刷新
-            </button>
-          </div>
-        </header>
+                刷新
+              </button>
+            </div>
+          </header>
 
-        {vulnError !== null && (
-          <div className="alert alert-error" role="alert">
-            {vulnError}
-          </div>
-        )}
+          {vulnError !== null && (
+            <div className="alert alert-error" role="alert">
+              {vulnError}
+            </div>
+          )}
 
-        {vulnLoading && vulnerabilities.length === 0 ? (
-          <p className="empty-hint" role="status">
-            正在汇总漏洞…
-          </p>
-        ) : vulnerabilities.length === 0 ? (
-          <p className="empty-hint">尚无漏洞记录。</p>
-        ) : visibleVulnerabilities.length === 0 ? (
-          <p className="empty-hint">没有匹配当前筛选的漏洞。</p>
-        ) : (
-          <div className="table-scroll">
-            <table className="vuln-table">
-              <caption className="visually-hidden">跨任务漏洞列表</caption>
-              <thead>
-                <tr>
-                  <th scope="col">严重度</th>
-                  <th scope="col">漏洞</th>
-                  <th scope="col">任务</th>
-                  <th scope="col">目标</th>
-                  <th scope="col">CVSS / CVE</th>
-                  <th scope="col">记录时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleVulnerabilities.map(({ task, vulnerability }) => (
-                  <tr key={`${task.id}/${vulnerability.id}`}>
-                    <td>
-                      <span className={`severity-badge severity-${vulnerability.severity}`}>
-                        {SEVERITY_LABELS[vulnerability.severity] ?? vulnerability.severity}
-                      </span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="link-button"
-                        title={`在任务「${task.name}」中查看漏洞 ${vulnerability.id}`}
-                        onClick={() => openVulnerability(task, vulnerability.id)}
-                      >
-                        {vulnerability.title}
-                      </button>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="link-button"
-                        title={`打开任务 ${task.name}`}
-                        onClick={() => onSelectTask(task, { view: "reports" })}
-                      >
-                        {task.name}
-                      </button>
-                      <span className="task-id mono" title={task.id} translate="no">
-                        {task.id}
-                      </span>
-                    </td>
-                    <td className="targets" title={vulnerability.target}>
-                      {vulnerability.target}
-                    </td>
-                    <td className="mono" translate="no">
-                      {vulnerability.cvss_score === undefined
-                        ? "—"
-                        : `CVSS ${vulnerability.cvss_score}`}
-                      {vulnerability.cve === undefined ? "" : ` · ${vulnerability.cve}`}
-                    </td>
-                    <td>
-                      <time className="task-time" dateTime={vulnerability.created_at}>
-                        {formatTime(vulnerability.created_at)}
-                      </time>
-                    </td>
+          {vulnLoading && vulnerabilities.length === 0 ? (
+            <p className="empty-hint" role="status">
+              正在汇总漏洞…
+            </p>
+          ) : vulnerabilities.length === 0 ? (
+            <p className="empty-hint">尚无漏洞记录。</p>
+          ) : visibleVulnerabilities.length === 0 ? (
+            <p className="empty-hint">没有匹配当前筛选的漏洞。</p>
+          ) : (
+            <div className="table-scroll">
+              <table className="vuln-table">
+                <caption className="visually-hidden">跨任务漏洞列表</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">严重度</th>
+                    <th scope="col">漏洞</th>
+                    <th scope="col">任务</th>
+                    <th scope="col">目标</th>
+                    <th scope="col">CVSS / CVE</th>
+                    <th scope="col">记录时间</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <p className="home-note" role="status">
-          显示 {visibleVulnerabilities.length} / {vulnerabilities.length} 条漏洞。
-        </p>
-      </section>
-
-      <TaskConsole
-        client={client}
-        onSelectTask={(task) => onSelectTask(task)}
-        onTasksChange={setTasks}
-        refreshKey={tasksRefreshKey}
-        {...(taskPollIntervalMs === 10_000 ? {} : { pollIntervalMs: taskPollIntervalMs })}
-      />
+                </thead>
+                <tbody>
+                  {visibleVulnerabilities.map(({ task, vulnerability }) => (
+                    <tr key={`${task.id}/${vulnerability.id}`}>
+                      <td>
+                        <span className={`severity-badge severity-${vulnerability.severity}`}>
+                          {SEVERITY_LABELS[vulnerability.severity] ?? vulnerability.severity}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="link-button"
+                          title={`在任务「${task.name}」中查看漏洞 ${vulnerability.id}`}
+                          onClick={() => openVulnerability(task, vulnerability.id)}
+                        >
+                          {vulnerability.title}
+                        </button>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="link-button"
+                          title={`打开任务 ${task.name}`}
+                          onClick={() => onSelectTask(task, { view: "reports" })}
+                        >
+                          {task.name}
+                        </button>
+                        <span className="task-id mono" title={task.id} translate="no">
+                          {task.id}
+                        </span>
+                      </td>
+                      <td className="targets" title={vulnerability.target}>
+                        {vulnerability.target}
+                      </td>
+                      <td className="mono" translate="no">
+                        {vulnerability.cvss_score === undefined
+                          ? "—"
+                          : `CVSS ${vulnerability.cvss_score}`}
+                        {vulnerability.cve === undefined ? "" : ` · ${vulnerability.cve}`}
+                      </td>
+                      <td>
+                        <time className="task-time" dateTime={vulnerability.created_at}>
+                          {formatTime(vulnerability.created_at)}
+                        </time>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="home-note" role="status">
+            显示 {visibleVulnerabilities.length} / {vulnerabilities.length} 条漏洞。
+          </p>
+        </section>
+      </div>
     </section>
   );
 }

@@ -29,10 +29,15 @@ test("task console passes accessibility checks", async ({ page }) => {
     page.getByRole("region", { name: "任务控制台" }).getByRole("button", { name: "演示任务" }),
   ).toBeVisible();
   await expectAccessible(page, "console");
+
+  await page.getByRole("tab", { name: "漏洞管理" }).click();
+  await expect(page.getByRole("region", { name: "漏洞管理" })).toBeVisible();
+  await expectAccessible(page, "vulnerabilities");
 });
 
 test("vulnerability board opens the task report at the selected finding", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("tab", { name: "漏洞管理" }).click();
   const board = page.getByRole("region", { name: "漏洞管理" });
   await board.getByRole("button", { name: "搜索页反射型 XSS" }).click();
 

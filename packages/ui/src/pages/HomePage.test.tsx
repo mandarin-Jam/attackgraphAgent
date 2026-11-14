@@ -99,6 +99,7 @@ describe("HomePage", () => {
     const onSelectTask = vi.fn();
     render(<HomePage client={api} onSelectTask={onSelectTask} taskPollIntervalMs={1_000_000} />);
 
+    fireEvent.click(screen.getByRole("tab", { name: "漏洞管理" }));
     expect(await screen.findByText("SQL 注入")).toBeTruthy();
     expect(await screen.findByText("弱口令")).toBeTruthy();
     expect(api.reports).toHaveBeenCalledWith("t-1");
@@ -113,6 +114,22 @@ describe("HomePage", () => {
       view: "reports",
       vulnerabilityId: "V1",
     });
+  });
+
+  it("switches between task and vulnerability subpages", async () => {
+    const api = fakeApi({ tasks: [] });
+    render(<HomePage client={api} onSelectTask={() => undefined} taskPollIntervalMs={1_000_000} />);
+
+    const tasksTab = screen.getByRole("tab", { name: "任务管理" });
+    expect(tasksTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("heading", { name: "任务控制台" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "漏洞管理" })).toBeNull();
+
+    const vulnTab = screen.getByRole("tab", { name: "漏洞管理" });
+    fireEvent.click(vulnTab);
+    expect(vulnTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("region", { name: "漏洞管理" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "任务控制台" })).toBeNull();
   });
 
   it("creates a task with explicit budget and concurrency", async () => {
