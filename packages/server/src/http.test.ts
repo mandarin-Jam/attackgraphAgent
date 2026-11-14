@@ -175,6 +175,59 @@ describe("HTTP graph endpoints", () => {
     expect((await call(`/api/tasks/${taskId}/chains/nope/graph`)).status).toBe(404);
   });
 
+  it("creates and updates operator nodes over HTTP", async () => {
+    const taskId = await createTask();
+    const base = `/api/tasks/${taskId}/chains/root/nodes`;
+
+    const created = await call(base, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "observation", title: "人工备注", lines: ["待验证"] }),
+    });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({
+      chain: "root",
+      revision: 1,
+      node: { id: "U1", status: "ready", origin: "user", title: "人工备注" },
+    });
+
+    const updated = await call(`${base}/U1`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "success", lines: ["已验证"] }),
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({
+      revision: 2,
+      node: { id: "U1", status: "success", origin: "user" },
+    });
+
+    const bad = await call(base, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "exploit", title: "越权类型" }),
+    });
+    expect(bad.status).toBe(400);
+    expect(
+      (
+        await call(`${base}/N1`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title: "x" }),
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await call(`/api/tasks/${taskId}/chains/nope/nodes`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ type: "observation", title: "x" }),
+        })
+      ).status,
+    ).toBe(404);
+  });
+
   it("serves artifacts and reports", async () => {
     const taskId = await createTask();
     const artifacts = await call(`/api/tasks/${taskId}/artifacts`);

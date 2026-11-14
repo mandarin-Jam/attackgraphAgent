@@ -179,6 +179,29 @@ export class TaskEventStore {
     return operation;
   }
 
+  /**
+   * Build and append a batch under the same serialized turn as the append, so
+   * id allocation can safely depend on the latest projection (operator nodes).
+   */
+  async appendWithProjection<T>(
+    chain: string,
+    build: (projection: GraphProjection) => { inputs: readonly NewEventInput[]; value: T },
+  ): Promise<{ result: AppendResult; value: T }> {
+    this.assertChain(chain);
+    const run = async (): Promise<{ result: AppendResult; value: T }> => {
+      const state = this.stateFor(chain);
+      const { inputs, value } = build(state.projection);
+      const result = await this.appendNow(chain, inputs);
+      return { result, value };
+    };
+    const operation = this.tail.then(run, run);
+    this.tail = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
+  }
+
   private assertChain(chain: string): void {
     const parsed = ChainNameSchema.safeParse(chain);
     if (!parsed.success) {

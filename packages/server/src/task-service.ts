@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type ChainSummary, summarizeChains } from "@attackgraph/core";
+import { type ChainSummary, nextUserNodeId, summarizeChains } from "@attackgraph/core";
 import {
   FileLayoutCache,
   isLayoutFresh,
@@ -11,7 +11,9 @@ import {
 import { listTaskArtifacts, writeJsonAtomic } from "@attackgraph/reports";
 import {
   AttackgraphError,
+  formatZodError,
   type GlobalLimits,
+  type GraphNode,
   type GraphProjection,
   type TaskConfigFile,
   TaskConfigFileSchema,
@@ -19,6 +21,8 @@ import {
   type TaskSpec,
   TaskSpecSchema,
   type TaskState,
+  UserNodeAddSchema,
+  UserNodeUpdateSchema,
 } from "@attackgraph/shared";
 import { assertTaskCapacity } from "./admission.js";
 import { TaskEventStore } from "./event-store.js";
@@ -54,6 +58,12 @@ interface TaskRuntime {
 interface ActiveExecution {
   control: TaskExecutionControl;
   settled: Promise<void>;
+}
+
+export interface UserNodeResult {
+  chain: string;
+  revision: number;
+  node: GraphNode;
 }
 
 export interface ArtifactEntry {
@@ -348,6 +358,97 @@ export class TaskService {
   async graph(id: string, chain: string): Promise<GraphProjection> {
     await this.assertChain(id, chain);
     return (await this.runtimeFor(this.getTask(id))).events.projectionOf(chain);
+  }
+
+  /** Create an operator annotation node (`U*`); the Agent never authors these. */
+  async createUserNode(id: string, chain: string, input: unknown): Promise<UserNodeResult> {
+    const parsed = UserNodeAddSchema.safeParse(input);
+    if (!parsed.success) {
+      throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error), {
+        issues: parsed.error.issues,
+      });
+    }
+    await this.assertChain(id, chain);
+    const runtime = await this.runtimeFor(this.getTask(id));
+    const { result, value } = await runtime.events.appendWithProjection(chain, (projection) => {
+      const nodeId = nextUserNodeId(new Set(projection.nodes.map((node) => node.id)));
+      return {
+        inputs: [
+          {
+            op: "node.add" as const,
+            data: { id: nodeId, ...parsed.data, origin: "user" as const },
+            agent: "user",
+          },
+        ],
+        value: nodeId,
+      };
+    });
+    return this.userNodeResult(runtime, chain, result.revision, value);
+  }
+
+  /** Update an operator annotation; Agent-owned nodes and archived nodes are rejected. */
+  async updateUserNode(
+    id: string,
+    chain: string,
+    nodeId: string,
+    input: unknown,
+  ): Promise<UserNodeResult> {
+    const parsed = UserNodeUpdateSchema.safeParse(input);
+    if (!parsed.success) {
+      throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error), {
+        issues: parsed.error.issues,
+      });
+    }
+    await this.assertChain(id, chain);
+    const runtime = await this.runtimeFor(this.getTask(id));
+    const { result } = await runtime.events.appendWithProjection(chain, (projection) => {
+      const current = projection.nodes.find((node) => node.id === nodeId);
+      if (current === undefined) {
+        throw new AttackgraphError("NOT_FOUND", "node not found in chain", { chain, node: nodeId });
+      }
+      if (current.origin !== "user") {
+        throw new AttackgraphError("VALIDATION_ERROR", "只能修改用户创建的节点", {
+          node: nodeId,
+        });
+      }
+      if (current.archived) {
+        throw new AttackgraphError("CONFLICT", "node is archived", { node: nodeId });
+      }
+      if (
+        parsed.data.refs !== undefined &&
+        parsed.data.refs.length > 0 &&
+        current.type !== "communication"
+      ) {
+        throw new AttackgraphError("VALIDATION_ERROR", "refs 只允许出现在 communication 节点", {
+          node: nodeId,
+        });
+      }
+      const data = {
+        id: nodeId,
+        ...(parsed.data.title === undefined ? {} : { title: parsed.data.title }),
+        ...(parsed.data.lines === undefined ? {} : { lines: parsed.data.lines }),
+        ...(parsed.data.status === undefined ? {} : { status: parsed.data.status }),
+        ...(parsed.data.refs === undefined ? {} : { refs: parsed.data.refs }),
+      };
+      return {
+        inputs: [{ op: "node.update" as const, data, agent: "user" }],
+        value: nodeId,
+      };
+    });
+    return this.userNodeResult(runtime, chain, result.revision, nodeId);
+  }
+
+  private userNodeResult(
+    runtime: TaskRuntime,
+    chain: string,
+    revision: number,
+    nodeId: string,
+  ): UserNodeResult {
+    const node = runtime.events.projectionOf(chain).nodes.find((item) => item.id === nodeId);
+    if (node === undefined) {
+      throw new AttackgraphError("INTERNAL_ERROR", "用户节点写入后不可见", { node: nodeId });
+    }
+    return { chain, revision, node };
   }
 
   async layout(id: string, chain: string): Promise<LayoutResult> {

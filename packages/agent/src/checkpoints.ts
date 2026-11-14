@@ -17,8 +17,12 @@ function clip(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 1))}…`;
 }
 
-function nodeLine(node: { id: string; title: string }, maxTitleChars: number): string {
-  return `- ${node.id} | ${clip(node.title, maxTitleChars)}`;
+function nodeLine(
+  node: { id: string; title: string; origin?: "user" },
+  maxTitleChars: number,
+): string {
+  const label = node.origin === "user" ? "[用户] " : "";
+  return `- ${node.id} | ${label}${clip(node.title, maxTitleChars)}`;
 }
 
 /**

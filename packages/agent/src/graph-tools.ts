@@ -31,6 +31,9 @@ export interface GraphToolStore {
 
 const ClientEventIdSchema = z.string().min(1).max(190);
 
+/** Operator annotations own the `U*` id space; the Agent must never claim or edit them. */
+const USER_NODE_ID_PATTERN = /^U\d+$/;
+
 const ChainArgSchema = ChainNameSchema.optional();
 const AgentArgSchema = z.string().min(1).max(200).optional();
 
@@ -91,6 +94,8 @@ export interface NodeRef {
   title: string;
   type: string;
   status: string;
+  /** Set for operator annotations; the Agent must not edit these nodes. */
+  origin?: "user";
 }
 
 export interface GraphStatus {
@@ -112,7 +117,13 @@ export interface GraphStatus {
 }
 
 function toNodeRef(node: GraphProjection["nodes"][number]): NodeRef {
-  return { id: node.id, title: node.title, type: node.type, status: node.status };
+  return {
+    id: node.id,
+    title: node.title,
+    type: node.type,
+    status: node.status,
+    ...(node.origin === undefined ? {} : { origin: node.origin }),
+  };
 }
 
 /** AGT-4 will reuse this compact context; keep it deterministic. */
@@ -143,6 +154,10 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
   }
   if (visible.length >= 4 && summaries.length === 0) {
     hints.push("任务尚无 REPORT 总结；结果明确时调用 graph_summary");
+  }
+  const userNodes = visible.filter((node) => node.origin === "user");
+  if (userNodes.length > 0) {
+    hints.push(`有 ${userNodes.length} 个用户注释节点（U*），只读，不要 graph_update`);
   }
 
   return {
@@ -243,6 +258,9 @@ export class GraphToolService {
 
     for (const node of input.nodes ?? []) {
       const id = node.id ?? nextNodeId(used);
+      if (USER_NODE_ID_PATTERN.test(id)) {
+        throw new AttackgraphError("VALIDATION_ERROR", "U* 节点编号保留给用户注释", { id });
+      }
       if (used.has(id)) {
         throw new AttackgraphError("VALIDATION_ERROR", `duplicate node id: ${id}`, { id });
       }
@@ -261,6 +279,12 @@ export class GraphToolService {
   async update(input: z.input<typeof GraphUpdateInputSchema>): Promise<UpdateResult> {
     input = GraphUpdateInputSchema.parse(input);
     this.assertChain(input.chain);
+    const existing = this.store.projection().nodes.find((node) => node.id === input.id);
+    if (existing?.origin === "user") {
+      throw new AttackgraphError("VALIDATION_ERROR", "用户节点只能由用户修改", {
+        id: input.id,
+      });
+    }
     const data = {
       id: input.id,
       ...(input.status === undefined ? {} : { status: input.status }),

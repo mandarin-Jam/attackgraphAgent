@@ -82,6 +82,7 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
         refs: [...event.data.refs],
         significance: null,
         archived: false,
+        ...(event.data.origin === undefined ? {} : { origin: event.data.origin }),
       };
 
       projection.nodes.set(id, node);

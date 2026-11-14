@@ -8,8 +8,8 @@ import {
 import {
   EdgeAddSchema,
   LinesSchema,
-  NodeAddSchema,
   NodeUpdateSchema,
+  StoredNodeAddSchema,
   TitleSchema,
 } from "./graph.js";
 import { NodeStatusSchema } from "./ontology.js";
@@ -85,7 +85,7 @@ export const EventSchema = z.discriminatedUnion("op", [
   z.strictObject({
     ...envelopeShape,
     op: z.literal("node.add"),
-    data: NodeAddSchema,
+    data: StoredNodeAddSchema,
   }),
   z.strictObject({
     ...envelopeShape,
@@ -123,7 +123,7 @@ export type EventDataOf<Op extends EventOp> = EventOf<Op>["data"];
 /** Convenience map used by tool schemas and the event writer. */
 export const EVENT_DATA_SCHEMAS = {
   "chain.create": ChainCreateDataSchema,
-  "node.add": NodeAddSchema,
+  "node.add": StoredNodeAddSchema,
   "node.update": NodeUpdateSchema,
   "node.archive": NodeArchiveDataSchema,
   "edge.add": EdgeAddSchema,

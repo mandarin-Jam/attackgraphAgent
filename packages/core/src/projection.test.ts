@@ -148,6 +148,33 @@ describe("node projection", () => {
   });
 });
 
+describe("operator node projection", () => {
+  it("preserves the user origin across updates and omits it for agent nodes", () => {
+    const projection = project([
+      {
+        op: "node.add",
+        data: {
+          id: "U1",
+          type: "observation",
+          status: "ready",
+          title: "待验证假设",
+          origin: "user",
+        },
+      },
+      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
+      { op: "node.update", data: { id: "U1", status: "success", lines: ["已验证"] } },
+    ]);
+
+    expect(projection.nodes[0]).toMatchObject({
+      id: "U1",
+      status: "success",
+      lines: ["已验证"],
+      origin: "user",
+    });
+    expect(projection.nodes[1]).not.toHaveProperty("origin");
+  });
+});
+
 describe("edge projection", () => {
   it("adds edges and ignores duplicate endpoint pairs", () => {
     const projection = project([

@@ -189,6 +189,72 @@ describe("TaskService graph, layout, and SVG", () => {
     await expect(tasks.graph("task-1", "sub")).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
+  it("creates and updates operator annotation nodes", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+
+    const created = await tasks.createUserNode("task-1", "root", {
+      type: "observation",
+      title: "人工假设",
+      lines: ["检查 /admin"],
+    });
+    expect(created.node).toMatchObject({
+      id: "U1",
+      type: "observation",
+      status: "ready",
+      origin: "user",
+    });
+    expect(created.revision).toBe(1);
+
+    const updated = await tasks.updateUserNode("task-1", "root", "U1", {
+      title: "已验证",
+      status: "success",
+    });
+    expect(updated).toMatchObject({
+      revision: 2,
+      node: { id: "U1", title: "已验证", status: "success", origin: "user" },
+    });
+
+    const second = await tasks.createUserNode("task-1", "root", {
+      type: "goal",
+      title: "目标",
+    });
+    expect(second.node.id).toBe("U2");
+
+    const graph = await tasks.graph("task-1", "root");
+    expect(graph.nodes.map((node) => node.id)).toEqual(["U1", "U2"]);
+    expect(graph.nodes.every((node) => node.origin === "user")).toBe(true);
+  });
+
+  it("rejects invalid operator input and agent-owned nodes", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    const events = await tasks.eventStore("task-1");
+    await events.append("root", [
+      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
+    ]);
+
+    await expect(
+      tasks.createUserNode("task-1", "root", { type: "exploit", title: "越权类型" }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(
+      tasks.createUserNode("task-1", "root", {
+        type: "observation",
+        title: "越权引用",
+        refs: ["other/N1"],
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(
+      tasks.updateUserNode("task-1", "root", "N1", { title: "改名" }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(
+      tasks.updateUserNode("task-1", "root", "U9", { title: "不存在" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(tasks.updateUserNode("task-1", "root", "N1", {})).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+  });
+
   it("reports empty artifacts and reports", async () => {
     const tasks = service();
     await tasks.createTask(config());

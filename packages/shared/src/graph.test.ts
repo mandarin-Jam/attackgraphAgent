@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { EdgeAddSchema, GraphProjectionSchema, NodeAddSchema, NodeUpdateSchema } from "./graph.js";
+import {
+  EdgeAddSchema,
+  GraphProjectionSchema,
+  NodeAddSchema,
+  NodeUpdateSchema,
+  StoredNodeAddSchema,
+  UserNodeAddSchema,
+  UserNodeUpdateSchema,
+} from "./graph.js";
 
 describe("node.add", () => {
   it("defaults lines and refs", () => {
@@ -46,6 +54,37 @@ describe("node.update", () => {
         refs: ["other-chain"],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("operator nodes", () => {
+  it("only the stored schema accepts the user origin", () => {
+    const input = { type: "observation", status: "success", title: "人工备注", origin: "user" };
+    expect(NodeAddSchema.safeParse(input).success).toBe(false);
+    expect(StoredNodeAddSchema.parse(input).origin).toBe("user");
+    expect(
+      StoredNodeAddSchema.parse({ type: "observation", status: "success", title: "x" }),
+    ).not.toHaveProperty("origin");
+  });
+
+  it("restricts operator node types, statuses, and refs", () => {
+    expect(UserNodeAddSchema.parse({ type: "observation", title: "备注" })).toMatchObject({
+      status: "ready",
+      lines: [],
+      refs: [],
+    });
+    expect(UserNodeAddSchema.safeParse({ type: "exploit", title: "x" }).success).toBe(false);
+    expect(
+      UserNodeAddSchema.safeParse({ type: "observation", title: "x", refs: ["a/b"] }).success,
+    ).toBe(false);
+    expect(
+      UserNodeAddSchema.safeParse({ type: "communication", title: "x", refs: ["a/b"] }).success,
+    ).toBe(true);
+  });
+
+  it("requires at least one change when updating an operator node", () => {
+    expect(UserNodeUpdateSchema.safeParse({}).success).toBe(false);
+    expect(UserNodeUpdateSchema.safeParse({ title: "新标题" }).success).toBe(true);
   });
 });
 

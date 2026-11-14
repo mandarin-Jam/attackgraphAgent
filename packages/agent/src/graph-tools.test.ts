@@ -113,6 +113,39 @@ describe("graph_update", () => {
     await service.add({ nodes: [{ type: "action", status: "running", title: "利用" }] });
     await expect(service.update({ id: "N1" })).rejects.toThrow(/at least one field/);
   });
+
+  it("refuses to edit operator-owned nodes", async () => {
+    const { store, service } = setup();
+    await store.append([
+      {
+        op: "node.add",
+        data: { id: "U1", type: "observation", status: "ready", title: "人工备注", origin: "user" },
+      },
+    ]);
+    await expect(service.update({ id: "U1", status: "success" })).rejects.toThrow(/用户节点/);
+  });
+});
+
+describe("operator id space", () => {
+  it("rejects agent-chosen U* ids", async () => {
+    const { service } = setup();
+    await expect(
+      service.add({ nodes: [{ id: "U2", type: "action", status: "success", title: "冒充" }] }),
+    ).rejects.toThrow(/保留给用户/);
+  });
+
+  it("labels operator nodes in graph_status hints", async () => {
+    const { store, service } = setup();
+    await store.append([
+      {
+        op: "node.add",
+        data: { id: "U1", type: "observation", status: "ready", title: "人工备注", origin: "user" },
+      },
+    ]);
+    const status = service.status();
+    expect(status.hints.join("\n")).toMatch(/用户注释节点/);
+    expect(status.recent[0]).toMatchObject({ id: "U1", origin: "user" });
+  });
 });
 
 describe("graph_summary", () => {
