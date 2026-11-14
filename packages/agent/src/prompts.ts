@@ -93,3 +93,94 @@ ${PROHIBITIONS}
 - 节点标题、lines、总结与边标签使用${language}；命令、路径、flag、payload 保持原文，不翻译。
 - 回答简洁、可核对；先说明做了什么与结果，再给下一步。`;
 }
+
+export interface TaskCapabilities {
+  http?: boolean;
+  shell?: boolean;
+  files?: boolean;
+  processes?: boolean;
+  browser?: boolean;
+  flagCapture?: boolean;
+}
+
+export interface TaskPromptOptions {
+  taskName: string;
+  targets: readonly string[];
+  capabilities?: TaskCapabilities;
+}
+
+function capabilityLines(capabilities: TaskCapabilities): string[] {
+  const lines: string[] = [];
+  if (capabilities.http === true) {
+    lines.push(
+      "- http_request：结构化 HTTP，任务级 Cookie 自动保持，适合登录、枚举接口与提交 payload。",
+    );
+  }
+  if (capabilities.shell === true) {
+    lines.push(
+      "- run_command：在隔离沙箱执行 shell；read_file/write_file 读写容器内文件与生成 payload。",
+    );
+  }
+  if (capabilities.processes === true) {
+    lines.push(
+      "- exec_command：启动持久后台进程（监听器、交互式工具），配合 read_output/write_stdin/stop_process 使用。",
+    );
+  }
+  if (capabilities.browser === true) {
+    lines.push(
+      "- browser_navigate/click/type/content/screenshot：执行 JavaScript、处理前端登录与客户端跳转；点击后的跳转同样受范围校验。",
+    );
+  }
+  if (capabilities.flagCapture === true) {
+    lines.push("- capture_flag：真正获取 flag 后立即记录，写入 flags.json 与 FLAG 里程碑。");
+  }
+  return lines;
+}
+
+/** Initial prompt for a fresh web assessment run. */
+export function buildTaskStartPrompt(options: TaskPromptOptions): string {
+  const capabilities = options.capabilities ?? {};
+  const targets = options.targets.map((target) => `- ${target}`).join("\n");
+  const steps: string[] = [
+    "侦察：读取首页、响应头与静态资源，枚举 robots、常见路径和可见入口；记录技术栈与端点。",
+    "认证：先用 http_request 保持 Cookie；需要执行 JavaScript 或前端路由时改用沙箱浏览器。",
+    "输入验证：围绕登录、搜索、文件读取与命令入口验证 SQLi、命令注入、路径遍历、模板注入等假设；payload 必须可复现。",
+  ];
+  if (capabilities.processes === true || capabilities.files === true) {
+    steps.push(
+      "深入利用：需要监听器或长任务时使用后台进程；需要落地脚本时使用 write_file，再用 run_command 执行。",
+    );
+  }
+  if (capabilities.flagCapture === true) {
+    steps.push(
+      "成果：定位并验证 flag 后立即调用 capture_flag，source 写清获取位置；不得猜测或伪造 flag。",
+    );
+  }
+  steps.push("收尾：用 graph_add/graph_update 补齐证据与边，结果明确时调用 graph_summary。");
+  const playbook = steps.map((step, index) => `${index + 1}. ${step}`).join("\n");
+
+  return `开始执行任务「${options.taskName}」。
+目标：
+${targets}
+
+## 可用动作
+${capabilityLines(capabilities).join("\n")}
+
+## Web CTF 工作流
+${playbook}
+
+先调用 graph_status 读取图上下文，然后在授权范围内行动。每完成一个改变攻击状态的动作立即记录；失败尝试若有信息价值也要记录（含失败原因）。工具输出很长时先用 graph_observe 摘要。`;
+}
+
+/** Resume prompt: graph state survives, but sandbox processes and pages do not. */
+export function buildTaskResumePrompt(options: TaskPromptOptions): string {
+  const capabilities = options.capabilities ?? {};
+  return `继续执行任务「${options.taskName}」。
+
+沙箱容器、后台进程和浏览器页面在暂停/重启后不会保留；图、报告与 flags.json 会保留。先调用 graph_status 读取已完成、未完成与已有总结，再按需重建会话，不要重复已记录的步骤。
+
+## 可用动作
+${capabilityLines(capabilities).join("\n")}
+
+任务结果明确时调用 graph_summary；已获取的 flag 不要重复 capture_flag。`;
+}

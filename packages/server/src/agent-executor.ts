@@ -12,6 +12,8 @@ import {
   type BrowserToolSnapshot,
   type BrowserTypeInput,
   BudgetTracker,
+  buildTaskResumePrompt,
+  buildTaskStartPrompt,
   createBrowserTools,
   createCreateAgentTool,
   createFlagTools,
@@ -20,7 +22,6 @@ import {
   createProcessTools,
   createShellTools,
   createTaskAgent,
-  DEFAULT_RESUME_PROMPT,
   LoopSubAgentExecutor,
   MultiAgentCoordinator,
   type ProcessStartInput,
@@ -104,13 +105,19 @@ export interface AgentTaskExecutorOptions {
   limits?: GlobalLimits;
 }
 
-function initialPrompt(task: TaskRecord): string {
-  const targets = task.targets.map((target) => `- ${target}`).join("\n");
-  return `开始执行任务「${task.name}」。
-目标：
-${targets}
-
-先调用 graph_status 读取当前图上下文，然后在授权范围内执行测试。每完成一个动作立即用图工具记录；结果明确时调用 graph_summary。`;
+function taskPromptOptions(task: TaskRecord, shell: TaskShellSession | undefined) {
+  return {
+    taskName: task.name,
+    targets: task.targets,
+    capabilities: {
+      http: true,
+      shell: shell !== undefined,
+      files: shell !== undefined,
+      processes: shell !== undefined,
+      browser: shell?.browserEnabled === true,
+      flagCapture: true,
+    },
+  };
 }
 
 function projectFor(store: { projection: () => GraphProjection }): () => GraphProjection {
@@ -505,7 +512,10 @@ export class AgentTaskExecutor implements TaskExecutor {
     const loop = new SingleAgentLoop({
       runner,
       budget,
-      prompt: request.resume === true ? DEFAULT_RESUME_PROMPT : initialPrompt(task),
+      prompt:
+        request.resume === true
+          ? buildTaskResumePrompt(taskPromptOptions(task, shell))
+          : buildTaskStartPrompt(taskPromptOptions(task, shell)),
       control,
       projection: projectFor(rootStore),
     });

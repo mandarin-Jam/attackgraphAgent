@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSystemPrompt,
+  buildTaskResumePrompt,
+  buildTaskStartPrompt,
   GRAPH_DISCIPLINE,
   PROHIBITIONS,
   RECORDING_RULES,
@@ -55,5 +57,47 @@ describe("buildSystemPrompt", () => {
     for (const section of [GRAPH_DISCIPLINE, RECORDING_RULES, SUMMARY_RULES, PROHIBITIONS]) {
       expect(section.length).toBeGreaterThan(50);
     }
+  });
+});
+
+const taskPrompt = {
+  taskName: "本地 Web CTF",
+  targets: ["http://127.0.0.1:8080"],
+  capabilities: { http: true, shell: true, processes: true, browser: true, flagCapture: true },
+};
+
+describe("buildTaskStartPrompt", () => {
+  it("lists only the enabled capabilities", () => {
+    const prompt = buildTaskStartPrompt(taskPrompt);
+    expect(prompt).toContain("http_request");
+    expect(prompt).toContain("run_command");
+    expect(prompt).toContain("exec_command");
+    expect(prompt).toContain("browser_navigate");
+    expect(prompt).toContain("capture_flag");
+
+    const httpOnly = buildTaskStartPrompt({
+      ...taskPrompt,
+      capabilities: { http: true },
+    });
+    expect(httpOnly).toContain("http_request");
+    expect(httpOnly).not.toContain("run_command");
+    expect(httpOnly).not.toContain("browser_navigate");
+    expect(httpOnly).not.toContain("capture_flag");
+  });
+
+  it("includes the web CTF workflow and anti-fabrication rule", () => {
+    const prompt = buildTaskStartPrompt(taskPrompt);
+    expect(prompt).toContain("Web CTF 工作流");
+    expect(prompt).toContain("graph_status");
+    expect(prompt).toContain("不得猜测或伪造 flag");
+    expect(prompt).toContain("graph_summary");
+  });
+
+  it("resume prompt warns that processes and pages are recreated", () => {
+    const prompt = buildTaskResumePrompt(taskPrompt);
+    expect(prompt).toContain("不会保留");
+    expect(prompt).toContain("flags.json");
+    expect(prompt).toContain("graph_status");
+    expect(prompt).toContain("不要重复已记录的步骤");
   });
 });
