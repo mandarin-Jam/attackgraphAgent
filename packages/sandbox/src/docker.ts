@@ -83,6 +83,11 @@ export interface DockerNetworkHandle {
   remove(): Promise<unknown>;
 }
 
+/** Narrow image surface used to verify a sandbox image exists. */
+export interface DockerImageHandle {
+  inspect(): Promise<unknown>;
+}
+
 /** Narrow Docker surface used by `SandboxManager`. */
 export interface DockerPort {
   createContainer(options: Dockerode.ContainerCreateOptions): Promise<SandboxContainer>;
@@ -91,6 +96,10 @@ export interface DockerPort {
   ping(): Promise<unknown>;
   /** Optional: required only when a task uses the egress proxy. */
   createNetwork?(options: Dockerode.NetworkCreateOptions): Promise<DockerNetworkHandle>;
+  /** Optional image lookup used to auto-pull a missing sandbox image. */
+  getImage?(name: string): DockerImageHandle;
+  /** Optional pull used when `getImage` reports a missing image. */
+  pull?(name: string): Promise<NodeJS.ReadableStream>;
 }
 
 /** Create the real Docker client; kept behind a port for fake-model tests. */

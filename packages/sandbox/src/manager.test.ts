@@ -1,6 +1,8 @@
+import { Readable } from "node:stream";
 import type Dockerode from "dockerode";
 import { describe, expect, it } from "vitest";
 import type {
+  DockerImageHandle,
   DockerPort,
   SandboxContainer,
   SandboxContainerInfo,
@@ -107,9 +109,30 @@ class FakeContainer implements SandboxContainer {
 class FakeDocker implements DockerPort {
   readonly containers = new Map<string, FakeContainer>();
   readonly options: Dockerode.ContainerCreateOptions[] = [];
+  readonly pulls: string[] = [];
   pingError: unknown;
   createError: unknown;
+  imagePresent = true;
+  inspectError: unknown;
+  pullError: unknown;
+  pullOutput: string[] | undefined;
   private sequence = 0;
+
+  getImage(name: string): DockerImageHandle {
+    return {
+      inspect: async () => {
+        if (this.inspectError !== undefined) throw this.inspectError;
+        if (!this.imagePresent) throw notFound();
+        return { Id: name };
+      },
+    };
+  }
+
+  async pull(name: string): Promise<NodeJS.ReadableStream> {
+    this.pulls.push(name);
+    if (this.pullError !== undefined) throw this.pullError;
+    return Readable.from(this.pullOutput ?? [`${JSON.stringify({ status: `pulled ${name}` })}\n`]);
+  }
 
   async createContainer(options: Dockerode.ContainerCreateOptions): Promise<SandboxContainer> {
     if (this.createError !== undefined) throw this.createError;
@@ -542,5 +565,45 @@ describe("SandboxManager quota integration", () => {
     await manager.close();
 
     expect(quota.activeSandboxes()).toBe(0);
+  });
+});
+
+describe("sandbox image preflight", () => {
+  it("does not pull an image that is already present", async () => {
+    const { docker, manager } = setup();
+    await manager.ensureImage("attackgraph/pentest:latest");
+    expect(docker.pulls).toEqual([]);
+  });
+
+  it("pulls a missing image before creating the container", async () => {
+    const { docker, manager } = setup();
+    docker.imagePresent = false;
+
+    await manager.create(baseCreate);
+
+    expect(docker.pulls).toEqual(["attackgraph/pentest:latest"]);
+    expect(docker.options).toHaveLength(1);
+  });
+
+  it("aborts creation when the pull stream reports an error", async () => {
+    const { docker, manager } = setup();
+    docker.imagePresent = false;
+    docker.pullOutput = [`${JSON.stringify({ error: "manifest unknown" })}\n`];
+
+    await expect(manager.create(baseCreate)).rejects.toMatchObject({
+      code: "SANDBOX_ERROR",
+      message: expect.stringContaining("manifest unknown"),
+    });
+    expect(docker.options).toHaveLength(0);
+  });
+
+  it("aborts when inspect fails for a reason other than a missing image", async () => {
+    const { docker, manager } = setup();
+    docker.inspectError = Object.assign(new Error("daemon busy"), { statusCode: 500 });
+
+    await expect(manager.ensureImage("attackgraph/pentest:latest")).rejects.toMatchObject({
+      code: "SANDBOX_ERROR",
+    });
+    expect(docker.pulls).toEqual([]);
   });
 });

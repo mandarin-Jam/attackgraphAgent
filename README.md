@@ -73,7 +73,7 @@ flowchart TB
   TOOLS -.->|"目标：统一收入镜像"| BROKER
 ```
 
-当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与审计文件不入容器。动作工具由宿主编排、在容器内执行；容器只接入每任务创建的 `--internal` 网络，`http_request`、`port_scan`、`tcp_request` 的网络 I/O 均由容器内 helper 发起，只能经宿主侧带任务 token 的出口代理访问目标。HTTP(S) 走代理请求/CONNECT，非 HTTP 协议走 SOCKS5；代理按任务 allowlist 校验目标主机（可选端口 allowlist），通过后才转发。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。
+当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与审计文件不入容器。动作工具由宿主编排、在容器内执行；容器只接入每任务创建的 `--internal` 网络，`http_request`、`port_scan`、`tcp_request` 的网络 I/O 均由容器内 helper 发起，只能经宿主侧带任务 token 的出口代理访问目标。HTTP(S) 走代理请求/CONNECT，非 HTTP 协议走 SOCKS5；代理按任务 allowlist 校验目标主机（可选端口 allowlist），通过后才转发。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区、出口网络或代理凭据。
 
 ## 包结构
 
@@ -138,7 +138,7 @@ cp .env.example .env
 # 自建网关可用 ATTACKGRAPH_MODEL_BASE_URL 覆盖 https://api.deepseek.com/v1
 ```
 
-`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的全部动作工具：shell/文件/进程、`http_request`、`port_scan` 与 `tcp_request`。容器使用每任务创建的 `--internal` 网络，网络出口只有宿主侧带认证的出口代理（HTTP/CONNECT + SOCKS5）；镜像内需有 `node`。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
+`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的全部动作工具：shell/文件/进程、`http_request`、`port_scan` 与 `tcp_request`。容器使用每任务创建的 `--internal` 网络，网络出口只有宿主侧带认证的出口代理（HTTP/CONNECT + SOCKS5）；镜像内需有 `node`。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
 
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
 
