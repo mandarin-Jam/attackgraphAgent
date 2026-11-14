@@ -96,7 +96,7 @@ test("task tabs switch a single canvas with type filtering", async ({ page }) =>
   await expect(page.locator(".canvas-tabpanel")).toHaveCount(1);
 });
 
-test("canvas fullscreen toggles with the button and F shortcut", async ({ page }) => {
+test("canvas fullscreen toggles with the button and Alt+F shortcut", async ({ page }) => {
   await openDemoTask(page);
   const pane = page.locator(".canvas-tabpanel");
   const isFullscreen = (): Promise<boolean> =>
@@ -108,7 +108,7 @@ test("canvas fullscreen toggles with the button and F shortcut", async ({ page }
   await expect.poll(isFullscreen).toBe(true);
   await expect(page.getByRole("button", { name: "退出全屏" })).toBeVisible();
 
-  await page.keyboard.press("f");
+  await page.keyboard.press("Alt+f");
   await expect.poll(isFullscreen).toBe(false);
   await expect(page.getByRole("button", { name: "全屏", exact: true })).toBeVisible();
 });

@@ -203,10 +203,10 @@ export function CanvasPane({
     };
   }, []);
 
-  // `F` toggles canvas fullscreen; never intercept typing in form controls.
+  // Alt+F toggles canvas fullscreen; never intercept typing in form controls.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.defaultPrevented || !event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.shiftKey || event.key.toLowerCase() !== "f") return;
       const target = event.target;
       if (target instanceof HTMLElement) {
@@ -506,8 +506,8 @@ export function CanvasPane({
         <button
           type="button"
           className="button button-small canvas-fullscreen-toggle"
-          aria-keyshortcuts="F"
-          title={fullscreen ? "退出全屏（F）" : "全屏画布（F）"}
+          aria-keyshortcuts="Alt+F"
+          title={fullscreen ? "退出全屏（Alt+F）" : "全屏画布（Alt+F）"}
           onClick={toggleFullscreen}
         >
           <span aria-hidden="true">⛶</span> {fullscreen ? "退出全屏" : "全屏"}
