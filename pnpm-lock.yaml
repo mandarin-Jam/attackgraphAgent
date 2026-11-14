@@ -71,6 +71,9 @@ importers:
       elkjs:
         specifier: ^0.12.1
         version: 0.12.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/reports:
     dependencies:
