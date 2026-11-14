@@ -51,7 +51,7 @@ export interface SandboxManagerOptions {
 
 export const DEFAULT_PIDS_LIMIT = 512;
 
-function describeOperation(operation: string, error: unknown): AttackgraphError {
+export function describeDockerFailure(operation: string, error: unknown): AttackgraphError {
   if (error instanceof AttackgraphError) return error;
   const status = dockerStatusCode(error);
   const message = dockerErrorMessage(error);
@@ -114,7 +114,7 @@ export class SandboxManager {
     try {
       await this.withTimeout(this.docker.ping(), "连接 Docker daemon");
     } catch (error) {
-      throw describeOperation("连接 Docker daemon", error);
+      throw describeDockerFailure("连接 Docker daemon", error);
     }
   }
 
@@ -165,7 +165,7 @@ export class SandboxManager {
         "创建容器",
       );
     } catch (error) {
-      throw describeOperation("创建容器", error);
+      throw describeDockerFailure("创建容器", error);
     }
 
     const sandbox: Sandbox = {
@@ -184,7 +184,7 @@ export class SandboxManager {
     try {
       await this.withTimeout(this.docker.getContainer(id).start(), "启动容器");
     } catch (error) {
-      throw describeOperation("启动容器", error);
+      throw describeDockerFailure("启动容器", error);
     }
   }
 
@@ -195,7 +195,7 @@ export class SandboxManager {
     } catch (error) {
       const status = dockerStatusCode(error);
       if (status === 304 || status === 404) return;
-      throw describeOperation("停止容器", error);
+      throw describeDockerFailure("停止容器", error);
     }
   }
 
@@ -210,14 +210,14 @@ export class SandboxManager {
         this.sandboxes.delete(id);
         return;
       }
-      throw describeOperation("检查容器", error);
+      throw describeDockerFailure("检查容器", error);
     }
 
     if (inspect.State.Running) await this.stop(id);
     try {
       await this.withTimeout(container.remove({ force: true, v: true }), "删除容器");
     } catch (error) {
-      if (dockerStatusCode(error) !== 404) throw describeOperation("删除容器", error);
+      if (dockerStatusCode(error) !== 404) throw describeDockerFailure("删除容器", error);
     }
     this.sandboxes.delete(id);
   }
@@ -226,7 +226,7 @@ export class SandboxManager {
     try {
       return await this.withTimeout(this.docker.getContainer(id).inspect(), "检查容器");
     } catch (error) {
-      throw describeOperation("检查容器", error);
+      throw describeDockerFailure("检查容器", error);
     }
   }
 
@@ -247,7 +247,7 @@ export class SandboxManager {
         "列出容器",
       );
     } catch (error) {
-      throw describeOperation("列出容器", error);
+      throw describeDockerFailure("列出容器", error);
     }
   }
 

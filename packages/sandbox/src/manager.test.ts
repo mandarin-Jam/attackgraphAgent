@@ -58,6 +58,14 @@ class FakeContainer implements SandboxContainer {
     return undefined;
   }
 
+  async exec(): Promise<never> {
+    throw new Error("not implemented in lifecycle tests");
+  }
+
+  async getArchive(): Promise<never> {
+    throw new Error("not implemented in lifecycle tests");
+  }
+
   async inspect(): Promise<SandboxInspect> {
     if (this.removed) throw notFound();
     return {

@@ -27,6 +27,27 @@ export interface SandboxContainerInfo {
   Labels: Record<string, string>;
 }
 
+/** Narrow exec surface used by the shell tool. */
+export interface SandboxExec {
+  start(options?: {
+    hijack?: boolean;
+    stdin?: boolean;
+    abortSignal?: AbortSignal;
+  }): Promise<NodeJS.ReadableStream>;
+  inspect(): Promise<{ ExitCode: number | null; Running: boolean }>;
+}
+
+export interface ExecCreateOptions {
+  AttachStdout?: boolean;
+  AttachStderr?: boolean;
+  Tty?: boolean;
+  Cmd?: string[];
+  Env?: string[];
+  WorkingDir?: string;
+  User?: string;
+  abortSignal?: AbortSignal;
+}
+
 /** Narrow container surface so lifecycle logic is testable without Docker. */
 export interface SandboxContainer {
   id: string;
@@ -34,6 +55,8 @@ export interface SandboxContainer {
   stop(options?: { t?: number; signal?: string }): Promise<unknown>;
   remove(options?: { force?: boolean; v?: boolean; link?: boolean }): Promise<unknown>;
   inspect(): Promise<SandboxInspect>;
+  exec(options: ExecCreateOptions): Promise<SandboxExec>;
+  getArchive(options: { path: string }): Promise<NodeJS.ReadableStream>;
 }
 
 /** Narrow Docker surface used by `SandboxManager`. */
