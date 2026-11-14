@@ -3,6 +3,7 @@ import { z } from "zod";
 /** Node types the Agent may author, anchored to STIX 2.1 / ATT&CK (DESIGN §5.2). */
 export const AGENT_NODE_TYPES = [
   "observation",
+  "suspicion",
   "asset",
   "action",
   "vulnerability",

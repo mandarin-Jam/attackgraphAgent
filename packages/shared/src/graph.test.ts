@@ -20,6 +20,15 @@ describe("node.add", () => {
     expect(parsed.refs).toEqual([]);
   });
 
+  it("accepts suspicion nodes", () => {
+    const parsed = NodeAddSchema.safeParse({
+      type: "suspicion",
+      status: "ready",
+      title: "管理后台可能存在越权",
+    });
+    expect(parsed.success).toBe(true);
+  });
+
   it("allows refs on communication nodes only", () => {
     const communication = NodeAddSchema.safeParse({
       type: "communication",

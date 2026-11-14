@@ -170,7 +170,8 @@ describe("buildFlowGraph", () => {
     for (const type of [...NODE_TYPES, "note" as const]) {
       expect(NODE_TYPE_LABELS[type]).toMatch(/[一-鿿]/);
     }
-    expect(NODE_TYPE_LABELS.observation).toBe("观察");
+    expect(NODE_TYPE_LABELS.observation).toBe("探索");
+    expect(NODE_TYPE_LABELS.suspicion).toBe("疑点");
     expect(NODE_TYPE_LABELS.vulnerability).toBe("漏洞");
   });
 });

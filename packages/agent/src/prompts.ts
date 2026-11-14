@@ -76,7 +76,7 @@ ${GRAPH_DISCIPLINE.replace("{chain}", input.chain)}
 ${RECORDING_RULES}
 
 ## 工具使用
-- graph_add：记录动作/观察/证据；节点带 causal/time 边，未完成节点用 running。
+- graph_add：记录动作/探索/疑点/证据；未验证的怀疑记为 suspicion；节点带 causal/time 边，未完成节点用 running。
 - graph_update：推进已有节点的状态或内容；收尾 running 必须使用它。
 - graph_summary：任务收尾，创建 REPORT 并连接前沿。
 - graph_link：创建 communication 节点并写跨 chain refs。

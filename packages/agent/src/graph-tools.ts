@@ -408,7 +408,7 @@ export class GraphToolService {
       tool({
         name: "graph_add",
         description:
-          "记录动作/观察/证据节点与因果或时序边。未完成的节点用 running，完成后用 graph_update 收尾。",
+          "记录动作/探索/疑点/证据节点与因果或时序边。未验证的怀疑用 suspicion。未完成的节点用 running，完成后用 graph_update 收尾。",
         parameters: GraphAddInputSchema,
         execute: async (input) => json(await this.add(input)),
       }),

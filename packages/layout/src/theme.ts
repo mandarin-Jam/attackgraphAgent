@@ -25,6 +25,7 @@ export const STATUS_LABELS: Readonly<Record<NodeStatus, string>> = Object.freeze
 
 export const TYPE_ICONS: Readonly<Record<NodeType, string>> = Object.freeze({
   observation: "◉",
+  suspicion: "?",
   asset: "▤",
   action: "▶",
   vulnerability: "⚠",
