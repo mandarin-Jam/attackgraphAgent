@@ -21,6 +21,8 @@
     "@attackgraph/core": "workspace:*",
     "@attackgraph/reports": "workspace:*",
     "@attackgraph/sandbox": "workspace:*",
-    "@attackgraph/shared": "workspace:*"
+    "@attackgraph/shared": "workspace:*",
+    "@openai/agents": "0.22.0",
+    "zod": "^4.6.7"
   }
 }
