@@ -1,5 +1,4 @@
 export * from "./audit.js";
-export * from "./browser.js";
 export * from "./docker.js";
 export * from "./files.js";
 export * from "./manager.js";

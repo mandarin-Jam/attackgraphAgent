@@ -28,7 +28,7 @@ export interface LoopSubAgentExecutorOptions {
   reports?: ReportStore;
   /** Optional parent control; cancellation propagates through the signal. */
   control?: AgentControl;
-  /** Action tools shared with subagents (shell, browser). */
+  /** Action tools shared with subagents (shell). */
   extraTools?: readonly FunctionTool[];
 }
 

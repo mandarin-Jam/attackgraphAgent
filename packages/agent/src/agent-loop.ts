@@ -440,7 +440,7 @@ export interface CreateTaskAgentOptions {
   /** When set, the agent can archive, list, and read vulnerability reports. */
   reports?: ReportStore;
   language?: string;
-  /** Extra action tools (shell, browser) attached by the runtime. */
+  /** Extra action tools (shell) attached by the runtime. */
   extraTools?: readonly FunctionTool[];
 }
 

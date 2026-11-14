@@ -1,20 +1,11 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AgentControl,
   type AgentRunPort,
-  type BrowserClickInput,
-  type BrowserContentInput,
-  type BrowserNavigateInput,
-  type BrowserScreenshotInput,
-  type BrowserScreenshotResult,
-  type BrowserToolPort,
-  type BrowserToolSnapshot,
-  type BrowserTypeInput,
   BudgetTracker,
   buildTaskResumePrompt,
   buildTaskStartPrompt,
-  createBrowserTools,
   createCreateAgentTool,
   createFlagTools,
   createHttpTools,
@@ -46,7 +37,6 @@ import {
 } from "@attackgraph/reports";
 import {
   AuditLog,
-  BrowserSession,
   createDockerPort,
   type DockerPort,
   FileReader,
@@ -70,7 +60,6 @@ import type {
   TaskSpec,
 } from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
-import { CdpBrowserPort } from "./browser-session.js";
 import { TaskFlagService } from "./flag-service.js";
 import { TaskHttpSession } from "./http-session.js";
 import {
@@ -119,7 +108,6 @@ function taskPromptOptions(
       shell: shell !== undefined,
       files: shell !== undefined,
       processes: shell !== undefined,
-      browser: shell?.browserEnabled === true,
       flagCapture: true,
     },
   };
@@ -141,8 +129,7 @@ async function loadReportBook(runDir: string): Promise<ReportBook> {
 }
 
 /** Lazily created task sandbox; Docker is contacted only on first command. */
-class TaskShellSession implements ShellToolPort, ProcessToolPort, BrowserToolPort {
-  readonly browserEnabled: boolean;
+class TaskShellSession implements ShellToolPort, ProcessToolPort {
   private readonly manager: SandboxManager;
   private readonly runner: ShellRunner;
   private readonly files: FileReader;
@@ -151,8 +138,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, BrowserToolPor
   private readonly audit: AuditLog | undefined;
   private containerId: string | undefined;
   private opening: Promise<string> | undefined;
-  private browserSession: BrowserSession | undefined;
-  private screenshotSequence = 0;
 
   constructor(
     private readonly options: {
@@ -180,7 +165,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, BrowserToolPor
     this.writer = new FileWriter(options.docker);
     this.processes = new ShellProcessManager(options.docker);
     this.audit = options.audit;
-    this.browserEnabled = options.spec.sandbox?.browser === true;
   }
 
   async run(input: { command: string; workingDir?: string; timeoutMs?: number }): Promise<{
@@ -293,72 +277,12 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, BrowserToolPor
     return this.processes.stop(sessionId);
   }
 
-  navigate(input: BrowserNavigateInput): Promise<BrowserToolSnapshot> {
-    return this.ensureBrowser().navigate(input.url, {
-      ...(input.waitUntil === undefined ? {} : { waitUntil: input.waitUntil }),
-      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-      ...(input.maxContentBytes === undefined ? {} : { maxContentBytes: input.maxContentBytes }),
-    });
-  }
-
-  click(input: BrowserClickInput): Promise<BrowserToolSnapshot> {
-    return this.ensureBrowser().click(input.selector, {
-      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-      ...(input.waitAfterMs === undefined ? {} : { waitAfterMs: input.waitAfterMs }),
-    });
-  }
-
-  type(input: BrowserTypeInput): Promise<BrowserToolSnapshot> {
-    return this.ensureBrowser().type(input.selector, input.text, {
-      ...(input.submit === undefined ? {} : { submit: input.submit }),
-      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-      ...(input.waitAfterMs === undefined ? {} : { waitAfterMs: input.waitAfterMs }),
-    });
-  }
-
-  content(input: BrowserContentInput = {}): Promise<BrowserToolSnapshot> {
-    return this.ensureBrowser().content(input);
-  }
-
-  async screenshot(input: BrowserScreenshotInput = {}): Promise<BrowserScreenshotResult> {
-    const fullPage = input.fullPage === true;
-    const image = await this.ensureBrowser().screenshot(fullPage);
-    const directory = join(this.options.task.runDir, "browser");
-    await mkdir(directory, { recursive: true });
-    const filename = `screenshot-${Date.now()}-${++this.screenshotSequence}.png`;
-    await writeFile(join(directory, filename), image, { mode: 0o600 });
-    return { path: join("browser", filename), size: image.byteLength, fullPage };
-  }
-
   async close(): Promise<void> {
-    await this.browserSession?.close().catch(() => undefined);
-    this.browserSession = undefined;
     await this.processes.closeAll();
     if (this.containerId !== undefined) {
       await this.manager.destroy(this.containerId).catch(() => undefined);
       this.containerId = undefined;
     }
-  }
-
-  private ensureBrowser(): BrowserSession {
-    if (this.browserSession !== undefined) return this.browserSession;
-    const port = new CdpBrowserPort({
-      transport: {
-        writeFile: (input) => this.writer.writeFile(input),
-        start: (input) => this.processes.start(input),
-        write: (sessionId, chars) => this.processes.write(sessionId, chars),
-        read: (sessionId, maxBytes) => this.processes.read(sessionId, maxBytes),
-        stop: (sessionId) => this.processes.stop(sessionId),
-      },
-      containerId: () => this.ensure(),
-    });
-    this.browserSession = new BrowserSession({
-      browser: port,
-      scope: new TargetScope(this.options.task.targets),
-      taskId: this.options.task.id,
-      ...(this.audit === undefined ? {} : { audit: this.audit }),
-    });
-    return this.browserSession;
   }
 
   private ensure(): Promise<string> {
@@ -434,13 +358,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     });
     const actionTools = [
       ...createHttpTools(http),
-      ...(shell === undefined
-        ? []
-        : [
-            ...createShellTools(shell),
-            ...createProcessTools(shell),
-            ...(shell.browserEnabled ? createBrowserTools(shell) : []),
-          ]),
+      ...(shell === undefined ? [] : [...createShellTools(shell), ...createProcessTools(shell)]),
     ];
 
     const providerBundle =

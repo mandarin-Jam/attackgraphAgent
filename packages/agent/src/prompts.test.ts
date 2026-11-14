@@ -63,7 +63,7 @@ describe("buildSystemPrompt", () => {
 const taskPrompt = {
   taskName: "本地 Web CTF",
   targets: ["http://127.0.0.1:8080"],
-  capabilities: { http: true, shell: true, processes: true, browser: true, flagCapture: true },
+  capabilities: { http: true, shell: true, processes: true, flagCapture: true },
 };
 
 describe("buildTaskStartPrompt", () => {
@@ -72,7 +72,6 @@ describe("buildTaskStartPrompt", () => {
     expect(prompt).toContain("http_request");
     expect(prompt).toContain("run_command");
     expect(prompt).toContain("exec_command");
-    expect(prompt).toContain("browser_navigate");
     expect(prompt).toContain("capture_flag");
 
     const httpOnly = buildTaskStartPrompt({
@@ -81,7 +80,6 @@ describe("buildTaskStartPrompt", () => {
     });
     expect(httpOnly).toContain("http_request");
     expect(httpOnly).not.toContain("run_command");
-    expect(httpOnly).not.toContain("browser_navigate");
     expect(httpOnly).not.toContain("capture_flag");
   });
 

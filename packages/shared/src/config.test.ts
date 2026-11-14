@@ -16,7 +16,6 @@ const taskConfig = {
       resources: { cpu: "2", memory: "4g" },
       extra_hosts: ["host.docker.internal:host-gateway"],
       env: { CTF_BASE_URL: "http://host.docker.internal:8080" },
-      browser: true,
     },
   },
 };

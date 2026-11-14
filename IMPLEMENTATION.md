@@ -224,16 +224,16 @@ attackgraph task create [--config ./attackgraph-task.yaml]
 
 ### 3.4 Agent 内部工具（非 MCP）
 
-| 工具                                | 用途                          |
-| ----------------------------------- | ----------------------------- |
-| `graph_add` / `graph_update`        | 节点/边记录与状态推进         |
-| `graph_summary`                     | 任务总结（REPORT + 前沿边）   |
-| `graph_link`                        | 创建 communication + refs     |
-| `report_create_vulnerability`       | 提交漏洞报告                  |
-| `report_list` / `report_get`        | 查看已提交发现                |
-| `coverage_update`                   | 覆盖与 needs_follow_up        |
-| `finish_task`                       | 收尾任务（总结/报告门禁提示） |
-| `sandbox_shell` / `sandbox_browser` | 沙箱动作工具                  |
+| 工具                          | 用途                          |
+| ----------------------------- | ----------------------------- |
+| `graph_add` / `graph_update`  | 节点/边记录与状态推进         |
+| `graph_summary`               | 任务总结（REPORT + 前沿边）   |
+| `graph_link`                  | 创建 communication + refs     |
+| `report_create_vulnerability` | 提交漏洞报告                  |
+| `report_list` / `report_get`  | 查看已提交发现                |
+| `coverage_update`             | 覆盖与 needs_follow_up        |
+| `finish_task`                 | 收尾任务（总结/报告门禁提示） |
+| `sandbox_shell`               | 沙箱命令与文件工具            |
 
 ## 4. 工作包（WBS）
 

@@ -99,7 +99,6 @@ export interface TaskCapabilities {
   shell?: boolean;
   files?: boolean;
   processes?: boolean;
-  browser?: boolean;
   flagCapture?: boolean;
 }
 
@@ -133,11 +132,6 @@ function capabilityLines(capabilities: TaskCapabilities): string[] {
       "- exec_command：启动持久后台进程（监听器、交互式工具），配合 read_output/write_stdin/stop_process 使用。",
     );
   }
-  if (capabilities.browser === true) {
-    lines.push(
-      "- browser_navigate/click/type/content/screenshot：执行 JavaScript、处理前端登录与客户端跳转；点击后的跳转同样受范围校验。",
-    );
-  }
   if (capabilities.flagCapture === true) {
     lines.push("- capture_flag：真正获取 flag 后立即记录，写入 flags.json 与 FLAG 里程碑。");
   }
@@ -150,7 +144,7 @@ export function buildTaskStartPrompt(options: TaskPromptOptions): string {
   const targets = options.targets.map((target) => `- ${target}`).join("\n");
   const steps: string[] = [
     "侦察：读取首页、响应头与静态资源，枚举 robots、常见路径和可见入口；记录技术栈与端点。",
-    "认证：先用 http_request 保持 Cookie；需要执行 JavaScript 或前端路由时改用沙箱浏览器。",
+    "认证：先用 http_request 保持 Cookie 并验证会话延续；从响应头与 Cookie 中识别会话机制。",
     "输入验证：围绕登录、搜索、文件读取与命令入口验证 SQLi、命令注入、路径遍历、模板注入等假设；payload 必须可复现。",
   ];
   if (capabilities.processes === true || capabilities.files === true) {

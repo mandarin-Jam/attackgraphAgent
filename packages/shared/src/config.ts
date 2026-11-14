@@ -33,8 +33,6 @@ export const SandboxConfigSchema = z.strictObject({
   extra_hosts: z.array(z.string().regex(EXTRA_HOST_PATTERN).max(512)).max(32).optional(),
   /** Environment variables injected into the sandbox container. */
   env: z.record(z.string().regex(ENV_NAME_PATTERN).max(256), z.string().max(8192)).optional(),
-  /** Enable the in-sandbox browser tool set. */
-  browser: z.boolean().optional(),
 });
 
 export type SandboxConfig = z.infer<typeof SandboxConfigSchema>;
