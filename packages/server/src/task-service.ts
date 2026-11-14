@@ -15,13 +15,10 @@ import {
 import { listTaskArtifacts, writeJsonAtomic } from "@attackgraph/reports";
 import {
   AttackgraphError,
-  DEFAULT_GLOBAL_CONFIG,
   formatZodError,
-  type GlobalConfig,
   type GlobalLimits,
   type GraphNode,
   type GraphProjection,
-  type Profiles,
   type TaskConfigFile,
   TaskConfigFileSchema,
   type TaskRecord,
@@ -52,12 +49,6 @@ function deriveNoteTitle(lines: readonly string[]): string {
   return first === undefined ? NOTE_FALLBACK_TITLE : first;
 }
 
-/** Global config persistence used by the local profile editor. */
-export interface GlobalConfigStore {
-  read(): Promise<GlobalConfig>;
-  writeProfiles(profiles: Profiles): Promise<GlobalConfig>;
-}
-
 export interface TaskServiceOptions {
   runsRoot: string;
   now?: () => Date;
@@ -67,8 +58,6 @@ export interface TaskServiceOptions {
   limits?: GlobalLimits;
   /** SVC-3 / AGT-5: starts the Agent runtime on resume. */
   executor?: TaskExecutor;
-  /** Optional file-backed global config; absent in tests that do not edit profiles. */
-  globalConfigStore?: GlobalConfigStore;
 }
 
 interface TaskRuntime {
@@ -136,7 +125,6 @@ export class TaskService {
   private readonly specs = new Map<string, TaskSpec>();
   private readonly limits: GlobalLimits | undefined;
   private readonly executor: TaskExecutor | undefined;
-  private readonly globalConfigStore: GlobalConfigStore | undefined;
   private initialized = false;
   private shuttingDown = false;
 
@@ -149,24 +137,6 @@ export class TaskService {
     this.hub = options.hub ?? new SseHub();
     this.limits = options.limits;
     this.executor = options.executor;
-    this.globalConfigStore = options.globalConfigStore;
-  }
-
-  /** Current global config, or the built-in limits when no store is wired. */
-  async globalConfig(): Promise<GlobalConfig> {
-    if (this.globalConfigStore !== undefined) return this.globalConfigStore.read();
-    return {
-      profiles: {},
-      limits: { ...(this.limits ?? DEFAULT_GLOBAL_CONFIG.limits) },
-    };
-  }
-
-  /** Replace the `profiles` block while preserving the global limits. */
-  async updateGlobalProfiles(profiles: Profiles): Promise<GlobalConfig> {
-    if (this.globalConfigStore === undefined) {
-      throw new AttackgraphError("NOT_FOUND", "全局配置文件不可用");
-    }
-    return this.globalConfigStore.writeProfiles(profiles);
   }
 
   /**

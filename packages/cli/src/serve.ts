@@ -8,7 +8,6 @@ import {
 } from "@attackgraph/server";
 import { ApiClient, DEFAULT_SERVER_URL } from "./client.js";
 import { defaultGlobalConfigPath, loadGlobalConfig } from "./config.js";
-import { FileGlobalConfigStore } from "./config-store.js";
 
 export interface ServeOptions {
   port: number;
@@ -45,7 +44,6 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
     runsRoot: options.runsDir,
     limits: global.limits,
     ...(executor === undefined ? {} : { executor }),
-    globalConfigStore: new FileGlobalConfigStore(globalConfigPath),
   });
   await service.init();
 

@@ -93,9 +93,6 @@ export const ProfilesSchema = z.record(z.string().min(1).max(64), ProfileSchema)
 
 export type Profiles = z.infer<typeof ProfilesSchema>;
 
-/** Body accepted by `PUT /api/config/profiles`. */
-export const ProfilesUpdateSchema = z.strictObject({ profiles: ProfilesSchema });
-
 export const GlobalConfigSchema = z.strictObject({
   profiles: ProfilesSchema.default({}),
   limits: GlobalLimitsSchema,

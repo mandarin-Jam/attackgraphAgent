@@ -121,76 +121,68 @@ export function App() {
           <span className="app-mark" aria-hidden="true" translate="no">
             AG
           </span>
-          <div>
+          <div className="app-brand-text">
             <p className="app-eyebrow" translate="no">
               AttackGraph
             </p>
-            <h1>工作台</h1>
+            <div className="app-title-row">
+              <h1>工作台</h1>
+              <span className={`health health-${health}`} role="status">
+                {health === "checking" ? "连接中…" : health === "ok" ? "服务在线" : "服务不可达"}
+              </span>
+            </div>
           </div>
         </div>
-        <span className={`health health-${health}`} role="status">
-          {health === "checking" ? "连接中…" : health === "ok" ? "服务在线" : "服务不可达"}
-        </span>
-      </header>
-
-      <div className="app-body">
-        <nav className="app-sidebar" aria-label="视图">
-          <div className="sidebar-section">
-            <h2 className="sidebar-title">视图</h2>
+        <div className="app-topbar">
+          <nav className="app-topnav" aria-label="视图">
             <button
               type="button"
-              className={`nav-button${selected === null ? " nav-button-active" : ""}`}
+              className={`top-nav-button${selected === null ? " top-nav-button-active" : ""}`}
               aria-current={selected === null ? "page" : undefined}
               onClick={backToHome}
             >
               主页
             </button>
-          </div>
-
-          {selected !== null && (
-            <div className="sidebar-section">
-              <h2 className="sidebar-title">当前任务</h2>
-              <div className="sidebar-selection">
-                <strong className="sidebar-selection-title" title={selected.name}>
+            {selected !== null && (
+              <section className="topbar-task" aria-label="当前任务">
+                <strong className="topbar-task-title" title={selected.name}>
                   {selected.name}
                 </strong>
                 <StatusBadge status={selected.status} pauseReason={selected.pauseReason} />
-                <div className="sidebar-meta">
-                  <span className="mono" title={selected.id}>
-                    {selected.id}
-                  </span>
-                  <span>{selected.mode === "multi" ? "多 Agent" : "单 Agent"}</span>
-                  <span>{selected.targets.length} 个目标</span>
-                </div>
-              </div>
-            </div>
-          )}
+                <span className="topbar-task-meta mono" title={selected.id} translate="no">
+                  {selected.id}
+                </span>
+                <span className="topbar-task-meta">
+                  {selected.mode === "multi" ? "多 Agent" : "单 Agent"}
+                </span>
+                <span className="topbar-task-meta">{selected.targets.length} 个目标</span>
+              </section>
+            )}
+          </nav>
+        </div>
+      </header>
 
-          <p className="sidebar-footnote">所有数据来自本机控制面，仅监听 loopback。</p>
-        </nav>
-
-        <main className="app-main" id="main" tabIndex={-1}>
-          {linkError !== null && (
-            <div className="alert alert-error" role="alert">
-              {linkError}
-            </div>
-          )}
-          {selected === null ? (
-            <HomePage client={client} onSelectTask={selectTask} />
-          ) : (
-            <TaskDetail
-              key={selected.id}
-              task={selected}
-              client={client}
-              onBack={backToHome}
-              {...(detailOptions.view === undefined ? {} : { initialView: detailOptions.view })}
-              {...(detailOptions.vulnerabilityId === undefined
-                ? {}
-                : { initialVulnerabilityId: detailOptions.vulnerabilityId })}
-            />
-          )}
-        </main>
-      </div>
+      <main className="app-main" id="main" tabIndex={-1}>
+        {linkError !== null && (
+          <div className="alert alert-error" role="alert">
+            {linkError}
+          </div>
+        )}
+        {selected === null ? (
+          <HomePage client={client} onSelectTask={selectTask} />
+        ) : (
+          <TaskDetail
+            key={selected.id}
+            task={selected}
+            client={client}
+            onBack={backToHome}
+            {...(detailOptions.view === undefined ? {} : { initialView: detailOptions.view })}
+            {...(detailOptions.vulnerabilityId === undefined
+              ? {}
+              : { initialVulnerabilityId: detailOptions.vulnerabilityId })}
+          />
+        )}
+      </main>
     </div>
   );
 }

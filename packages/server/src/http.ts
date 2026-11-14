@@ -3,7 +3,6 @@ import {
   AttackgraphError,
   formatZodError,
   isAttackgraphError,
-  ProfilesUpdateSchema,
   TaskConfigFileSchema,
 } from "@attackgraph/shared";
 import type { SseHub, SseSink } from "./sse.js";
@@ -158,22 +157,6 @@ async function route(
   if (method === "GET" && parts.length === 2 && parts[0] === "api" && parts[1] === "health") {
     sendJson(res, 200, { status: "ok" });
     return;
-  }
-
-  if (parts[0] === "api" && parts[1] === "config") {
-    if (parts.length === 2 && method === "GET") {
-      sendJson(res, 200, await service.globalConfig());
-      return;
-    }
-    if (parts.length === 3 && parts[2] === "profiles" && method === "PUT") {
-      const parsed = ProfilesUpdateSchema.safeParse(await readJsonBody(req));
-      if (!parsed.success) {
-        throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error));
-      }
-      sendJson(res, 200, await service.updateGlobalProfiles(parsed.data.profiles));
-      return;
-    }
-    throw new AttackgraphError("NOT_FOUND", "route not found", { path: url.pathname });
   }
 
   if (parts[0] !== "api" || parts[1] !== "tasks") {

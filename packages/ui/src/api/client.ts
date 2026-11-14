@@ -2,10 +2,8 @@ import type { ChainSummary } from "@attackgraph/core";
 import type { LayoutResult } from "@attackgraph/layout";
 import type { Vulnerability } from "@attackgraph/reports";
 import type {
-  GlobalConfig,
   GraphNode,
   GraphProjection,
-  Profiles,
   TaskConfigFile,
   TaskRecord,
   UserNodeAddInput,
@@ -123,18 +121,6 @@ export class AttackgraphApiClient {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify(config),
-    });
-  }
-
-  config(): Promise<GlobalConfig> {
-    return this.request("/api/config");
-  }
-
-  updateProfiles(profiles: Profiles): Promise<GlobalConfig> {
-    return this.request("/api/config/profiles", {
-      method: "PUT",
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ profiles }),
     });
   }
 

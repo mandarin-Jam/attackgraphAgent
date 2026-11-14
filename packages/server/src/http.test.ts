@@ -1,7 +1,7 @@
 import { readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { GlobalConfig, Profiles, TaskConfigFile } from "@attackgraph/shared";
+import type { GlobalLimits, TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type StartedHttpServer, startHttpServer } from "./http.js";
 import { TaskService } from "./task-service.js";
@@ -17,9 +17,8 @@ let root: string;
 let service: TaskService;
 let started: StartedHttpServer;
 let id: number;
-let profiles: Profiles;
 
-const limits: GlobalConfig["limits"] = {
+const limits: GlobalLimits = {
   max_concurrent_tasks: 2,
   max_total_agents: 8,
   max_total_sandboxes: 4,
@@ -63,19 +62,11 @@ beforeEach(async () => {
     `attackgraph-svc3-http-${process.pid}-${Math.random().toString(16).slice(2)}`,
   );
   id = 0;
-  profiles = {};
   service = new TaskService({
     runsRoot: root,
     now: () => new Date("2026-11-14T00:00:00.000Z"),
     idFactory: () => `task-${++id}`,
     limits,
-    globalConfigStore: {
-      read: async () => ({ profiles, limits }),
-      writeProfiles: async (next) => {
-        profiles = next;
-        return { profiles, limits };
-      },
-    },
   });
   started = await startHttpServer(service, { port: 0 });
 });
@@ -91,34 +82,6 @@ describe("HTTP task API", () => {
       status: 200,
       body: { status: "ok" },
     });
-  });
-
-  it("reads and updates global profiles while preserving limits", async () => {
-    await expect(call("/api/config")).resolves.toMatchObject({
-      status: 200,
-      body: { profiles: {}, limits },
-    });
-
-    const updated = await call("/api/config/profiles", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        profiles: { fast: { budget: { max_usd: 5, max_turns: 40 } } },
-      }),
-    });
-    expect(updated.status).toBe(200);
-    expect(updated.body).toMatchObject({
-      profiles: { fast: { budget: { max_usd: 5, max_turns: 40 } } },
-      limits,
-    });
-    expect(profiles).toHaveProperty("fast");
-
-    const invalid = await call("/api/config/profiles", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ profiles: { broken: { budget: { max_usd: -1 } } } }),
-    });
-    expect(invalid.status).toBe(400);
   });
 
   it("creates, lists, and fetches tasks", async () => {

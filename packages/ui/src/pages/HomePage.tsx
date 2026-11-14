@@ -1,26 +1,19 @@
 import type { Vulnerability } from "@attackgraph/reports";
 import {
-  type Budget,
-  type Concurrency,
   DEFAULT_BUDGET,
   DEFAULT_CONCURRENCY,
-  type GlobalConfig,
-  type Profile,
-  type Profiles,
   type TaskConfigFile,
   type TaskRecord,
 } from "@attackgraph/shared";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import type { TaskReports } from "../api/client.js";
 import { SEVERITY_LABELS, SEVERITY_ORDER, severityRank } from "../components/ReportPanel.js";
 import { TaskConsole, type TaskConsoleApi } from "./TaskConsole.js";
 
-/** Home workspace: profiles, task creation, cross-task vulnerabilities, tasks. */
+/** Home workspace: task creation, cross-task vulnerabilities, tasks. */
 
 export interface HomePageApi extends TaskConsoleApi {
   createTask(config: TaskConfigFile): Promise<TaskRecord>;
-  config(): Promise<GlobalConfig>;
-  updateProfiles(profiles: Profiles): Promise<GlobalConfig>;
   reports(taskId: string): Promise<TaskReports>;
 }
 
@@ -35,22 +28,12 @@ export interface HomePageProps {
   taskPollIntervalMs?: number;
 }
 
-interface ProfileDraft {
-  key: string;
-  name: string;
-  maxUsd: string;
-  maxTurns: string;
-  maxAgents: string;
-  maxSandboxes: string;
-}
-
 interface TaskFormState {
   name: string;
   targets: string;
   mode: "single" | "multi";
   model: string;
   description: string;
-  profile: string;
   maxUsd: string;
   maxTurns: string;
   maxAgents: string;
@@ -62,15 +45,12 @@ interface AggregatedVulnerability {
   vulnerability: Vulnerability;
 }
 
-type BuildResult<T> = { ok: true; value: T } | { ok: false; error: string };
-
 const EMPTY_TASK_FORM: TaskFormState = {
   name: "",
   targets: "",
   mode: "single",
   model: "",
   description: "",
-  profile: "",
   maxUsd: String(DEFAULT_BUDGET.max_usd),
   maxTurns: String(DEFAULT_BUDGET.max_turns),
   maxAgents: String(DEFAULT_CONCURRENCY.max_agents),
@@ -104,66 +84,6 @@ function parseTargets(text: string): string[] {
     .filter((target) => target.length > 0);
 }
 
-function draftFromProfile(name: string, profile: Profile, key: string): ProfileDraft {
-  return {
-    key,
-    name,
-    maxUsd: profile.budget === undefined ? "" : String(profile.budget.max_usd),
-    maxTurns: profile.budget === undefined ? "" : String(profile.budget.max_turns),
-    maxAgents: profile.concurrency === undefined ? "" : String(profile.concurrency.max_agents),
-    maxSandboxes:
-      profile.concurrency === undefined ? "" : String(profile.concurrency.max_sandboxes),
-  };
-}
-
-export function draftsFromProfiles(profiles: Profiles): ProfileDraft[] {
-  return Object.entries(profiles)
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([name, profile], index) => draftFromProfile(name, profile, `profile-${index}`));
-}
-
-/** Convert editable rows into a validated profile map. */
-export function buildProfiles(drafts: readonly ProfileDraft[]): BuildResult<Profiles> {
-  const profiles: Profiles = {};
-  try {
-    for (const draft of drafts) {
-      const name = draft.name.trim();
-      if (name === "") throw new Error("Profile 名称不能为空");
-      if (Object.hasOwn(profiles, name)) throw new Error(`Profile 名称重复：${name}`);
-
-      const hasUsd = draft.maxUsd.trim() !== "";
-      const hasTurns = draft.maxTurns.trim() !== "";
-      if (hasUsd !== hasTurns) throw new Error(`Profile「${name}」的预算字段需同时填写`);
-      const hasAgents = draft.maxAgents.trim() !== "";
-      const hasSandboxes = draft.maxSandboxes.trim() !== "";
-      if (hasAgents !== hasSandboxes) {
-        throw new Error(`Profile「${name}」的并发字段需同时填写`);
-      }
-
-      const budget: Budget | undefined = hasUsd
-        ? {
-            max_usd: positiveNumber(draft.maxUsd, `Profile「${name}」预算上限`),
-            max_turns: positiveNumber(draft.maxTurns, `Profile「${name}」最大轮次`, true),
-          }
-        : undefined;
-      const concurrency: Concurrency | undefined = hasAgents
-        ? {
-            max_agents: positiveNumber(draft.maxAgents, `Profile「${name}」最多 Agent`, true),
-            max_sandboxes: positiveNumber(draft.maxSandboxes, `Profile「${name}」最多沙箱`, true),
-          }
-        : undefined;
-
-      profiles[name] = {
-        ...(budget === undefined ? {} : { budget }),
-        ...(concurrency === undefined ? {} : { concurrency }),
-      };
-    }
-  } catch (error) {
-    return { ok: false, error: messageOf(error) };
-  }
-  return { ok: true, value: profiles };
-}
-
 /** Build a task config from the form; budget/concurrency are always explicit. */
 export function buildTaskConfig(form: TaskFormState): TaskConfigFile {
   const name = form.name.trim();
@@ -176,7 +96,6 @@ export function buildTaskConfig(form: TaskFormState): TaskConfigFile {
 
   return {
     version: 1,
-    ...(form.profile === "" ? {} : { profile: form.profile }),
     task: {
       name,
       targets,
@@ -201,12 +120,6 @@ function formatTime(value: string): string {
 }
 
 export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: HomePageProps) {
-  const [config, setConfig] = useState<GlobalConfig | null>(null);
-  const [configError, setConfigError] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<ProfileDraft[]>([]);
-  const [profileSaving, setProfileSaving] = useState(false);
-  const [profileNotice, setProfileNotice] = useState<string | null>(null);
-  const [profileError, setProfileError] = useState<string | null>(null);
   const [form, setForm] = useState<TaskFormState>(EMPTY_TASK_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [formNotice, setFormNotice] = useState<string | null>(null);
@@ -219,83 +132,6 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
   const [vulnLoading, setVulnLoading] = useState(false);
   const [vulnError, setVulnError] = useState<string | null>(null);
   const [vulnReload, setVulnReload] = useState(0);
-  const nextProfileKey = useRef(1);
-
-  const loadConfig = useCallback(async () => {
-    try {
-      const next = await client.config();
-      setConfig(next);
-      setDrafts(draftsFromProfiles(next.profiles));
-      setConfigError(null);
-    } catch (reason) {
-      setConfigError(messageOf(reason));
-    }
-  }, [client]);
-
-  useEffect(() => {
-    void loadConfig();
-  }, [loadConfig]);
-
-  const saveProfiles = async (): Promise<void> => {
-    const built = buildProfiles(drafts);
-    if (!built.ok) {
-      setProfileError(built.error);
-      setProfileNotice(null);
-      return;
-    }
-    setProfileSaving(true);
-    setProfileError(null);
-    setProfileNotice(null);
-    try {
-      const next = await client.updateProfiles(built.value);
-      setConfig(next);
-      setDrafts(draftsFromProfiles(next.profiles));
-      setProfileNotice("Profile 已保存");
-    } catch (reason) {
-      setProfileError(messageOf(reason));
-    } finally {
-      setProfileSaving(false);
-    }
-  };
-
-  const addProfile = (): void => {
-    const key = `new-${nextProfileKey.current++}`;
-    setDrafts((current) => [
-      ...current,
-      { key, name: "", maxUsd: "", maxTurns: "", maxAgents: "", maxSandboxes: "" },
-    ]);
-    setProfileNotice(null);
-  };
-
-  const updateDraft = (key: string, patch: Partial<ProfileDraft>): void => {
-    setDrafts((current) =>
-      current.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)),
-    );
-    setProfileNotice(null);
-  };
-
-  const removeDraft = (key: string): void => {
-    setDrafts((current) => current.filter((draft) => draft.key !== key));
-    setProfileNotice(null);
-  };
-
-  const selectProfile = (name: string): void => {
-    const profile = name === "" ? undefined : config?.profiles[name];
-    setForm((current) => ({
-      ...current,
-      profile: name,
-      maxUsd: profile?.budget === undefined ? current.maxUsd : String(profile.budget.max_usd),
-      maxTurns: profile?.budget === undefined ? current.maxTurns : String(profile.budget.max_turns),
-      maxAgents:
-        profile?.concurrency === undefined
-          ? current.maxAgents
-          : String(profile.concurrency.max_agents),
-      maxSandboxes:
-        profile?.concurrency === undefined
-          ? current.maxSandboxes
-          : String(profile.concurrency.max_sandboxes),
-    }));
-  };
 
   const submitTask = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -392,11 +228,6 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
     return counts;
   }, [vulnerabilities]);
 
-  const profileNames = useMemo(
-    () => Object.keys(config?.profiles ?? {}).sort((left, right) => left.localeCompare(right)),
-    [config],
-  );
-
   const openVulnerability = (task: TaskRecord, vulnerabilityId: string): void => {
     onSelectTask(task, { view: "reports", vulnerabilityId });
   };
@@ -404,143 +235,6 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
   return (
     <section className="home-page" aria-label="工作台">
       <div className="home-grid">
-        <section className="home-card profile-panel" aria-labelledby="profile-title">
-          <header className="home-card-header">
-            <div>
-              <h3 id="profile-title">Profile 配置</h3>
-              <p className="section-hint">预算与并发会作为新建任务的默认值。</p>
-            </div>
-            <button type="button" className="button button-small" onClick={addProfile}>
-              新增 Profile
-            </button>
-          </header>
-
-          {configError !== null && (
-            <div className="alert alert-error" role="alert">
-              {configError}
-              <button
-                type="button"
-                className="button button-small"
-                onClick={() => void loadConfig()}
-              >
-                重试
-              </button>
-            </div>
-          )}
-          {profileError !== null && (
-            <div className="alert alert-error" role="alert">
-              {profileError}
-            </div>
-          )}
-          {profileNotice !== null && profileError === null && (
-            <p className="home-note" role="status">
-              {profileNotice}
-            </p>
-          )}
-
-          {config === null && configError === null ? (
-            <p className="empty-hint" role="status">
-              正在加载全局配置…
-            </p>
-          ) : drafts.length === 0 ? (
-            <p className="empty-hint">还没有 Profile；新增后可为不同任务预设预算与并发。</p>
-          ) : (
-            <div className="profile-list">
-              {drafts.map((draft) => (
-                <fieldset className="profile-row" key={draft.key}>
-                  <legend className="visually-hidden">
-                    {draft.name === "" ? "未命名 Profile" : `Profile ${draft.name}`}
-                  </legend>
-                  <label className="field field-name">
-                    <span>名称</span>
-                    <input
-                      name={`profile-name-${draft.key}`}
-                      value={draft.name}
-                      placeholder="如 web-external"
-                      autoComplete="off"
-                      spellCheck={false}
-                      onChange={(event) => updateDraft(draft.key, { name: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>预算 USD</span>
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      value={draft.maxUsd}
-                      placeholder="默认"
-                      onChange={(event) => updateDraft(draft.key, { maxUsd: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>最大轮次</span>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={draft.maxTurns}
-                      placeholder="默认"
-                      onChange={(event) => updateDraft(draft.key, { maxTurns: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>最多 Agent</span>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={draft.maxAgents}
-                      placeholder="默认"
-                      onChange={(event) =>
-                        updateDraft(draft.key, { maxAgents: event.target.value })
-                      }
-                    />
-                  </label>
-                  <label className="field">
-                    <span>最多沙箱</span>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={draft.maxSandboxes}
-                      placeholder="默认"
-                      onChange={(event) =>
-                        updateDraft(draft.key, { maxSandboxes: event.target.value })
-                      }
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    className="button button-small button-danger"
-                    aria-label={`删除 Profile ${draft.name === "" ? "未命名" : draft.name}`}
-                    onClick={() => removeDraft(draft.key)}
-                  >
-                    删除
-                  </button>
-                </fieldset>
-              ))}
-            </div>
-          )}
-
-          {config !== null && (
-            <p className="home-note">
-              全局上限：并发任务 {config.limits.max_concurrent_tasks} · Agent{" "}
-              {config.limits.max_total_agents} · 沙箱 {config.limits.max_total_sandboxes}
-            </p>
-          )}
-          <div className="home-actions">
-            <button
-              type="button"
-              className="button"
-              disabled={profileSaving || config === null}
-              onClick={() => void saveProfiles()}
-            >
-              {profileSaving ? "保存中…" : "保存 Profile"}
-            </button>
-          </div>
-        </section>
-
         <section className="home-card create-task-panel" aria-labelledby="create-task-title">
           <header className="home-card-header">
             <div>
@@ -608,21 +302,6 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
                   spellCheck={false}
                   onChange={(event) => setForm({ ...form, model: event.target.value })}
                 />
-              </label>
-              <label className="field">
-                <span>Profile</span>
-                <select
-                  name="task-profile"
-                  value={form.profile}
-                  onChange={(event) => selectProfile(event.target.value)}
-                >
-                  <option value="">不使用 Profile</option>
-                  {profileNames.map((name) => (
-                    <option value={name} key={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
               </label>
               <label className="field field-wide">
                 <span>任务说明（可选）</span>
