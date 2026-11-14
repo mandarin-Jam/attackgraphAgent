@@ -47,7 +47,7 @@ task:
   targets:
     - https://example.com
   mode: single # single | multi
-  model: provider/model
+  model: deepseek/deepseek-flash
   budget:
     max_usd: 20
     max_turns: 200
@@ -68,7 +68,17 @@ node packages/cli/dist/main.js serve --port 8787 --runs-dir ./runs
 node packages/cli/dist/main.js task create --config ./attackgraph-task.yaml --yes
 ```
 
-`serve` 内置 Agent 运行时：任务创建后调用 `POST /api/tasks/:id/resume` 即启动单/多 Agent 循环。模型通过 `OPENAI_API_KEY`（可选 `OPENAI_BASE_URL` / `ATTACKGRAPH_MODEL_BASE_URL`）配置；`task.model` 支持 `openai/<model>` 与 `openai-compatible/<model>`。配置了 `task.sandbox.image` 时，Agent 额外获得在隔离容器内执行 `run_command` 的能力。
+`serve` 内置 Agent 运行时：任务创建后调用 `POST /api/tasks/:id/resume` 即启动单/多 Agent 循环。`task.model` 支持 `deepseek/<model>`、`openai/<model>` 与 `openai-compatible/<model>`。
+
+凭据放在仓库根目录的 `.env`（已被 gitignore，参考 `.env.example`），CLI 启动时自动加载：
+
+```bash
+cp .env.example .env
+# 编辑 .env，填入自己的 DEEPSEEK_API_KEY（或 OPENAI_API_KEY）
+# 自建网关可用 ATTACKGRAPH_MODEL_BASE_URL 覆盖 https://api.deepseek.com/v1
+```
+
+`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image` 时，Agent 额外获得在隔离容器内执行 `run_command` / `read_file` 的能力。
 
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
 

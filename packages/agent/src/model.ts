@@ -8,9 +8,11 @@ export interface ModelRef {
 }
 
 export const DEFAULT_MODEL_PROVIDER = "openai";
+export const DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
 
 export interface ModelProviderEnv {
   OPENAI_API_KEY?: string | undefined;
+  DEEPSEEK_API_KEY?: string | undefined;
   OPENAI_BASE_URL?: string | undefined;
   ATTACKGRAPH_MODEL_BASE_URL?: string | undefined;
 }
@@ -81,10 +83,26 @@ export function createModelProvider(
       });
       return { provider, modelName: ref.model, ref, useResponses: false };
     }
+    case "deepseek": {
+      const apiKey = env.DEEPSEEK_API_KEY ?? env.OPENAI_API_KEY;
+      if (apiKey === undefined || apiKey.length === 0) {
+        throw new AttackgraphError(
+          "AGENT_ERROR",
+          "DEEPSEEK_API_KEY 未设置，无法初始化模型 provider",
+          { provider: ref.provider },
+        );
+      }
+      const provider = new OpenAIProvider({
+        apiKey,
+        baseURL: baseURL ?? DEEPSEEK_BASE_URL,
+        useResponses: false,
+      });
+      return { provider, modelName: ref.model, ref, useResponses: false };
+    }
     default:
       throw new AttackgraphError("AGENT_ERROR", `不支持的模型 provider: ${ref.provider}`, {
         provider: ref.provider,
-        supported: ["openai", "openai-compatible"],
+        supported: ["openai", "openai-compatible", "deepseek"],
       });
   }
 }

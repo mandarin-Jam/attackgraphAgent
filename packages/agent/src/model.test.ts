@@ -42,6 +42,22 @@ describe("createModelProvider", () => {
     expect(bundle.useResponses).toBe(false);
   });
 
+  it("builds an OpenAI-compatible provider for DeepSeek", () => {
+    const bundle = createModelProvider("deepseek/deepseek-flash", {
+      DEEPSEEK_API_KEY: "test-key",
+    });
+    expect(bundle.modelName).toBe("deepseek-flash");
+    expect(bundle.useResponses).toBe(false);
+    expect(bundle.ref).toEqual({ provider: "deepseek", model: "deepseek-flash" });
+  });
+
+  it("requires a DeepSeek or shared OpenAI key", () => {
+    expect(() => createModelProvider("deepseek/deepseek-flash", {})).toThrow(/DEEPSEEK_API_KEY/);
+    expect(() =>
+      createModelProvider("deepseek/deepseek-flash", { OPENAI_API_KEY: "shared" }),
+    ).not.toThrow();
+  });
+
   it("rejects unsupported providers with the supported list", () => {
     const error = (() => {
       try {
@@ -52,7 +68,7 @@ describe("createModelProvider", () => {
       return undefined;
     })();
     expect(error?.code).toBe("AGENT_ERROR");
-    expect(error?.details?.supported).toEqual(["openai", "openai-compatible"]);
+    expect(error?.details?.supported).toEqual(["openai", "openai-compatible", "deepseek"]);
   });
 
   it("resolves a concrete model object without network access", async () => {
