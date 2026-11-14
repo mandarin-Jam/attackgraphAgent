@@ -17,8 +17,6 @@
 
 ## 架构
 
-实线为当前实现；虚线为规划中的 MCP 桥接。
-
 ```mermaid
 flowchart TB
   subgraph HOST["宿主控制面（Host，仅 loopback）"]
@@ -47,7 +45,7 @@ flowchart TB
     HTTPH["http-client.mjs<br/>容器内 Node helper"]
     NETH["net-client.mjs<br/>SOCKS5 connect / scan / 原始 TCP"]
     BROKER["Tool Broker<br/>manifest / typed JSON 调用<br/>镜像自带工具"]
-    MCP["MCP 桥接（规划）<br/>容器内 MCP 服务器"]
+    MCP["MCP 桥接<br/>容器内 stdio MCP 服务器<br/>tools/list · tools/call"]
     WORK["/workspace<br/>WORKDIR 固定"]
     LIMITS["CapDrop ALL · no-new-privileges<br/>--internal 网络（仅代理可达）<br/>CPU / Memory / PIDs / 配额"]
   end
@@ -73,7 +71,7 @@ flowchart TB
   WS <-->|"bind mount rw"| WORK
   LIMITS --- TOOLS
 
-  BROKER -.->|"规划：MCP tools/list + tools/call"| MCP
+  BROKER -->|"MCP tools/list + tools/call"| MCP
 ```
 
 当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与审计文件不入容器。动作工具由宿主编排、在容器内执行；容器只接入每任务创建的 `--internal` 网络，`http_request`、`port_scan`、`tcp_request` 的网络 I/O 均由容器内 helper 发起，只能经宿主侧带任务 token 的出口代理访问目标。HTTP(S) 走代理请求/CONNECT，非 HTTP 协议走 SOCKS5；代理按任务 allowlist 校验目标主机（可选端口 allowlist），通过后才转发。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `node`、helper 挂载与 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区、出口网络或代理凭据。
@@ -165,7 +163,26 @@ cp .env.example .env
 }
 ```
 
-工具脚本按 `command + [requestPath, responsePath]` 执行，读取请求 JSON 的 `input` 字段并写入响应 JSON。宿主只读写 JSON 文件，不做 shell 参数拼接；工具名不得与内置工具重名。任务启动时会读取 manifest，任何 manifest/传输失败都会直接让任务启动失败，不会降级。`mcpServers` 字段已保留，MCP 桥接将在后续阶段接入。
+工具脚本按 `command + [requestPath, responsePath]` 执行，读取请求 JSON 的 `input` 字段并写入响应 JSON。宿主只读写 JSON 文件，不做 shell 参数拼接；工具名不得与内置工具重名。任务启动时会读取 manifest，任何 manifest/传输失败都会直接让任务启动失败，不会降级。
+
+`mcpServers` 声明运行在容器内的 stdio MCP 服务器；任务启动时 broker 会初始化每个服务器并调用 `tools/list`，把工具以 `<server>__<tool>` 命名空间暴露给模型，调用时转发 `tools/call`。MCP 工具名会规范化为小写字母/数字/下划线，冲突或初始化失败同样使任务启动失败：
+
+```json
+{
+  "version": 1,
+  "tools": [],
+  "mcpServers": [
+    {
+      "name": "recon",
+      "command": ["node", "/opt/attackgraph/mcp/recon.mjs"],
+      "env": { "RECON_MODE": "safe" },
+      "timeoutMs": 120000
+    }
+  ]
+}
+```
+
+MCP 服务器必须随镜像提供，broker 不会在运行期下载依赖；其网络出口与其他容器内进程一致，只能经由宿主出口代理访问 allowlist 内的目标。
 
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
 

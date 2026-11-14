@@ -578,7 +578,9 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
       containerId,
       command: `node ${TOOL_BROKER_CONTAINER_PATH} manifest`,
       workingDir: SANDBOX_WORKSPACE_DIR,
-      timeoutMs: 10_000,
+      // MCP servers are initialized during manifest discovery; allow for
+      // per-server startup on top of the helper's own timeouts.
+      timeoutMs: 30_000,
     });
     if (result.exitCode !== 0) {
       throw new AttackgraphError("SANDBOX_ERROR", "读取容器工具 manifest 失败", {
@@ -598,11 +600,17 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     return this.manifest;
   }
 
-  /** Execute a tool declared by the container manifest through the broker. */
+  /**
+   * Execute a tool declared by the container manifest through the broker.
+   * Declared tools run their command directly; MCP tools are namespaced and
+   * forwarded to the owning container-local MCP server.
+   */
   async callBrokerTool(name: string, input: unknown): Promise<unknown> {
     const manifest = await this.prepare();
     const descriptor = manifest.tools.find((entry) => entry.name === name);
-    if (descriptor === undefined) {
+    const mcpTool =
+      descriptor === undefined ? manifest.mcpTools.find((entry) => entry.name === name) : undefined;
+    if (descriptor === undefined && mcpTool === undefined) {
       throw new AttackgraphError("VALIDATION_ERROR", `镜像未声明工具: ${name}`);
     }
     await this.audit?.record({
@@ -612,10 +620,19 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
       target: name,
       outcome: "allowed",
     });
+    const timeoutMs = descriptor?.timeoutMs ?? mcpTool?.timeoutMs ?? 120_000;
+    let scriptInput: Record<string, unknown>;
+    if (descriptor !== undefined) {
+      scriptInput = { action: "call", tool: name, input };
+    } else if (mcpTool !== undefined) {
+      scriptInput = { action: "mcp_call", server: mcpTool.server, tool: mcpTool.tool, input };
+    } else {
+      throw new AttackgraphError("VALIDATION_ERROR", `镜像未声明工具: ${name}`);
+    }
     return this.runHelper<Record<string, unknown>>({
       scriptPath: TOOL_BROKER_CONTAINER_PATH,
-      scriptInput: { action: "call", tool: name, input },
-      timeoutMs: Math.min(600_000, (descriptor.timeoutMs ?? 120_000) + 5_000),
+      scriptInput,
+      timeoutMs: Math.min(600_000, timeoutMs + 5_000),
       outputLimitBytes: 8 * 1024 * 1024,
     });
   }
@@ -781,7 +798,7 @@ export class AgentTaskExecutor implements TaskExecutor {
         ? builtinActionTools
         : [
             ...builtinActionTools,
-            ...createBrokerTools(shell, brokerManifest.tools, {
+            ...createBrokerTools(shell, [...brokerManifest.tools, ...brokerManifest.mcpTools], {
               reservedNames: [
                 ...builtinActionTools.map((entry) => entry.name),
                 "graph_add",

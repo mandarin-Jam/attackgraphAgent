@@ -1,6 +1,6 @@
 import {
   BROKER_TOOL_NAME_PATTERN,
-  type BrokerToolDescriptor,
+  type BrokerExposedTool,
   MAX_BROKER_TOOLS,
 } from "@attackgraph/sandbox";
 import { AttackgraphError } from "@attackgraph/shared";
@@ -23,7 +23,7 @@ export interface BrokerToolOptions {
 
 export function createBrokerTools(
   port: BrokerToolPort,
-  descriptors: readonly BrokerToolDescriptor[],
+  descriptors: readonly BrokerExposedTool[],
   options: BrokerToolOptions = {},
 ): ReturnType<typeof tool>[] {
   if (descriptors.length > MAX_BROKER_TOOLS) {

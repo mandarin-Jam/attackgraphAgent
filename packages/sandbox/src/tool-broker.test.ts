@@ -13,7 +13,17 @@ const base = {
       inputSchema: { type: "object", properties: {} },
     },
   ],
-  mcpServers: [{ name: "recon", command: ["node", "/opt/mcp/recon.mjs"] }],
+  mcpServers: [{ name: "recon", command: ["node", "/opt/mcp/recon.mjs"], timeoutMs: 10_000 }],
+  mcpTools: [
+    {
+      name: "recon__nmap_scan",
+      description: "scan",
+      inputSchema: { type: "object", properties: { target: { type: "string" } } },
+      server: "recon",
+      tool: "nmap_scan",
+      timeoutMs: 10_000,
+    },
+  ],
 };
 
 describe("parseBrokerManifest", () => {
@@ -23,6 +33,32 @@ describe("parseBrokerManifest", () => {
     expect(manifest.tools).toHaveLength(1);
     expect(manifest.tools[0]?.command).toEqual(["node", "/opt/tools/echo.mjs"]);
     expect(manifest.mcpServers[0]?.name).toBe("recon");
+    expect(manifest.mcpTools[0]).toMatchObject({
+      name: "recon__nmap_scan",
+      server: "recon",
+      tool: "nmap_scan",
+    });
+  });
+
+  it("validates MCP tools against declared servers and tool names", () => {
+    expect(() =>
+      parseBrokerManifest({
+        ...base,
+        mcpTools: [{ ...base.mcpTools[0], server: "missing" }],
+      }),
+    ).toThrow(/未声明的服务器/);
+    expect(() =>
+      parseBrokerManifest({
+        ...base,
+        mcpTools: [{ ...base.mcpTools[0], name: "image_echo" }],
+      }),
+    ).toThrow(/重复/);
+    expect(() =>
+      parseBrokerManifest({
+        ...base,
+        mcpTools: [base.mcpTools[0], { ...base.mcpTools[0] }],
+      }),
+    ).toThrow(/重复/);
   });
 
   it("rejects unsupported protocol versions", () => {

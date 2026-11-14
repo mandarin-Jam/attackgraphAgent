@@ -9,7 +9,7 @@ import { AttackgraphError } from "@attackgraph/shared";
 export const TOOL_BROKER_CONTAINER_PATH = "/opt/attackgraph/tool-broker.mjs";
 export const TOOL_BROKER_TOOLS_CONTAINER_PATH = "/opt/attackgraph/tools.json";
 export const TOOL_BROKER_PROTOCOL = 1;
-export const MAX_BROKER_TOOLS = 64;
+export const MAX_BROKER_TOOLS = 128;
 export const MAX_BROKER_MCP_SERVERS = 16;
 export const BROKER_TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 
@@ -24,6 +24,23 @@ export interface BrokerToolDescriptor {
 export interface BrokerMcpServerDescriptor {
   name: string;
   command: string[];
+  timeoutMs?: number;
+}
+
+export interface BrokerMcpToolDescriptor {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  server: string;
+  tool: string;
+  timeoutMs?: number;
+}
+
+/** Anything that can be exposed to the model as a broker-backed function tool. */
+export interface BrokerExposedTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
 }
 
 export interface BrokerManifest {
@@ -32,6 +49,7 @@ export interface BrokerManifest {
   helpers: { http: boolean; network: boolean };
   tools: BrokerToolDescriptor[];
   mcpServers: BrokerMcpServerDescriptor[];
+  mcpTools: BrokerMcpToolDescriptor[];
 }
 
 function invalid(message: string, detail?: Record<string, unknown>): never {
@@ -50,6 +68,16 @@ function stringArray(value: unknown): value is string[] {
   );
 }
 
+function timeoutValue(value: unknown, label: string): number | undefined {
+  if (
+    value !== undefined &&
+    (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > 600_000)
+  ) {
+    invalid(`${label} 的 timeoutMs 非法`);
+  }
+  return value;
+}
+
 function parseTool(value: unknown, index: number): BrokerToolDescriptor {
   if (!isRecord(value)) invalid(`tools[${index}] 必须是对象`);
   const name = value.name;
@@ -64,16 +92,7 @@ function parseTool(value: unknown, index: number): BrokerToolDescriptor {
   if (!isRecord(schema) || schema.type !== "object") {
     invalid(`工具 ${name} 的 inputSchema 必须是 type=object 的 JSON Schema`);
   }
-  const timeoutMs = value.timeoutMs;
-  if (
-    timeoutMs !== undefined &&
-    (typeof timeoutMs !== "number" ||
-      !Number.isInteger(timeoutMs) ||
-      timeoutMs <= 0 ||
-      timeoutMs > 600_000)
-  ) {
-    invalid(`工具 ${name} 的 timeoutMs 非法`);
-  }
+  const timeoutMs = timeoutValue(value.timeoutMs, `工具 ${name}`);
   return {
     name,
     description: value.description,
@@ -90,7 +109,42 @@ function parseMcpServer(value: unknown, index: number): BrokerMcpServerDescripto
     invalid(`mcpServers[${index}].name 非法`);
   }
   if (!stringArray(value.command)) invalid(`MCP 服务器 ${name} 的 command 必须是非空字符串数组`);
-  return { name, command: [...value.command] };
+  const timeoutMs = timeoutValue(value.timeoutMs, `MCP 服务器 ${name}`);
+  return {
+    name,
+    command: [...value.command],
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  };
+}
+
+function parseMcpTool(value: unknown, index: number): BrokerMcpToolDescriptor {
+  if (!isRecord(value)) invalid(`mcpTools[${index}] 必须是对象`);
+  const name = value.name;
+  if (typeof name !== "string" || !BROKER_TOOL_NAME_PATTERN.test(name)) {
+    invalid(`mcpTools[${index}].name 非法`);
+  }
+  if (typeof value.description !== "string" || value.description.length === 0) {
+    invalid(`MCP 工具 ${name} 缺少 description`);
+  }
+  const schema = value.inputSchema;
+  if (!isRecord(schema) || schema.type !== "object") {
+    invalid(`MCP 工具 ${name} 的 inputSchema 必须是 type=object 的 JSON Schema`);
+  }
+  if (typeof value.server !== "string" || !BROKER_TOOL_NAME_PATTERN.test(value.server)) {
+    invalid(`MCP 工具 ${name} 的 server 非法`);
+  }
+  if (typeof value.tool !== "string" || value.tool.length === 0 || value.tool.length > 256) {
+    invalid(`MCP 工具 ${name} 的原始 tool 名非法`);
+  }
+  const timeoutMs = timeoutValue(value.timeoutMs, `MCP 工具 ${name}`);
+  return {
+    name,
+    description: value.description,
+    inputSchema: schema,
+    server: value.server,
+    tool: value.tool,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  };
 }
 
 export function parseBrokerManifest(value: unknown): BrokerManifest {
@@ -110,11 +164,11 @@ export function parseBrokerManifest(value: unknown): BrokerManifest {
   if (value.tools.length > MAX_BROKER_TOOLS) {
     invalid(`工具数量超过上限 ${MAX_BROKER_TOOLS}`);
   }
-  const names = new Set<string>();
+  const declaredNames = new Set<string>();
   const tools = value.tools.map((entry, index) => {
     const tool = parseTool(entry, index);
-    if (names.has(tool.name)) invalid(`工具名重复: ${tool.name}`);
-    names.add(tool.name);
+    if (declaredNames.has(tool.name)) invalid(`工具名重复: ${tool.name}`);
+    declaredNames.add(tool.name);
     return tool;
   });
 
@@ -130,11 +184,28 @@ export function parseBrokerManifest(value: unknown): BrokerManifest {
     return server;
   });
 
+  const rawMcpTools = value.mcpTools === undefined ? [] : value.mcpTools;
+  if (!Array.isArray(rawMcpTools)) invalid("mcpTools 必须是数组");
+  if (tools.length + rawMcpTools.length > MAX_BROKER_TOOLS) {
+    invalid(`工具总数超过上限 ${MAX_BROKER_TOOLS}`);
+  }
+  const exposedNames = new Set<string>(declaredNames);
+  const mcpTools = rawMcpTools.map((entry, index) => {
+    const mcpTool = parseMcpTool(entry, index);
+    if (!serverNames.has(mcpTool.server)) {
+      invalid(`MCP 工具 ${mcpTool.name} 引用了未声明的服务器 ${mcpTool.server}`);
+    }
+    if (exposedNames.has(mcpTool.name)) invalid(`工具名重复: ${mcpTool.name}`);
+    exposedNames.add(mcpTool.name);
+    return mcpTool;
+  });
+
   return {
     protocol: TOOL_BROKER_PROTOCOL,
     node: value.node,
     helpers: { http: value.helpers.http, network: value.helpers.network },
     tools,
     mcpServers,
+    mcpTools,
   };
 }

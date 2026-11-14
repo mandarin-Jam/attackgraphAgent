@@ -88,7 +88,17 @@ class FakeWorkspaceContainer implements SandboxContainer {
         inputSchema: { type: "object", properties: { text: { type: "string" } } },
       },
     ],
-    mcpServers: [],
+    mcpServers: [{ name: "recon", command: ["node", "/opt/mcp/recon.mjs"] }],
+    mcpTools: [
+      {
+        name: "recon__nmap_scan",
+        description: "Run nmap through the container-local MCP server.",
+        inputSchema: { type: "object", properties: { target: { type: "string" } } },
+        server: "recon",
+        tool: "nmap_scan",
+        timeoutMs: 10_000,
+      },
+    ],
   });
 
   async start(): Promise<unknown> {
@@ -317,6 +327,7 @@ describe("SVC-3 Agent runtime wiring", () => {
         "graph_status",
         "create_vulnerability_report",
         "image_echo",
+        "recon__nmap_scan",
       ]),
     );
   });
