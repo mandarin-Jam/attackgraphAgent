@@ -67,12 +67,30 @@ export interface SandboxContainer {
   putArchive(archive: Buffer, options: { path: string }): Promise<unknown>;
 }
 
+/** Subset of `docker network inspect` used for the egress network. */
+export interface DockerNetworkInspect {
+  Id: string;
+  Name: string;
+  IPAM?: {
+    Config?: Array<{ Subnet?: string; Gateway?: string }>;
+  };
+}
+
+/** Narrow network surface used by the per-task egress network. */
+export interface DockerNetworkHandle {
+  id: string;
+  inspect(): Promise<DockerNetworkInspect>;
+  remove(): Promise<unknown>;
+}
+
 /** Narrow Docker surface used by `SandboxManager`. */
 export interface DockerPort {
   createContainer(options: Dockerode.ContainerCreateOptions): Promise<SandboxContainer>;
   getContainer(id: string): SandboxContainer;
   listContainers(options?: Dockerode.ContainerListOptions): Promise<SandboxContainerInfo[]>;
   ping(): Promise<unknown>;
+  /** Optional: required only when a task uses the egress proxy. */
+  createNetwork?(options: Dockerode.NetworkCreateOptions): Promise<DockerNetworkHandle>;
 }
 
 /** Create the real Docker client; kept behind a port for fake-model tests. */

@@ -29,8 +29,8 @@ flowchart TB
     MODEL["Model Provider<br/>API key 仅宿主"]
     GRAPH["图工具 / 报告工具"]
     CONTROL["Agent 控制工具<br/>create_agent / load_skill"]
-    HTTP["http_request<br/>宿主侧执行 + ScopeGuard"]
-    PROXY["Egress Proxy<br/>目标 allowlist（规划）"]
+    HTTP["http_request<br/>重定向 / Cookie / ScopeGuard<br/>（宿主编排）"]
+    PROXY["Egress Proxy<br/>每任务 token + 目标 allowlist"]
 
     subgraph RUN["runs/&lt;task-id&gt;/"]
       direction LR
@@ -44,9 +44,10 @@ flowchart TB
   subgraph BOX["Docker 沙箱容器（每任务）"]
     direction TB
     TOOLS["动作工具<br/>run_command / read_file / write_file<br/>exec_command / read_output / write_stdin / stop_process"]
+    HELPER["HTTP helper<br/>容器内 Node 进程<br/>仅访问出口代理"]
     BROKER["Tool Broker（规划）<br/>固定 typed 工具协议 / 工具清单握手"]
     WORK["/workspace<br/>WORKDIR 固定"]
-    LIMITS["CapDrop ALL · no-new-privileges<br/>CPU / Memory / PIDs / 配额"]
+    LIMITS["CapDrop ALL · no-new-privileges<br/>每任务 --internal 网络<br/>CPU / Memory / PIDs / 配额"]
   end
 
   UI --> API --> AGENT
@@ -54,36 +55,36 @@ flowchart TB
   AGENT --> GRAPH
   AGENT --> CONTROL
   AGENT --> HTTP
-  HTTP --> TARGET["授权目标"]
+  HTTP -->|"Docker exec"| HELPER
+  HELPER -->|"HTTP / CONNECT + 代理认证"| PROXY
+  PROXY -->|"按任务 allowlist 转发"| TARGET["授权目标"]
   API --> STATE
   HTTP --> AUDIT
   API --> REPORTS
 
-  AGENT -->|"Docker exec（当前）"| TOOLS
+  AGENT -->|"Docker exec"| TOOLS
   TOOLS --> WORK
   WS <-->|"bind mount rw"| WORK
   LIMITS --- TOOLS
 
   TOOLS -.->|"目标：工具收入镜像"| BROKER
-  BROKER -.->|"容器网络 --internal"| PROXY
-  PROXY -.->|"按任务 allowlist 转发"| TARGET
 ```
 
-当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与审计文件不入容器。动作工具目前仍由宿主侧调用 Docker 执行，容器出站流量尚未做 allowlist 代理，这是下一阶段要补齐的部分。
+当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与审计文件不入容器。动作工具由宿主编排、在容器内执行；容器只接入每任务创建的 `--internal` 网络，`http_request` 的网络 I/O 由容器内 helper 发起，且只能经宿主侧带任务 token 的出口代理访问目标，代理按任务 allowlist 校验后才转发。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。
 
 ## 包结构
 
-| 包                     | 职责                                         |
-| ---------------------- | -------------------------------------------- |
-| `@attackgraph/shared`  | 类型、zod schema、常量、错误模型             |
-| `@attackgraph/core`    | 事件日志、投影、本体、refs、规则、summary    |
-| `@attackgraph/layout`  | elkjs 封装、布局缓存                         |
-| `@attackgraph/reports` | 任务总结、漏洞报告、CSV/JSON/SARIF、coverage |
+| 包                     | 职责                                           |
+| ---------------------- | ---------------------------------------------- |
+| `@attackgraph/shared`  | 类型、zod schema、常量、错误模型               |
+| `@attackgraph/core`    | 事件日志、投影、本体、refs、规则、summary      |
+| `@attackgraph/layout`  | elkjs 封装、布局缓存                           |
+| `@attackgraph/reports` | 任务总结、漏洞报告、CSV/JSON/SARIF、coverage   |
 | `@attackgraph/sandbox` | Docker、shell、文件/进程、范围校验、工作区挂载 |
-| `@attackgraph/agent`   | Agent 运行时、单/多 Agent、工具、提示词      |
-| `@attackgraph/server`  | 任务管理、HTTP/SSE、本地控制面               |
-| `@attackgraph/ui`      | React + React Flow + 任务控制台              |
-| `@attackgraph/cli`     | `serve` / `task create`                      |
+| `@attackgraph/agent`   | Agent 运行时、单/多 Agent、工具、提示词        |
+| `@attackgraph/server`  | 任务管理、HTTP/SSE、本地控制面                 |
+| `@attackgraph/ui`      | React + React Flow + 任务控制台                |
+| `@attackgraph/cli`     | `serve` / `task create`                        |
 
 依赖方向以 `IMPLEMENTATION.md` §1 为准，禁止反向或循环依赖。
 
@@ -134,7 +135,7 @@ cp .env.example .env
 # 自建网关可用 ATTACKGRAPH_MODEL_BASE_URL 覆盖 https://api.deepseek.com/v1
 ```
 
-`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image` 时，Agent 额外获得在隔离容器内执行 `run_command` / `read_file` 的能力。
+`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 额外获得在隔离容器内执行 `run_command` / `read_file` 的能力，`http_request` 也改为由容器内 helper 发起。容器使用每任务创建的 `--internal` 网络，网络出口只有宿主侧带认证的出口代理；镜像内需有 `node`。
 
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
 

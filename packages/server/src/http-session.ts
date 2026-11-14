@@ -16,9 +16,30 @@ export interface TaskHttpSessionOptions {
   runDir?: string;
   audit?: AuditWriter;
   fetchImpl?: typeof fetch;
+  /** When set, network I/O runs in the sandbox instead of the host process. */
+  transport?: HttpTransport;
   now?: () => Date;
   maxRedirects?: number;
 }
+
+export interface HttpTransportRequest {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+  timeoutMs: number;
+  maxBytes: number;
+}
+
+export interface HttpTransportResponse {
+  status: number;
+  statusText: string;
+  headers: Headers;
+  body: string;
+  truncated: boolean;
+}
+
+export type HttpTransport = (request: HttpTransportRequest) => Promise<HttpTransportResponse>;
 
 interface StoredCookie {
   name: string;
@@ -211,6 +232,7 @@ export class TaskHttpSession implements HttpToolPort {
   private readonly guard: ScopeGuard;
   private readonly cookieJar = new CookieJar();
   private readonly fetchImpl: typeof fetch;
+  private readonly transport: HttpTransport | undefined;
   private readonly now: () => Date;
   private readonly maxRedirects: number;
   private historyQueue: Promise<void> = Promise.resolve();
@@ -218,6 +240,7 @@ export class TaskHttpSession implements HttpToolPort {
   constructor(private readonly options: TaskHttpSessionOptions) {
     this.guard = new ScopeGuard(new TargetScope(options.targets), options.audit, options.now);
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.transport = options.transport;
     this.now = options.now ?? (() => new Date());
     this.maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
   }
@@ -271,16 +294,18 @@ export class TaskHttpSession implements HttpToolPort {
           body = undefined;
         }
 
-        let response: Response;
+        let response: HttpTransportResponse;
         try {
-          response = await this.fetchImpl(current.toString(), {
+          response = await this.send(current.toString(), {
             method: currentMethod,
             headers: outgoing,
             ...(body === undefined ? {} : { body }),
-            redirect: "manual",
+            timeoutMs,
+            maxBytes,
             signal: controller.signal,
           });
         } catch (error) {
+          if (error instanceof AttackgraphError) throw error;
           if (controller.signal.aborted) {
             throw new AttackgraphError("AGENT_ERROR", `HTTP 请求超时（${timeoutMs}ms）`, {
               url: current.toString(),
@@ -305,7 +330,6 @@ export class TaskHttpSession implements HttpToolPort {
               maxRedirects: this.maxRedirects,
             });
           }
-          await response.body?.cancel().catch(() => undefined);
           const next = new URL(location, current);
           assertHttpUrl(next.toString());
           if (
@@ -327,14 +351,13 @@ export class TaskHttpSession implements HttpToolPort {
           continue;
         }
 
-        const bounded = await readBounded(response.body, maxBytes);
         const result: HttpToolResponse = {
           status: response.status,
           statusText: response.statusText,
           finalUrl: current.toString(),
           headers: responseHeaders,
-          body: bounded.text,
-          truncated: bounded.truncated,
+          body: response.body,
+          truncated: response.truncated,
           durationMs: Date.now() - startedAt,
         };
         await this.recordHistory({
@@ -357,6 +380,44 @@ export class TaskHttpSession implements HttpToolPort {
 
   async flush(): Promise<void> {
     await this.historyQueue;
+  }
+
+  private async send(
+    url: string,
+    init: {
+      method: string;
+      headers: Record<string, string>;
+      body?: string;
+      timeoutMs: number;
+      maxBytes: number;
+      signal: AbortSignal;
+    },
+  ): Promise<HttpTransportResponse> {
+    if (this.transport !== undefined) {
+      return this.transport({
+        url,
+        method: init.method,
+        headers: init.headers,
+        ...(init.body === undefined ? {} : { body: init.body }),
+        timeoutMs: init.timeoutMs,
+        maxBytes: init.maxBytes,
+      });
+    }
+    const response = await this.fetchImpl(url, {
+      method: init.method,
+      headers: init.headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+      redirect: "manual",
+      signal: init.signal,
+    });
+    const bounded = await readBounded(response.body, init.maxBytes);
+    return {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+      body: bounded.text,
+      truncated: bounded.truncated,
+    };
   }
 
   private recordHistory(entry: Record<string, unknown>): Promise<void> {

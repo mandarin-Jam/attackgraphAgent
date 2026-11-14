@@ -115,6 +115,61 @@ describe("TaskHttpSession", () => {
     expect(response.truncated).toBe(true);
   });
 
+  it("routes network I/O through the injected sandbox transport", async () => {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+    const session = new TaskHttpSession({
+      taskId: "task-1",
+      targets: [baseUrl],
+      transport: async (request) => {
+        calls.push({ url: request.url, headers: request.headers });
+        const url = new URL(request.url);
+        if (url.pathname === "/login") {
+          return {
+            status: 302,
+            statusText: "Found",
+            headers: new Headers({
+              location: "/admin",
+              "set-cookie": "sid=sandbox; Path=/",
+            }),
+            body: "",
+            truncated: false,
+          };
+        }
+        return {
+          status: 200,
+          statusText: "OK",
+          headers: new Headers({ "content-type": "text/plain" }),
+          body:
+            request.headers.Cookie?.includes("sid=sandbox") === true ? "sandboxed" : "no-cookie",
+          truncated: false,
+        };
+      },
+    });
+
+    const response = await session.request({ method: "GET", url: `${baseUrl}/login` });
+    expect(response.body).toBe("sandboxed");
+    expect(response.finalUrl).toBe(`${baseUrl}/admin`);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.headers.Cookie).toContain("sid=sandbox");
+  });
+
+  it("propagates transport truncation", async () => {
+    const session = new TaskHttpSession({
+      taskId: "task-1",
+      targets: [baseUrl],
+      transport: async () => ({
+        status: 200,
+        statusText: "OK",
+        headers: new Headers({ "content-type": "text/plain" }),
+        body: "xx",
+        truncated: true,
+      }),
+    });
+    const response = await session.request({ method: "GET", url: `${baseUrl}/large` });
+    expect(response.body).toBe("xx");
+    expect(response.truncated).toBe(true);
+  });
+
   it("rejects non-http URLs before any request", async () => {
     const session = new TaskHttpSession({ taskId: "task-1", targets: [baseUrl] });
     await expect(

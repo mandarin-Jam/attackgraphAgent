@@ -1,4 +1,5 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AgentControl,
@@ -35,9 +36,12 @@ import {
 import {
   AuditLog,
   createDockerPort,
+  createTaskEgressNetwork,
   type DockerPort,
+  type EgressProxy,
   FileReader,
   FileWriter,
+  HTTP_CLIENT_SCRIPT,
   networkPolicyFor,
   type ProcessExecResult,
   type ProcessReadResult,
@@ -48,7 +52,9 @@ import {
   SandboxManager,
   ShellProcessManager,
   ShellRunner,
+  startEgressProxy,
   TargetScope,
+  type TaskEgressNetwork,
 } from "@attackgraph/sandbox";
 import type {
   Budget,
@@ -58,7 +64,11 @@ import type {
   TaskSpec,
 } from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
-import { TaskHttpSession } from "./http-session.js";
+import {
+  type HttpTransportRequest,
+  type HttpTransportResponse,
+  TaskHttpSession,
+} from "./http-session.js";
 import {
   createEventGraphToolStore,
   type TaskExecutionControl,
@@ -89,6 +99,27 @@ export interface AgentTaskExecutorOptions {
   now?: () => Date;
   /** Global agent/sandbox ceilings (SVC-5, SBX-5). */
   limits?: GlobalLimits;
+  /**
+   * Toolset image used when a task omits `sandbox.image`. Setting this makes
+   * all action tools run in the container instead of the host process.
+   */
+  toolsetImage?: string;
+}
+
+const HTTP_CLIENT_CONTAINER_PATH = "/opt/attackgraph-http-client.mjs";
+const TASK_SUPPORT_DIR = ".attackgraph";
+
+function proxyEnv(proxy: EgressProxy): Record<string, string> {
+  return {
+    HTTP_PROXY: proxy.url,
+    HTTPS_PROXY: proxy.url,
+    ALL_PROXY: proxy.url,
+    http_proxy: proxy.url,
+    https_proxy: proxy.url,
+    all_proxy: proxy.url,
+    NO_PROXY: "",
+    no_proxy: "",
+  };
 }
 
 function taskPromptOptions(
@@ -134,11 +165,13 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
   private readonly audit: AuditLog | undefined;
   private containerId: string | undefined;
   private opening: Promise<string> | undefined;
+  private egress: { proxy: EgressProxy; network: TaskEgressNetwork } | undefined;
 
   constructor(
     private readonly options: {
       task: TaskRecord;
-      spec: TaskSpec;
+      spec?: TaskSpec;
+      image: string;
       docker: DockerPort;
       audit?: AuditLog;
       quota?: QuotaManager;
@@ -146,12 +179,12 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
   ) {
     this.manager = new SandboxManager({
       docker: options.docker,
-      defaultImage: options.spec.sandbox?.image,
-      ...(options.spec.sandbox?.resources === undefined
+      defaultImage: options.image,
+      ...(options.spec?.sandbox?.resources === undefined
         ? {}
         : { resources: options.spec.sandbox.resources }),
       networkPolicy: networkPolicyFor(new TargetScope(options.task.targets), "bridge"),
-      ...(options.spec.sandbox?.extra_hosts === undefined
+      ...(options.spec?.sandbox?.extra_hosts === undefined
         ? {}
         : { extraHosts: options.spec.sandbox.extra_hosts }),
       ...(options.quota === undefined ? {} : { quota: options.quota }),
@@ -277,11 +310,111 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     return this.processes.stop(sessionId);
   }
 
+  /**
+   * Run one HTTP request inside the sandbox. The helper talks only to the
+   * task egress proxy; the host process never opens the target connection.
+   */
+  async httpRequest(input: HttpTransportRequest): Promise<HttpTransportResponse> {
+    const containerId = await this.ensure();
+    const proxy = this.egress?.proxy;
+    if (proxy === undefined) {
+      throw new Error("sandbox egress proxy is not running");
+    }
+    const id = randomBytes(8).toString("hex");
+    const requestPath = `/tmp/attackgraph-http-${id}.json`;
+    const responsePath = `/tmp/attackgraph-http-${id}.out`;
+    const wire = {
+      url: input.url,
+      method: input.method,
+      headers: input.headers,
+      ...(input.body === undefined
+        ? {}
+        : { bodyBase64: Buffer.from(input.body, "utf8").toString("base64") }),
+      proxy: {
+        host: proxy.host,
+        port: proxy.port,
+        authorization: proxy.authorization,
+      },
+      timeoutMs: input.timeoutMs,
+      maxBytes: input.maxBytes,
+    };
+    await this.writer.writeFile({
+      containerId,
+      path: requestPath,
+      content: JSON.stringify(wire),
+      maxBytes: 16 * 1024 * 1024,
+    });
+    const command = `node ${HTTP_CLIENT_CONTAINER_PATH} ${requestPath} ${responsePath}`;
+    let payload: {
+      status?: number;
+      statusText?: string;
+      headers?: Array<[string, string]>;
+      bodyBase64?: string;
+      truncated?: boolean;
+      error?: string;
+    };
+    let helper: { exitCode: number; stderr: string } | undefined;
+    try {
+      helper = await this.runner.run({
+        containerId,
+        command,
+        workingDir: SANDBOX_WORKSPACE_DIR,
+        timeoutMs: Math.min(600_000, input.timeoutMs + 5_000),
+      });
+      let outputText: string;
+      try {
+        const output = await this.files.readText({
+          containerId,
+          path: responsePath,
+          maxBytes: Math.min(32 * 1024 * 1024, Math.ceil((input.maxBytes * 4) / 3) + 65_536),
+        });
+        outputText = output.text;
+      } catch (error) {
+        if (helper.exitCode !== 0) {
+          throw new Error(helper.stderr.trim() || `HTTP helper exited with ${helper.exitCode}`);
+        }
+        throw error;
+      }
+      payload = JSON.parse(outputText) as typeof payload;
+      if (helper.exitCode !== 0 || payload.error !== undefined) {
+        throw new Error(
+          payload.error ?? helper.stderr.trim() ?? `HTTP helper exited with ${helper.exitCode}`,
+        );
+      }
+    } finally {
+      await this.runner
+        .run({
+          containerId,
+          command: `rm -f ${requestPath} ${responsePath}`,
+          workingDir: SANDBOX_WORKSPACE_DIR,
+          timeoutMs: 5_000,
+        })
+        .catch(() => undefined);
+    }
+    const headers = new Headers();
+    for (const [name, value] of payload.headers ?? []) {
+      headers.append(name, value);
+    }
+    return {
+      status: payload.status ?? 0,
+      statusText: payload.statusText ?? "",
+      headers,
+      body: Buffer.from(payload.bodyBase64 ?? "", "base64").toString("utf8"),
+      truncated: payload.truncated === true,
+    };
+  }
+
   async close(): Promise<void> {
     await this.processes.closeAll();
     if (this.containerId !== undefined) {
       await this.manager.destroy(this.containerId).catch(() => undefined);
       this.containerId = undefined;
+    }
+    if (this.egress !== undefined) {
+      const { proxy, network } = this.egress;
+      this.egress = undefined;
+      await proxy.close().catch(() => undefined);
+      await network.remove().catch(() => undefined);
     }
   }
 
@@ -300,24 +433,50 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     // The host directory is task-specific; the container path never changes.
     const workspaceDir = join(this.options.task.runDir, TASK_RUN_DIRS.workspace);
     await mkdir(workspaceDir, { recursive: true });
-    const sandbox = await this.manager.create({
-      taskId: this.options.task.id,
-      command: ["sleep", "infinity"],
-      workingDir: SANDBOX_WORKSPACE_DIR,
-      mounts: [{ source: workspaceDir, target: SANDBOX_WORKSPACE_DIR }],
-      ...(this.options.spec.sandbox?.env === undefined
-        ? {}
-        : { env: this.options.spec.sandbox.env }),
-      ...(this.options.spec.sandbox?.resources === undefined
-        ? {}
-        : { resources: this.options.spec.sandbox.resources }),
-      ...(this.options.spec.concurrency === undefined
-        ? {}
-        : { taskMaxSandboxes: this.options.spec.concurrency.max_sandboxes }),
-    });
-    await this.manager.start(sandbox.id);
-    this.containerId = sandbox.id;
-    return sandbox.id;
+    const supportDir = join(this.options.task.runDir, TASK_SUPPORT_DIR);
+    await mkdir(supportDir, { recursive: true });
+    const httpClientPath = join(supportDir, "http-client.mjs");
+    await writeFile(httpClientPath, HTTP_CLIENT_SCRIPT, { encoding: "utf8", mode: 0o644 });
+
+    let network: TaskEgressNetwork | undefined;
+    let proxy: EgressProxy | undefined;
+    let sandboxId: string | undefined;
+    try {
+      network = await createTaskEgressNetwork(this.options.docker, this.options.task.id);
+      proxy = await startEgressProxy({
+        taskId: this.options.task.id,
+        targets: this.options.task.targets,
+        bindHost: network.gateway,
+        ...(this.audit === undefined ? {} : { audit: this.audit }),
+      });
+      const sandbox = await this.manager.create({
+        taskId: this.options.task.id,
+        command: ["sleep", "infinity"],
+        workingDir: SANDBOX_WORKSPACE_DIR,
+        network: network.name,
+        mounts: [
+          { source: workspaceDir, target: SANDBOX_WORKSPACE_DIR },
+          { source: httpClientPath, target: HTTP_CLIENT_CONTAINER_PATH, readOnly: true },
+        ],
+        env: { ...this.options.spec?.sandbox?.env, ...proxyEnv(proxy) },
+        ...(this.options.spec?.sandbox?.resources === undefined
+          ? {}
+          : { resources: this.options.spec.sandbox.resources }),
+        ...(this.options.spec?.concurrency === undefined
+          ? {}
+          : { taskMaxSandboxes: this.options.spec.concurrency.max_sandboxes }),
+      });
+      sandboxId = sandbox.id;
+      await this.manager.start(sandbox.id);
+      this.egress = { proxy, network };
+      this.containerId = sandbox.id;
+      return sandbox.id;
+    } catch (error) {
+      if (sandboxId !== undefined) await this.manager.destroy(sandboxId).catch(() => undefined);
+      await proxy?.close().catch(() => undefined);
+      await network?.remove().catch(() => undefined);
+      throw error;
+    }
   }
 }
 
@@ -336,19 +495,25 @@ export class AgentTaskExecutor implements TaskExecutor {
     const reports = await loadReportBook(runDir);
     const budget = new BudgetTracker(spec?.budget ?? DEFAULT_BUDGET);
 
+    const configuredToolset = (
+      this.options.toolsetImage ?? process.env.ATTACKGRAPH_TOOLSET_IMAGE
+    )?.trim();
+    const sandboxImage =
+      spec?.sandbox?.image ?? (configuredToolset === "" ? undefined : configuredToolset);
     const audit =
       this.options.auditFor?.(request) ??
-      (spec?.sandbox?.image === undefined
+      (sandboxImage === undefined
         ? undefined
         : new AuditLog({
             path: join(runDir, "audit.jsonl"),
           }));
     const shell =
-      spec?.sandbox?.image === undefined
+      sandboxImage === undefined
         ? undefined
         : new TaskShellSession({
             task,
-            spec,
+            ...(spec === undefined ? {} : { spec }),
+            image: sandboxImage,
             docker: this.options.docker ?? createDockerPort(),
             ...(audit === undefined ? {} : { audit }),
             ...(this.quota === undefined ? {} : { quota: this.quota }),
@@ -358,6 +523,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       targets: task.targets,
       runDir,
       ...(audit === undefined ? {} : { audit }),
+      ...(shell === undefined ? {} : { transport: (input) => shell.httpRequest(input) }),
       now,
     });
     const actionTools = [

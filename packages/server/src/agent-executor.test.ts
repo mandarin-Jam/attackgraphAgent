@@ -112,6 +112,22 @@ class FakeWorkspaceContainer implements SandboxContainer {
 class FakeWorkspaceDocker implements DockerPort {
   readonly container = new FakeWorkspaceContainer();
   readonly createCalls: Array<Parameters<DockerPort["createContainer"]>[0]> = [];
+  readonly networks: string[] = [];
+
+  async createNetwork(
+    options: Parameters<NonNullable<DockerPort["createNetwork"]>>[0],
+  ): Promise<Awaited<ReturnType<NonNullable<DockerPort["createNetwork"]>>>> {
+    this.networks.push(options.Name ?? "network");
+    return {
+      id: "network-1",
+      inspect: async () => ({
+        Id: "network-1",
+        Name: options.Name ?? "network",
+        IPAM: { Config: [{ Gateway: "127.0.0.1" }] },
+      }),
+      remove: async () => undefined,
+    };
+  }
 
   async createContainer(
     options: Parameters<DockerPort["createContainer"]>[0],
@@ -318,8 +334,15 @@ describe("SVC-3 Agent runtime wiring", () => {
     await expect(access(workspace)).resolves.toBeUndefined();
     expect(docker.createCalls[0]?.WorkingDir).toBe("/workspace");
     expect(docker.createCalls[0]?.HostConfig).toMatchObject({
-      Binds: [`${workspace}:/workspace:rw`],
+      Binds: [
+        `${workspace}:/workspace:rw`,
+        `${join(task.runDir, ".attackgraph", "http-client.mjs")}:/opt/attackgraph-http-client.mjs:ro`,
+      ],
+      NetworkMode: docker.networks[0],
     });
+    expect(docker.createCalls[0]?.Env?.some((entry) => entry.startsWith("HTTPS_PROXY="))).toBe(
+      true,
+    );
     expect(docker.container.execCalls[0]?.WorkingDir).toBe("/workspace");
   });
 
