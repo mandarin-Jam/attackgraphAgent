@@ -1,11 +1,5 @@
 import type { ChainSummary } from "@attackgraph/core";
-import type {
-  GraphNode,
-  GraphProjection,
-  TaskRecord,
-  UserNodeAddInput,
-  UserNodeUpdateInput,
-} from "@attackgraph/shared";
+import type { GraphNode, GraphProjection, TaskRecord, UserNodeAddInput } from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
 import { type CanvasApi, type CanvasNodeApi, CanvasPane } from "../canvas/CanvasPane.js";
@@ -22,12 +16,6 @@ export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
     taskId: string,
     chain: string,
     input: UserNodeAddInput,
-  ): Promise<{ revision: number; node: GraphNode }>;
-  updateUserNode?(
-    taskId: string,
-    chain: string,
-    nodeId: string,
-    input: UserNodeUpdateInput,
   ): Promise<{ revision: number; node: GraphNode }>;
   setUserNodePosition?(
     taskId: string,
@@ -271,12 +259,10 @@ export function TaskDetail({
   const nodeApiFor = useCallback(
     (chain: string): CanvasNodeApi | undefined => {
       const create = client.createUserNode;
-      const update = client.updateUserNode;
       const move = client.setUserNodePosition;
-      if (create === undefined || update === undefined || move === undefined) return undefined;
+      if (create === undefined || move === undefined) return undefined;
       return {
         create: (input) => create.call(client, task.id, chain, input),
-        update: (nodeId, input) => update.call(client, task.id, chain, nodeId, input),
         move: (nodeId, position) => move.call(client, task.id, chain, nodeId, position),
       };
     },

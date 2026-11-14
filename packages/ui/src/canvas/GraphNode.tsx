@@ -52,19 +52,6 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
         <span className="graph-node-type">{node.type.toUpperCase()}</span>
         {isNote && <span className="graph-node-origin">用户</span>}
         {!isNote && <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>}
-        {isNote && editing === undefined && data.onEdit !== undefined && (
-          <button
-            type="button"
-            className="graph-node-copy nodrag"
-            aria-label="编辑注释"
-            onClick={(event) => {
-              stop(event);
-              data.onEdit?.();
-            }}
-          >
-            编辑
-          </button>
-        )}
         {editing === undefined && (
           <button
             type="button"

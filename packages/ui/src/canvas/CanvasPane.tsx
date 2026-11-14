@@ -8,7 +8,6 @@ import {
   type NodeStatus,
   type NodeType,
   type UserNodeAddInput,
-  type UserNodeUpdateInput,
 } from "@attackgraph/shared";
 import {
   Background,
@@ -54,10 +53,6 @@ export const EDGE_TYPES_MAP = { routedEdge: RoutedEdge, bindingEdge: BindingEdge
 /** Optional operator-node mutations; omitted for read-only panes. */
 export interface CanvasNodeApi {
   create(input: UserNodeAddInput): Promise<{ revision: number; node: GraphNode }>;
-  update(
-    nodeId: string,
-    input: UserNodeUpdateInput,
-  ): Promise<{ revision: number; node: GraphNode }>;
   move(nodeId: string, position: { x: number; y: number }): Promise<unknown>;
 }
 
@@ -76,7 +71,9 @@ interface CanvasData {
   layout: LayoutResult;
 }
 
-type EditorTarget = { kind: "create"; anchorId: string } | { kind: "edit"; nodeId: string };
+interface EditorTarget {
+  anchorId: string;
+}
 
 interface Draft {
   lines: string;
@@ -169,13 +166,6 @@ export function CanvasPane({
     setSaving(false);
   }, []);
 
-  /** Place a new note just right of the node it is bound to. */
-  const positionNearAnchor = useCallback((anchorId: string) => {
-    const anchor = latestFlowRef.current?.nodes.find((item) => item.id === anchorId);
-    if (anchor === undefined) return undefined;
-    return { x: anchor.position.x + anchor.width + 64, y: anchor.position.y };
-  }, []);
-
   const saveDraft = useCallback(() => {
     if (nodeApi === undefined || editor === null || saving) return;
     const lines = splitEntries(draft.lines);
@@ -185,18 +175,10 @@ export function CanvasPane({
     }
     setSaving(true);
     setEditorError(null);
-    const request =
-      editor.kind === "create"
-        ? nodeApi.create({ anchor: editor.anchorId, lines }).then(async (result) => {
-            const position = positionNearAnchor(editor.anchorId);
-            if (position !== undefined) {
-              setPositionOverrides((current) => ({ ...current, [result.node.id]: position }));
-              await nodeApi.move(result.node.id, position).catch(() => undefined);
-            }
-            return result;
-          })
-        : nodeApi.update(editor.nodeId, { lines });
-    void request
+    // The server re-lays out the chain on the next fetch; notes join the
+    // layered layout through their anchor binding, so no manual placement.
+    void nodeApi
+      .create({ anchor: editor.anchorId, lines })
       .then(() => {
         setEditor(null);
         setDraft(EMPTY_DRAFT);
@@ -204,24 +186,13 @@ export function CanvasPane({
       })
       .catch((reason: unknown) => setEditorError(messageOf(reason)))
       .finally(() => setSaving(false));
-  }, [draft, editor, nodeApi, positionNearAnchor, saving]);
+  }, [draft, editor, nodeApi, saving]);
 
   const openCreate = useCallback(
     (anchorId: string) => {
       if (nodeApi === undefined || editor !== null) return;
-      setEditor({ kind: "create", anchorId });
+      setEditor({ anchorId });
       setDraft(EMPTY_DRAFT);
-      setEditorError(null);
-      setMenu(null);
-    },
-    [editor, nodeApi],
-  );
-
-  const openEdit = useCallback(
-    (node: GraphNode) => {
-      if (nodeApi === undefined || node.type !== "note" || editor !== null) return;
-      setEditor({ kind: "edit", nodeId: node.id });
-      setDraft({ lines: node.lines.join("\n") });
       setEditorError(null);
       setMenu(null);
     },
@@ -246,7 +217,6 @@ export function CanvasPane({
     const nodes: FlowNode[] = base.nodes.map((flowNode) => {
       const highlighted = flowNode.id === highlightNodeId;
       const override = positionOverrides[flowNode.id];
-      const editing = editor !== null && editor.kind === "edit" && editor.nodeId === flowNode.id;
       return {
         ...flowNode,
         position: override ?? flowNode.position,
@@ -254,17 +224,13 @@ export function CanvasPane({
           ...flowNode.data,
           ...(onOpenRef === undefined ? {} : { onOpenRef }),
           onFocusNode: focusNode,
-          ...(flowNode.data.node.type === "note"
-            ? { onEdit: () => openEdit(flowNode.data.node) }
-            : {}),
           highlighted,
           dimmed: flowNode.data.dimmed === true && !highlighted,
-          ...(editing && editorData !== undefined ? { editing: editorData } : {}),
         },
       };
     });
 
-    if (editor?.kind === "create") {
+    if (editor !== null) {
       const anchorFlow = nodes.find((item) => item.id === editor.anchorId);
       const draftNode: FlowNode = {
         id: DRAFT_ID,
@@ -339,7 +305,6 @@ export function CanvasPane({
     editorError,
     saveDraft,
     cancelEditor,
-    openEdit,
     focusNode,
   ]);
 
@@ -375,15 +340,6 @@ export function CanvasPane({
   const updateType = useCallback((type: NodeType | "all") => {
     setFilters((current) => ({ ...current, type }));
   }, []);
-
-  const handleNodeClick = useCallback(
-    (_event: ReactMouseEvent, node: Node) => {
-      if (editor !== null) return;
-      const graphNode = (node.data as GraphNodeData | undefined)?.node;
-      if (graphNode !== undefined) openEdit(graphNode);
-    },
-    [editor, openEdit],
-  );
 
   const handleNodeContextMenu = useCallback(
     (event: ReactMouseEvent, node: Node) => {
@@ -520,7 +476,6 @@ export function CanvasPane({
               onInit={(instance) => {
                 flowInstanceRef.current = instance;
               }}
-              onNodeClick={handleNodeClick}
               onNodeContextMenu={handleNodeContextMenu}
               onNodeDragStop={handleNodeDragStop}
               onPaneClick={() => setMenu(null)}
@@ -558,11 +513,6 @@ export function CanvasPane({
           <button type="button" role="menuitem" onClick={() => openCreate(menu.nodeId)}>
             新增用户节点
           </button>
-          {menuNode.type === "note" && (
-            <button type="button" role="menuitem" onClick={() => openEdit(menuNode)}>
-              编辑注释
-            </button>
-          )}
           <button
             type="button"
             role="menuitem"

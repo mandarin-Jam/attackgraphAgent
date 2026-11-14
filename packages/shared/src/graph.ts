@@ -135,23 +135,6 @@ export type UserNodeAdd = z.infer<typeof UserNodeAddSchema>;
 
 export type UserNodeAddInput = z.input<typeof UserNodeAddSchema>;
 
-export const UserNodeUpdateSchema = z
-  .strictObject({
-    lines: LinesSchema.optional(),
-  })
-  .superRefine((value, ctx) => {
-    if (value.lines === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        message: "user node update requires at least one field to change",
-      });
-    }
-  });
-
-export type UserNodeUpdate = z.infer<typeof UserNodeUpdateSchema>;
-
-export type UserNodeUpdateInput = z.input<typeof UserNodeUpdateSchema>;
-
 /** `node.update` payload; at least one mutable field is required (DESIGN §6.2). */
 export const NodeUpdateSchema = z
   .strictObject({

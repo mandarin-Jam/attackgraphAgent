@@ -189,7 +189,7 @@ describe("TaskService graph, layout, and SVG", () => {
     await expect(tasks.graph("task-1", "sub")).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("creates and updates operator annotation nodes", async () => {
+  it("creates operator annotation nodes", async () => {
     const tasks = service();
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
@@ -211,14 +211,6 @@ describe("TaskService graph, layout, and SVG", () => {
       refs: [],
     });
     expect(created.revision).toBe(3);
-
-    const updated = await tasks.updateUserNode("task-1", "root", "U1", {
-      lines: ["已验证"],
-    });
-    expect(updated).toMatchObject({
-      revision: 4,
-      node: { id: "U1", type: "note", title: "已验证", lines: ["已验证"], anchor: "N1" },
-    });
 
     const second = await tasks.createUserNode("task-1", "root", {
       anchor: "N2",
@@ -245,15 +237,6 @@ describe("TaskService graph, layout, and SVG", () => {
     await expect(
       tasks.createUserNode("task-1", "root", { anchor: "N9", lines: ["无绑定"] }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-    await expect(
-      tasks.updateUserNode("task-1", "root", "N1", { lines: ["改名"] }),
-    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-    await expect(
-      tasks.updateUserNode("task-1", "root", "U9", { lines: ["不存在"] }),
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(tasks.updateUserNode("task-1", "root", "N1", {})).rejects.toMatchObject({
-      code: "VALIDATION_ERROR",
-    });
   });
 
   it("persists operator drag positions and overlays them on layout", async () => {

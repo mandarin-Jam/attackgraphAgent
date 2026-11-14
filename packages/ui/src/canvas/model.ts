@@ -31,7 +31,6 @@ export interface GraphNodeData extends Record<string, unknown> {
   node: GraphNode;
   onOpenRef?: (ref: string) => void;
   onFocusNode?: (nodeId: string) => void;
-  onEdit?: () => void;
   highlighted?: boolean;
   /** Filters highlight matches instead of hiding non-matches. */
   dimmed?: boolean;

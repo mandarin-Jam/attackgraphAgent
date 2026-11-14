@@ -51,14 +51,36 @@ function point(value: { x: number; y: number }): LayoutPoint {
   return { x: round(value.x), y: round(value.y) };
 }
 
+/**
+ * Edges participating in layout. Operator notes are isolated in the stored
+ * projection, so their immutable `anchor` binding is materialized here: ELK
+ * then places each note next to the node it annotates instead of piling
+ * unconnected notes on top of existing cards.
+ */
+export function layoutEdges(
+  projection: GraphProjection,
+  visible: ReadonlySet<string>,
+): GraphProjection["edges"] {
+  const edges = projection.edges.filter((edge) => visible.has(edge.from) && visible.has(edge.to));
+  const seen = new Set(edges.map((edge) => `${edge.from}\u0000${edge.to}`));
+  for (const node of projection.nodes) {
+    if (node.archived || node.type !== "note" || node.anchor === undefined) continue;
+    if (!visible.has(node.id) || !visible.has(node.anchor)) continue;
+    const key = `${node.anchor}\u0000${node.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({ from: node.anchor, to: node.id, kind: "success", label: "绑定", style: "" });
+  }
+  return edges;
+}
+
 function visibleGraph(projection: GraphProjection): {
   nodes: GraphNode[];
   edges: GraphProjection["edges"];
 } {
   const nodes = projection.nodes.filter((node) => !node.archived);
   const visible = new Set(nodes.map((node) => node.id));
-  const edges = projection.edges.filter((edge) => visible.has(edge.from) && visible.has(edge.to));
-  return { nodes, edges };
+  return { nodes, edges: layoutEdges(projection, visible) };
 }
 
 /**

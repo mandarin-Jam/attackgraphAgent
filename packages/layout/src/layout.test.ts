@@ -62,6 +62,15 @@ describe("buildElkGraph", () => {
     expect(graph.layoutOptions).toEqual(DEFAULT_LAYOUT_OPTIONS);
     expect(ELK_VERSION).toBe("0.12.1");
   });
+
+  it("turns note anchors into layout edges", () => {
+    const graph = buildElkGraph(
+      projection([node("N1"), node("U1", { type: "note", title: "备注", anchor: "N1" })]),
+      fixedNodeMeasurement,
+    );
+
+    expect(graph.edges).toEqual([{ id: "e1", sources: ["N1"], targets: ["U1"] }]);
+  });
 });
 
 describe("layoutGraph", () => {
@@ -92,6 +101,19 @@ describe("layoutGraph", () => {
     expect(result.edges[0]?.sections).toHaveLength(1);
     expect(result.width).toBeGreaterThan(0);
     expect(result.height).toBeGreaterThan(0);
+  });
+
+  it("places a note in the layer right of its anchor", async () => {
+    const result = await layoutGraph(
+      projection([node("N1"), node("U1", { type: "note", title: "备注", anchor: "N1" })]),
+    );
+    const anchor = result.nodes.find((value) => value.id === "N1");
+    const note = result.nodes.find((value) => value.id === "U1");
+
+    expect(anchor).toBeDefined();
+    expect(note).toBeDefined();
+    expect((note?.x ?? 0) - ((anchor?.x ?? 0) + (anchor?.width ?? 0))).toBe(120);
+    expect(note?.y).toBe(anchor?.y);
   });
 
   it("is deterministic for identical input", async () => {

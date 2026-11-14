@@ -6,7 +6,6 @@ import {
   NodeUpdateSchema,
   StoredNodeAddSchema,
   UserNodeAddSchema,
-  UserNodeUpdateSchema,
 } from "./graph.js";
 
 describe("node.add", () => {
@@ -107,13 +106,6 @@ describe("operator nodes", () => {
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", title: "多余标题" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", status: "success" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", refs: ["N2"] }).success).toBe(false);
-  });
-
-  it("requires at least one change when updating an operator node", () => {
-    expect(UserNodeUpdateSchema.safeParse({}).success).toBe(false);
-    expect(UserNodeUpdateSchema.safeParse({ lines: ["新内容"] }).success).toBe(true);
-    expect(UserNodeUpdateSchema.safeParse({ refs: ["N2"] }).success).toBe(false);
-    expect(UserNodeUpdateSchema.safeParse({ title: "新标题" }).success).toBe(false);
   });
 });
 

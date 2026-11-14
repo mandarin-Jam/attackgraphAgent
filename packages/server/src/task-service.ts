@@ -26,7 +26,6 @@ import {
   TaskSpecSchema,
   type TaskState,
   UserNodeAddSchema,
-  UserNodeUpdateSchema,
 } from "@attackgraph/shared";
 import { assertTaskCapacity } from "./admission.js";
 import { TaskEventStore } from "./event-store.js";
@@ -417,48 +416,6 @@ export class TaskService {
         anchor,
       });
     }
-  }
-
-  /** Update an operator annotation; Agent-owned nodes and archived nodes are rejected. */
-  async updateUserNode(
-    id: string,
-    chain: string,
-    nodeId: string,
-    input: unknown,
-  ): Promise<UserNodeResult> {
-    const parsed = UserNodeUpdateSchema.safeParse(input);
-    if (!parsed.success) {
-      throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error), {
-        issues: parsed.error.issues,
-      });
-    }
-    await this.assertChain(id, chain);
-    const runtime = await this.runtimeFor(this.getTask(id));
-    const { result } = await runtime.events.appendWithProjection(chain, (projection) => {
-      const current = projection.nodes.find((node) => node.id === nodeId);
-      if (current === undefined) {
-        throw new AttackgraphError("NOT_FOUND", "node not found in chain", { chain, node: nodeId });
-      }
-      if (current.type !== "note") {
-        throw new AttackgraphError("VALIDATION_ERROR", "只能修改用户创建的注释节点", {
-          node: nodeId,
-        });
-      }
-      if (current.archived) {
-        throw new AttackgraphError("CONFLICT", "node is archived", { node: nodeId });
-      }
-      const data = {
-        id: nodeId,
-        ...(parsed.data.lines === undefined
-          ? {}
-          : { lines: parsed.data.lines, title: deriveNoteTitle(parsed.data.lines) }),
-      };
-      return {
-        inputs: [{ op: "node.update" as const, data, agent: "user" }],
-        value: nodeId,
-      };
-    });
-    return this.userNodeResult(runtime, chain, result.revision, nodeId);
   }
 
   private userNodeResult(

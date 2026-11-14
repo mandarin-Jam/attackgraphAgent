@@ -200,17 +200,6 @@ describe("HTTP graph endpoints", () => {
       },
     });
 
-    const updated = await call(`${base}/U1`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ lines: ["已验证"] }),
-    });
-    expect(updated.status).toBe(200);
-    expect(updated.body).toMatchObject({
-      revision: 3,
-      node: { id: "U1", type: "note", title: "已验证" },
-    });
-
     const moved = await call(`${base}/U1/position`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -242,15 +231,6 @@ describe("HTTP graph endpoints", () => {
       body: JSON.stringify({ anchor: "N1", type: "exploit" }),
     });
     expect(bad.status).toBe(400);
-    expect(
-      (
-        await call(`${base}/N1`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ lines: ["x"] }),
-        })
-      ).status,
-    ).toBe(400);
     expect(
       (
         await call(`/api/tasks/${taskId}/chains/nope/nodes`, {

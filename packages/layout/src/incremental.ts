@@ -3,6 +3,7 @@ import {
   buildElkGraph,
   COLUMN_GAP,
   executeLayout,
+  layoutEdges,
   layoutGraph,
   structuralFingerprint,
 } from "./layout.js";
@@ -34,11 +35,7 @@ function visibleNodeIds(projection: GraphProjection): Set<string> {
 }
 
 function edgeKeys(projection: GraphProjection, visible: ReadonlySet<string>): Set<string> {
-  return new Set(
-    projection.edges
-      .filter((edge) => visible.has(edge.from) && visible.has(edge.to))
-      .map((edge) => `${edge.from}>${edge.to}`),
-  );
+  return new Set(layoutEdges(projection, visible).map((edge) => `${edge.from}>${edge.to}`));
 }
 
 /**
@@ -77,13 +74,13 @@ export function seedNodePositions(
 ): Map<string, { x: number; y: number }> {
   const boxes = new Map(previous.nodes.map((box) => [box.id, box]));
   const positions = new Map<string, { x: number; y: number }>();
+  const visible = visibleNodeIds(projection);
+  const edges = layoutEdges(projection, visible);
 
   for (const node of projection.nodes) {
     if (node.archived || boxes.has(node.id)) continue;
 
-    const predecessor = projection.edges.find(
-      (edge) => edge.to === node.id && boxes.has(edge.from),
-    );
+    const predecessor = edges.find((edge) => edge.to === node.id && boxes.has(edge.from));
     if (predecessor !== undefined) {
       const box = boxes.get(predecessor.from);
       if (box !== undefined) {
@@ -95,7 +92,7 @@ export function seedNodePositions(
       }
     }
 
-    const successor = projection.edges.find((edge) => edge.from === node.id && boxes.has(edge.to));
+    const successor = edges.find((edge) => edge.from === node.id && boxes.has(edge.to));
     if (successor !== undefined) {
       const box = boxes.get(successor.to);
       if (box !== undefined) {

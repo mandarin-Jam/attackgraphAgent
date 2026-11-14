@@ -7,7 +7,6 @@ import type {
   TaskConfigFile,
   TaskRecord,
   UserNodeAddInput,
-  UserNodeUpdateInput,
 } from "@attackgraph/shared";
 
 /** UI-1: typed HTTP client for the local task service. */
@@ -166,18 +165,6 @@ export class AttackgraphApiClient {
     return this.request(
       `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/nodes`,
       { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(input) },
-    );
-  }
-
-  updateUserNode(
-    taskId: string,
-    chain: string,
-    nodeId: string,
-    input: UserNodeUpdateInput,
-  ): Promise<UserNodeResult> {
-    return this.request(
-      `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/nodes/${encodeURIComponent(nodeId)}`,
-      { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify(input) },
     );
   }
 
