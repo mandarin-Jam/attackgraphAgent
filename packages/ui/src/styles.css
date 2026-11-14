@@ -720,19 +720,6 @@ body {
   pointer-events: none;
 }
 
-.flow-handle-connectable {
-  width: 14px;
-  height: 14px;
-  border: 2px solid #0a0b0f;
-  background: #8a7bff;
-  box-shadow: 0 0 0 3px rgba(138, 123, 255, 0.25);
-  cursor: crosshair;
-}
-
-.flow-handle-connectable:hover {
-  background: #b9b0ff;
-}
-
 .canvas-hint {
   margin-left: auto;
   color: var(--muted);
@@ -800,17 +787,6 @@ body {
   outline: none;
 }
 
-.note-editor-refs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.note-editor-hint {
-  color: #9aa0b0;
-  font-size: 10px;
-}
-
 .note-editor-error {
   margin: 0;
   color: #ff6b6b;
@@ -821,11 +797,6 @@ body {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-}
-
-.edge-label-reference {
-  border-color: #514a91;
-  color: #b9b0ff;
 }
 
 .edge-label-binding {

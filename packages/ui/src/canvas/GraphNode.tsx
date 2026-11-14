@@ -44,11 +44,7 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
       }${highlightClass}${dimmedClass}`}
       style={{ borderColor: selected || data.highlighted ? "#ffffff" : "#2a3140" }}
     >
-      <Handle
-        type="target"
-        position={Position.Left}
-        className={data.connectable === true ? "flow-handle-connectable" : "flow-handle-hidden"}
-      />
+      <Handle type="target" position={Position.Left} className="flow-handle-hidden" />
       <header className="graph-node-header" style={{ color }}>
         <span className="graph-node-type-icon" aria-hidden="true">
           {TYPE_ICONS[node.type]}
@@ -96,28 +92,6 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
               onChange={(event) => editing.onChangeLines(event.target.value)}
               onKeyDown={onEditorKeyDown}
             />
-            <div className="note-editor-refs">
-              {editing.refs.length === 0 ? (
-                <span className="note-editor-hint">
-                  点击目标节点，或从右侧圆点拖线，添加/移除引用
-                </span>
-              ) : (
-                editing.refs.map((ref) => (
-                  <button
-                    type="button"
-                    className="ref-chip nodrag nopan"
-                    key={ref}
-                    title={`移除引用 ${ref}`}
-                    onClick={(event) => {
-                      stop(event);
-                      editing.onRemoveRef(ref);
-                    }}
-                  >
-                    × {ref}
-                  </button>
-                ))
-              )}
-            </div>
             {editing.error !== null && <p className="note-editor-error">{editing.error}</p>}
             <div className="note-editor-actions">
               <button
@@ -181,11 +155,10 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
                     type="button"
                     className="ref-chip nodrag nopan"
                     key={ref}
-                    title={isNote ? `定位引用节点 ${ref}` : `打开引用 ${ref}`}
+                    title={`打开引用 ${ref}`}
                     onClick={(event) => {
                       stop(event);
-                      if (isNote) data.onFocusNode?.(ref);
-                      else data.onOpenRef?.(ref);
+                      data.onOpenRef?.(ref);
                     }}
                   >
                     ↗ {ref}
@@ -198,13 +171,7 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
       </div>
 
       <span className="graph-node-id">{node.id}</span>
-      <Handle
-        type="source"
-        position={Position.Right}
-        className={
-          isNote && data.connectable === true ? "flow-handle-connectable" : "flow-handle-hidden"
-        }
-      />
+      <Handle type="source" position={Position.Right} className="flow-handle-hidden" />
     </div>
   );
 }

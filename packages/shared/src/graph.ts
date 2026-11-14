@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   MAX_LINE_LENGTH,
   MAX_LINES,
-  MAX_REFS,
   MAX_TITLE_LENGTH,
   SIGNIFICANCE_KIND_PATTERN,
 } from "./constants.js";
@@ -93,10 +92,6 @@ function refineNodeAdd(
   value: { refs: string[]; type: string; anchor?: string | undefined },
   ctx: z.RefinementCtx,
 ): void {
-  if (value.type === "note") {
-    // Operator notes carry same-chain bindings and references.
-    return;
-  }
   if (value.refs.length > 0 && value.type !== "communication") {
     ctx.addIssue({
       code: "custom",
@@ -104,7 +99,7 @@ function refineNodeAdd(
       message: "refs are only allowed on communication nodes",
     });
   }
-  if (value.anchor !== undefined) {
+  if (value.anchor !== undefined && value.type !== "note") {
     ctx.addIssue({
       code: "custom",
       path: ["anchor"],
@@ -130,14 +125,10 @@ export const StoredNodeAddSchema = z
 
 export type StoredNodeAdd = z.infer<typeof StoredNodeAddSchema>;
 
-/** Same-chain references drawn by the operator; `anchor` is the creation target. */
-export const UserNodeRefsSchema = z.array(NodeIdSchema).max(MAX_REFS);
-
 /** Operator annotations always become `note` nodes bound to one existing node. */
 export const UserNodeAddSchema = z.strictObject({
   anchor: NodeIdSchema,
   lines: LinesSchema.default([]),
-  refs: UserNodeRefsSchema.default([]),
 });
 
 export type UserNodeAdd = z.infer<typeof UserNodeAddSchema>;
@@ -147,10 +138,9 @@ export type UserNodeAddInput = z.input<typeof UserNodeAddSchema>;
 export const UserNodeUpdateSchema = z
   .strictObject({
     lines: LinesSchema.optional(),
-    refs: UserNodeRefsSchema.optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.lines === undefined && value.refs === undefined) {
+    if (value.lines === undefined) {
       ctx.addIssue({
         code: "custom",
         message: "user node update requires at least one field to change",

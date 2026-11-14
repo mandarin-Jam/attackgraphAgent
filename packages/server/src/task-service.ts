@@ -50,10 +50,6 @@ function deriveNoteTitle(lines: readonly string[]): string {
   return first === undefined ? NOTE_FALLBACK_TITLE : first;
 }
 
-function uniqueNodeRefs(refs: readonly string[]): string[] {
-  return [...new Set(refs)];
-}
-
 export interface TaskServiceOptions {
   runsRoot: string;
   now?: () => Date;
@@ -389,8 +385,7 @@ export class TaskService {
     const runtime = await this.runtimeFor(this.getTask(id));
     const { result, value } = await runtime.events.appendWithProjection(chain, (projection) => {
       const nodeId = nextUserNodeId(new Set(projection.nodes.map((node) => node.id)));
-      const refs = uniqueNodeRefs(parsed.data.refs);
-      this.assertNoteTargets(chain, projection, parsed.data.anchor, refs);
+      this.assertNoteTargets(chain, projection, parsed.data.anchor);
       return {
         inputs: [
           {
@@ -401,7 +396,7 @@ export class TaskService {
               status: "ready" as const,
               title: deriveNoteTitle(parsed.data.lines),
               lines: parsed.data.lines,
-              refs,
+              refs: [],
               anchor: parsed.data.anchor,
             },
             agent: "user",
@@ -413,42 +408,14 @@ export class TaskService {
     return this.userNodeResult(runtime, chain, result.revision, value);
   }
 
-  /** Operator notes may bind to and reference only visible nodes in their own chain. */
-  private assertNoteTargets(
-    chain: string,
-    projection: GraphProjection,
-    anchor: string,
-    refs: readonly string[],
-    selfId?: string,
-  ): void {
-    const visible = new Map(
-      projection.nodes.filter((node) => !node.archived).map((node) => [node.id, node]),
-    );
-    if (selfId !== undefined && refs.includes(selfId)) {
-      throw new AttackgraphError("VALIDATION_ERROR", "用户节点不能引用自身", {
-        chain,
-        node: selfId,
-      });
-    }
-    if (refs.includes(anchor)) {
-      throw new AttackgraphError("VALIDATION_ERROR", "绑定节点不能同时作为引用节点", {
-        chain,
-        anchor,
-      });
-    }
-    if (!visible.has(anchor)) {
+  /** Operator notes may bind only to a visible node in their own chain. */
+  private assertNoteTargets(chain: string, projection: GraphProjection, anchor: string): void {
+    const visible = projection.nodes.some((node) => node.id === anchor && !node.archived);
+    if (!visible) {
       throw new AttackgraphError("VALIDATION_ERROR", "绑定节点不存在或已归档", {
         chain,
         anchor,
       });
-    }
-    for (const ref of refs) {
-      if (!visible.has(ref)) {
-        throw new AttackgraphError("VALIDATION_ERROR", "引用节点不存在或已归档", {
-          chain,
-          ref,
-        });
-      }
     }
   }
 
@@ -480,16 +447,11 @@ export class TaskService {
       if (current.archived) {
         throw new AttackgraphError("CONFLICT", "node is archived", { node: nodeId });
       }
-      const refs = parsed.data.refs === undefined ? undefined : uniqueNodeRefs(parsed.data.refs);
-      if (refs !== undefined) {
-        this.assertNoteTargets(chain, projection, current.anchor ?? nodeId, refs, nodeId);
-      }
       const data = {
         id: nodeId,
         ...(parsed.data.lines === undefined
           ? {}
           : { lines: parsed.data.lines, title: deriveNoteTitle(parsed.data.lines) }),
-        ...(refs === undefined ? {} : { refs }),
       };
       return {
         inputs: [{ op: "node.update" as const, data, agent: "user" }],

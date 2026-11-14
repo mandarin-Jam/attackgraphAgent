@@ -110,7 +110,7 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
         ...(event.data.refs === undefined ? {} : { refs: [...event.data.refs] }),
       };
 
-      if (next.type !== "communication" && next.type !== "note") {
+      if (next.type !== "communication") {
         invariant(next.refs.length === 0, "refs are only allowed on communication nodes", {
           id: next.id,
         });

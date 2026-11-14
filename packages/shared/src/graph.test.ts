@@ -64,15 +64,24 @@ describe("operator nodes", () => {
     expect(StoredNodeAddSchema.parse(input).type).toBe("note");
   });
 
-  it("allows bindings and references only on stored note events", () => {
+  it("allows bindings only on stored note events", () => {
     const note = StoredNodeAddSchema.parse({
       type: "note",
       status: "ready",
       title: "人工备注",
       anchor: "N1",
-      refs: ["N2"],
     });
-    expect(note).toMatchObject({ anchor: "N1", refs: ["N2"] });
+    expect(note).toMatchObject({ anchor: "N1", refs: [] });
+
+    expect(
+      StoredNodeAddSchema.safeParse({
+        type: "note",
+        status: "ready",
+        title: "人工备注",
+        anchor: "N1",
+        refs: ["N2"],
+      }).success,
+    ).toBe(false);
 
     expect(
       StoredNodeAddSchema.safeParse({
@@ -84,28 +93,27 @@ describe("operator nodes", () => {
     ).toBe(false);
   });
 
-  it("accepts an anchor with content and same-chain refs only", () => {
+  it("accepts an anchor with content", () => {
     expect(UserNodeAddSchema.parse({ anchor: "N1" })).toEqual({
       anchor: "N1",
       lines: [],
-      refs: [],
     });
-    expect(UserNodeAddSchema.parse({ anchor: "N1", lines: ["检查 /admin"], refs: ["N2"] })).toEqual(
-      { anchor: "N1", lines: ["检查 /admin"], refs: ["N2"] },
-    );
+    expect(UserNodeAddSchema.parse({ anchor: "N1", lines: ["检查 /admin"] })).toEqual({
+      anchor: "N1",
+      lines: ["检查 /admin"],
+    });
     expect(UserNodeAddSchema.safeParse({ lines: ["无绑定"] }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", type: "exploit" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", title: "多余标题" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", status: "success" }).success).toBe(false);
-    expect(UserNodeAddSchema.safeParse({ anchor: "N1", refs: ["other/N1"] }).success).toBe(false);
+    expect(UserNodeAddSchema.safeParse({ anchor: "N1", refs: ["N2"] }).success).toBe(false);
   });
 
   it("requires at least one change when updating an operator node", () => {
     expect(UserNodeUpdateSchema.safeParse({}).success).toBe(false);
     expect(UserNodeUpdateSchema.safeParse({ lines: ["新内容"] }).success).toBe(true);
-    expect(UserNodeUpdateSchema.safeParse({ refs: ["N2"] }).success).toBe(true);
+    expect(UserNodeUpdateSchema.safeParse({ refs: ["N2"] }).success).toBe(false);
     expect(UserNodeUpdateSchema.safeParse({ title: "新标题" }).success).toBe(false);
-    expect(UserNodeUpdateSchema.safeParse({ refs: ["other/N2"] }).success).toBe(false);
   });
 });
 

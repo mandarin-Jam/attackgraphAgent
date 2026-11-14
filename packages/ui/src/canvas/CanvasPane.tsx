@@ -12,9 +12,7 @@ import {
 } from "@attackgraph/shared";
 import {
   Background,
-  type Connection,
   Controls,
-  type IsValidConnection,
   MiniMap,
   type Node,
   ReactFlow,
@@ -28,19 +26,19 @@ import {
   useRef,
   useState,
 } from "react";
+import { BindingEdge } from "./BindingEdge.js";
 import { GraphNodeView } from "./GraphNode.js";
 import {
   buildFlowGraph,
   type CanvasFilters,
   EMPTY_FILTERS,
+  type FlowBindingEdge,
   type FlowEdge,
   type FlowGraph,
   type FlowNode,
-  type FlowReferenceEdge,
   filtersActive,
   type GraphNodeData,
 } from "./model.js";
-import { ReferenceEdge } from "./ReferenceEdge.js";
 import { RoutedEdge } from "./RoutedEdge.js";
 
 /** UI-4: canvas with filters, operator annotations, and inline note editing. */
@@ -51,7 +49,7 @@ export interface CanvasApi {
 }
 
 export const NODE_TYPES_MAP = { graphNode: GraphNodeView };
-export const EDGE_TYPES_MAP = { routedEdge: RoutedEdge, referenceEdge: ReferenceEdge };
+export const EDGE_TYPES_MAP = { routedEdge: RoutedEdge, bindingEdge: BindingEdge };
 
 /** Optional operator-node mutations; omitted for read-only panes. */
 export interface CanvasNodeApi {
@@ -82,7 +80,6 @@ type EditorTarget = { kind: "create"; anchorId: string } | { kind: "edit"; nodeI
 
 interface Draft {
   lines: string;
-  refs: string[];
 }
 
 interface ContextMenuState {
@@ -92,7 +89,7 @@ interface ContextMenuState {
 }
 
 const DRAFT_ID = "__note_draft__";
-const EMPTY_DRAFT: Draft = { lines: "", refs: [] };
+const EMPTY_DRAFT: Draft = { lines: "" };
 const NOTE_CARD_WIDTH = 300;
 const NOTE_CARD_HEIGHT = 220;
 
@@ -190,17 +187,15 @@ export function CanvasPane({
     setEditorError(null);
     const request =
       editor.kind === "create"
-        ? nodeApi
-            .create({ anchor: editor.anchorId, lines, refs: draft.refs })
-            .then(async (result) => {
-              const position = positionNearAnchor(editor.anchorId);
-              if (position !== undefined) {
-                setPositionOverrides((current) => ({ ...current, [result.node.id]: position }));
-                await nodeApi.move(result.node.id, position).catch(() => undefined);
-              }
-              return result;
-            })
-        : nodeApi.update(editor.nodeId, { lines, refs: draft.refs });
+        ? nodeApi.create({ anchor: editor.anchorId, lines }).then(async (result) => {
+            const position = positionNearAnchor(editor.anchorId);
+            if (position !== undefined) {
+              setPositionOverrides((current) => ({ ...current, [result.node.id]: position }));
+              await nodeApi.move(result.node.id, position).catch(() => undefined);
+            }
+            return result;
+          })
+        : nodeApi.update(editor.nodeId, { lines });
     void request
       .then(() => {
         setEditor(null);
@@ -226,36 +221,26 @@ export function CanvasPane({
     (node: GraphNode) => {
       if (nodeApi === undefined || node.type !== "note" || editor !== null) return;
       setEditor({ kind: "edit", nodeId: node.id });
-      setDraft({ lines: node.lines.join("\n"), refs: [...node.refs] });
+      setDraft({ lines: node.lines.join("\n") });
       setEditorError(null);
       setMenu(null);
     },
     [editor, nodeApi],
   );
 
-  const editingSourceId =
-    editor === null ? null : editor.kind === "edit" ? editor.nodeId : DRAFT_ID;
-
   const flow = useMemo(() => {
     if (data === null) return null;
     const base = buildFlowGraph(data.projection, data.layout, filters);
-    const connectable = editor !== null && nodeApi !== undefined;
     const editorData =
       editor === null
         ? undefined
         : {
             lines: draft.lines,
-            refs: draft.refs,
             saving,
             error: editorError,
-            onChangeLines: (lines: string) => setDraft((current) => ({ ...current, lines })),
+            onChangeLines: (lines: string) => setDraft({ lines }),
             onSave: saveDraft,
             onCancel: cancelEditor,
-            onRemoveRef: (ref: string) =>
-              setDraft((current) => ({
-                ...current,
-                refs: current.refs.filter((item) => item !== ref),
-              })),
           };
 
     const nodes: FlowNode[] = base.nodes.map((flowNode) => {
@@ -265,7 +250,6 @@ export function CanvasPane({
       return {
         ...flowNode,
         position: override ?? flowNode.position,
-        connectable,
         data: {
           ...flowNode.data,
           ...(onOpenRef === undefined ? {} : { onOpenRef }),
@@ -275,7 +259,6 @@ export function CanvasPane({
             : {}),
           highlighted,
           dimmed: flowNode.data.dimmed === true && !highlighted,
-          connectable,
           ...(editing && editorData !== undefined ? { editing: editorData } : {}),
         },
       };
@@ -294,7 +277,6 @@ export function CanvasPane({
         height: NOTE_CARD_HEIGHT,
         draggable: false,
         selectable: true,
-        connectable: true,
         data: {
           node: {
             id: DRAFT_ID,
@@ -308,7 +290,6 @@ export function CanvasPane({
             archived: false,
           },
           onFocusNode: focusNode,
-          connectable: true,
           ...(editorData === undefined ? {} : { editing: editorData }),
         },
       };
@@ -317,25 +298,7 @@ export function CanvasPane({
 
     const visibleIds = new Set(nodes.map((item) => item.id));
     const dimmedById = new Map(nodes.map((item) => [item.id, item.data.dimmed === true]));
-    const bindingEdges: FlowReferenceEdge[] = [];
-    const referenceEdges: FlowReferenceEdge[] = [];
-    const addReference = (source: string, target: string, isDraft: boolean): void => {
-      if (source === target || !visibleIds.has(target)) return;
-      referenceEdges.push({
-        id: `reference:${source}->${target}:${isDraft ? "draft" : "saved"}`,
-        type: "referenceEdge",
-        source,
-        target,
-        selectable: true,
-        data: {
-          kind: "reference",
-          noteId: source,
-          targetId: target,
-          draft: isDraft,
-          dimmed: dimmedById.get(source) === true || dimmedById.get(target) === true,
-        },
-      });
-    };
+    const bindingEdges: FlowBindingEdge[] = [];
 
     for (const flowNode of nodes) {
       const graphNode = flowNode.data.node;
@@ -343,14 +306,13 @@ export function CanvasPane({
       if (!visibleIds.has(graphNode.anchor)) continue;
       bindingEdges.push({
         id: `binding:${graphNode.anchor}->${graphNode.id}`,
-        type: "referenceEdge",
+        type: "bindingEdge",
         source: graphNode.anchor,
         target: graphNode.id,
         selectable: false,
         data: {
-          kind: "binding",
           noteId: graphNode.id,
-          targetId: graphNode.anchor,
+          anchorId: graphNode.anchor,
           draft: graphNode.id === DRAFT_ID,
           dimmed:
             dimmedById.get(graphNode.anchor) === true || dimmedById.get(graphNode.id) === true,
@@ -358,20 +320,10 @@ export function CanvasPane({
       });
     }
 
-    for (const flowNode of base.nodes) {
-      const graphNode = flowNode.data.node;
-      if (graphNode.type !== "note") continue;
-      if (editor?.kind === "edit" && editor.nodeId === graphNode.id) continue;
-      for (const ref of graphNode.refs) addReference(graphNode.id, ref, false);
-    }
-    if (editingSourceId !== null) {
-      for (const ref of draft.refs) addReference(editingSourceId, ref, true);
-    }
-
     const next: FlowGraph = {
       ...base,
       nodes,
-      edges: [...base.edges, ...bindingEdges, ...referenceEdges],
+      edges: [...base.edges, ...bindingEdges],
     };
     latestFlowRef.current = next;
     return next;
@@ -389,8 +341,6 @@ export function CanvasPane({
     cancelEditor,
     openEdit,
     focusNode,
-    editingSourceId,
-    nodeApi,
   ]);
 
   useEffect(() => {
@@ -426,34 +376,13 @@ export function CanvasPane({
     setFilters((current) => ({ ...current, type }));
   }, []);
 
-  /** Add or remove a reference while editing by clicking a target node. */
-  const toggleDraftRef = useCallback(
-    (targetId: string) => {
-      if (editor === null || editingSourceId === null) return;
-      const source = latestFlowRef.current?.nodes.find((item) => item.id === editingSourceId);
-      if (targetId === editingSourceId || targetId === DRAFT_ID) return;
-      if (targetId === source?.data.node.anchor) return;
-      setDraft((current) => ({
-        ...current,
-        refs: current.refs.includes(targetId)
-          ? current.refs.filter((item) => item !== targetId)
-          : [...current.refs, targetId],
-      }));
-    },
-    [editor, editingSourceId],
-  );
-
   const handleNodeClick = useCallback(
     (_event: ReactMouseEvent, node: Node) => {
+      if (editor !== null) return;
       const graphNode = (node.data as GraphNodeData | undefined)?.node;
-      if (graphNode === undefined) return;
-      if (editor !== null) {
-        toggleDraftRef(graphNode.id);
-        return;
-      }
-      openEdit(graphNode);
+      if (graphNode !== undefined) openEdit(graphNode);
     },
-    [editor, openEdit, toggleDraftRef],
+    [editor, openEdit],
   );
 
   const handleNodeContextMenu = useCallback(
@@ -477,49 +406,6 @@ export function CanvasPane({
       });
     },
     [nodeApi],
-  );
-
-  const handleConnect = useCallback(
-    (connection: Connection) => {
-      if (editor === null || editingSourceId === null) return;
-      const target = connection.target;
-      if (connection.source !== editingSourceId || target === null) return;
-      if (target === editingSourceId) return;
-      const anchorId = latestFlowRef.current?.nodes.find((item) => item.id === editingSourceId)
-        ?.data.node.anchor;
-      if (target === anchorId) return;
-      setDraft((current) =>
-        current.refs.includes(target) ? current : { ...current, refs: [...current.refs, target] },
-      );
-    },
-    [editingSourceId, editor],
-  );
-
-  const isValidConnection: IsValidConnection<FlowEdge> = useCallback(
-    (connection) => {
-      if (editor === null || editingSourceId === null) return false;
-      const target = connection.target;
-      if (connection.source !== editingSourceId || target === null) return false;
-      if (target === editingSourceId || target === DRAFT_ID) return false;
-      const nodes = latestFlowRef.current?.nodes ?? [];
-      if (!nodes.some((item) => item.id === target)) return false;
-      const anchorId = nodes.find((item) => item.id === editingSourceId)?.data.node.anchor;
-      return target !== anchorId;
-    },
-    [editor, editingSourceId],
-  );
-
-  const handleEdgeClick = useCallback(
-    (_event: ReactMouseEvent, edge: FlowEdge) => {
-      if (editor === null || editingSourceId === null) return;
-      if (edge.type !== "referenceEdge" || edge.data.kind !== "reference") return;
-      if (edge.source !== editingSourceId) return;
-      setDraft((current) => ({
-        ...current,
-        refs: current.refs.filter((item) => item !== edge.target),
-      }));
-    },
-    [editor, editingSourceId],
   );
 
   const menuNode =
@@ -638,11 +524,6 @@ export function CanvasPane({
               onNodeContextMenu={handleNodeContextMenu}
               onNodeDragStop={handleNodeDragStop}
               onPaneClick={() => setMenu(null)}
-              onConnect={handleConnect}
-              isValidConnection={isValidConnection}
-              onEdgeClick={handleEdgeClick}
-              nodesConnectable={editor !== null && nodeApi !== undefined}
-              edgesFocusable={editor !== null}
               deleteKeyCode={null}
               fitView
               fitViewOptions={{ padding: 0.15 }}

@@ -201,7 +201,6 @@ describe("TaskService graph, layout, and SVG", () => {
     const created = await tasks.createUserNode("task-1", "root", {
       anchor: "N1",
       lines: ["检查 /admin"],
-      refs: ["N2"],
     });
     expect(created.node).toMatchObject({
       id: "U1",
@@ -209,13 +208,12 @@ describe("TaskService graph, layout, and SVG", () => {
       status: "ready",
       title: "检查 /admin",
       anchor: "N1",
-      refs: ["N2"],
+      refs: [],
     });
     expect(created.revision).toBe(3);
 
     const updated = await tasks.updateUserNode("task-1", "root", "U1", {
       lines: ["已验证"],
-      refs: ["N2"],
     });
     expect(updated).toMatchObject({
       revision: 4,
@@ -245,16 +243,7 @@ describe("TaskService graph, layout, and SVG", () => {
       tasks.createUserNode("task-1", "root", { anchor: "N1", type: "exploit" }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(
-      tasks.createUserNode("task-1", "root", { anchor: "N1", refs: ["other/N1"] }),
-    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-    await expect(
-      tasks.createUserNode("task-1", "root", { anchor: "N1", refs: ["N9"] }),
-    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-    await expect(
       tasks.createUserNode("task-1", "root", { anchor: "N9", lines: ["无绑定"] }),
-    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-    await expect(
-      tasks.createUserNode("task-1", "root", { anchor: "N1", refs: ["N1"] }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(
       tasks.updateUserNode("task-1", "root", "N1", { lines: ["改名"] }),
@@ -265,11 +254,6 @@ describe("TaskService graph, layout, and SVG", () => {
     await expect(tasks.updateUserNode("task-1", "root", "N1", {})).rejects.toMatchObject({
       code: "VALIDATION_ERROR",
     });
-
-    const note = await tasks.createUserNode("task-1", "root", { anchor: "N1", lines: ["自引用"] });
-    await expect(
-      tasks.updateUserNode("task-1", "root", note.node.id, { refs: [note.node.id] }),
-    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 
   it("persists operator drag positions and overlays them on layout", async () => {

@@ -126,7 +126,7 @@ function operatorProjection(options: { archiveAnchor?: boolean; empty?: boolean 
         status: "ready" as const,
         title: "优先测试 /admin",
         lines: empty ? [] : ["优先测试 /admin", "改用低权限令牌"],
-        refs: ["N2"],
+        refs: [],
         anchor: "N1",
         significance: null,
         archived: false,
@@ -137,22 +137,20 @@ function operatorProjection(options: { archiveAnchor?: boolean; empty?: boolean 
 }
 
 describe("operator notes", () => {
-  it("promotes notes with binding and references into the injected context", () => {
+  it("promotes notes with their binding into the injected context", () => {
     const status = graphStatus(operatorProjection());
     expect(status.operatorNotes).toHaveLength(1);
     expect(status.operatorNotes[0]).toMatchObject({
       id: "U1",
       lines: ["优先测试 /admin", "改用低权限令牌"],
       anchor: { id: "N1" },
-      refs: [{ id: "N2" }],
     });
 
     const text = formatGraphContext(status);
     expect(text).toContain("操作者注释（优先于自动规划）");
     expect(text).toContain("优先测试 /admin");
     expect(text).toContain("绑定节点：N1");
-    expect(text).toContain("引用节点");
-    expect(text).toContain("N2（action/success）");
+    expect(text).not.toContain("引用节点");
   });
 
   it("skips annotations whose bound node is archived or whose content is empty", () => {

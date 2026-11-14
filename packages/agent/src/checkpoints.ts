@@ -55,12 +55,6 @@ export function formatGraphContext(status: GraphStatus, options: ContextOptions 
       noteLines.push(`- ${note.id}`);
       for (const line of note.lines) noteLines.push(`  - ${clip(line, 300)}`);
       noteLines.push(`  绑定节点：${describeNodeRef(note.anchor, maxTitleChars)}`);
-      if (note.refs.length > 0) {
-        noteLines.push("  引用节点：");
-        for (const ref of note.refs) {
-          noteLines.push(`  - ${describeNodeRef(ref, maxTitleChars)}`);
-        }
-      }
     }
     const noteText = noteLines.join("\n");
     lines.push("### 操作者注释（优先于自动规划）");

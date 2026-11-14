@@ -20,13 +20,11 @@ export const EMPTY_FILTERS: CanvasFilters = { search: "", status: "all", type: "
 /** Draft/inline editor state attached to a note flow node. */
 export interface NoteEditorData {
   lines: string;
-  refs: string[];
   saving: boolean;
   error: string | null;
   onChangeLines: (value: string) => void;
   onSave: () => void;
   onCancel: () => void;
-  onRemoveRef: (ref: string) => void;
 }
 
 export interface GraphNodeData extends Record<string, unknown> {
@@ -39,8 +37,6 @@ export interface GraphNodeData extends Record<string, unknown> {
   dimmed?: boolean;
   /** Inline note editing; only present for the active note. */
   editing?: NoteEditorData;
-  /** Operators may drop reference lines while editing. */
-  connectable?: boolean;
 }
 
 export interface RoutedEdgeData extends Record<string, unknown> {
@@ -49,11 +45,9 @@ export interface RoutedEdgeData extends Record<string, unknown> {
   dimmed?: boolean;
 }
 
-export interface ReferenceEdgeData extends Record<string, unknown> {
-  /** `binding` links a note to its anchor; `reference` is operator-drawn. */
-  kind: "binding" | "reference";
+export interface BindingEdgeData extends Record<string, unknown> {
   noteId: string;
-  targetId: string;
+  anchorId: string;
   draft: boolean;
   dimmed?: boolean;
 }
@@ -67,8 +61,6 @@ export interface FlowNode {
   /** Operator annotations may be dragged; Agent nodes stay read-only. */
   draggable: boolean;
   selectable: boolean;
-  /** Only note nodes (and the active editor) participate in connections. */
-  connectable?: boolean;
   data: GraphNodeData;
 }
 
@@ -81,17 +73,17 @@ export interface FlowRoutedEdge {
   data: RoutedEdgeData;
 }
 
-export interface FlowReferenceEdge {
+/** Solid line linking a note to its immutable anchor. */
+export interface FlowBindingEdge {
   id: string;
-  type: "referenceEdge";
+  type: "bindingEdge";
   source: string;
   target: string;
-  /** Operator-drawn references can be clicked; binding lines cannot. */
-  selectable: boolean;
-  data: ReferenceEdgeData;
+  selectable: false;
+  data: BindingEdgeData;
 }
 
-export type FlowEdge = FlowRoutedEdge | FlowReferenceEdge;
+export type FlowEdge = FlowRoutedEdge | FlowBindingEdge;
 
 export interface FlowGraph {
   nodes: FlowNode[];
@@ -154,7 +146,6 @@ export function buildFlowGraph(
         height: box.height,
         draggable: node.type === "note",
         selectable: true,
-        connectable: node.type === "note",
         data: { node, dimmed: active && !matchedIds.has(node.id) },
       };
     }),

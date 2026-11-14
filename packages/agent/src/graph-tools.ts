@@ -102,7 +102,6 @@ export interface OperatorNoteContext {
   id: string;
   lines: string[];
   anchor: NodeRef;
-  refs: NodeRef[];
 }
 
 export interface GraphStatus {
@@ -161,15 +160,10 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
     if (node.type !== "note" || node.lines.length === 0) continue;
     const anchor = node.anchor === undefined ? undefined : visibleById.get(node.anchor);
     if (anchor === undefined) continue;
-    const noteRefs = node.refs
-      .map((ref) => visibleById.get(ref))
-      .filter((ref): ref is GraphProjection["nodes"][number] => ref !== undefined)
-      .map(toNodeRef);
     operatorNotes.push({
       id: node.id,
       lines: [...node.lines],
       anchor: toNodeRef(anchor),
-      refs: noteRefs,
     });
   }
 
