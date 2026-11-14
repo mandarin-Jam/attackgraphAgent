@@ -107,6 +107,13 @@ export interface TaskPromptOptions {
   taskName: string;
   targets: readonly string[];
   capabilities?: TaskCapabilities;
+  /** Task-specific context such as credentials or a session token. */
+  description?: string;
+}
+
+function descriptionSection(description: string | undefined): string {
+  if (description === undefined || description.trim().length === 0) return "";
+  return `\n## 任务说明\n${description.trim()}\n`;
 }
 
 function capabilityLines(capabilities: TaskCapabilities): string[] {
@@ -162,7 +169,7 @@ export function buildTaskStartPrompt(options: TaskPromptOptions): string {
   return `开始执行任务「${options.taskName}」。
 目标：
 ${targets}
-
+${descriptionSection(options.description)}
 ## 可用动作
 ${capabilityLines(capabilities).join("\n")}
 
@@ -178,7 +185,7 @@ export function buildTaskResumePrompt(options: TaskPromptOptions): string {
   return `继续执行任务「${options.taskName}」。
 
 沙箱容器、后台进程和浏览器页面在暂停/重启后不会保留；图、报告与 flags.json 会保留。先调用 graph_status 读取已完成、未完成与已有总结，再按需重建会话，不要重复已记录的步骤。
-
+${descriptionSection(options.description)}
 ## 可用动作
 ${capabilityLines(capabilities).join("\n")}
 

@@ -93,6 +93,17 @@ describe("buildTaskStartPrompt", () => {
     expect(prompt).toContain("graph_summary");
   });
 
+  it("includes task-specific context in both prompts", () => {
+    const withDescription = {
+      ...taskPrompt,
+      description: "会话令牌：LEVIT2.example",
+    };
+    expect(buildTaskStartPrompt(withDescription)).toContain("## 任务说明");
+    expect(buildTaskStartPrompt(withDescription)).toContain("LEVIT2.example");
+    expect(buildTaskResumePrompt(withDescription)).toContain("LEVIT2.example");
+    expect(buildTaskStartPrompt(taskPrompt)).not.toContain("## 任务说明");
+  });
+
   it("resume prompt warns that processes and pages are recreated", () => {
     const prompt = buildTaskResumePrompt(taskPrompt);
     expect(prompt).toContain("不会保留");

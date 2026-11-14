@@ -105,10 +105,15 @@ export interface AgentTaskExecutorOptions {
   limits?: GlobalLimits;
 }
 
-function taskPromptOptions(task: TaskRecord, shell: TaskShellSession | undefined) {
+function taskPromptOptions(
+  task: TaskRecord,
+  shell: TaskShellSession | undefined,
+  description: string | undefined,
+) {
   return {
     taskName: task.name,
     targets: task.targets,
+    ...(description === undefined ? {} : { description }),
     capabilities: {
       http: true,
       shell: shell !== undefined,
@@ -514,8 +519,8 @@ export class AgentTaskExecutor implements TaskExecutor {
       budget,
       prompt:
         request.resume === true
-          ? buildTaskResumePrompt(taskPromptOptions(task, shell))
-          : buildTaskStartPrompt(taskPromptOptions(task, shell)),
+          ? buildTaskResumePrompt(taskPromptOptions(task, shell, spec?.description))
+          : buildTaskStartPrompt(taskPromptOptions(task, shell, spec?.description)),
       control,
       projection: projectFor(rootStore),
     });

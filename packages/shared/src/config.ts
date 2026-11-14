@@ -45,6 +45,8 @@ export const TaskSpecSchema = z.strictObject({
   targets: z.array(z.string().min(1)).min(1),
   mode: TaskModeSchema,
   model: z.string().min(1).max(200),
+  /** Free-form task context (credentials, hints, token) shown to the agent. */
+  description: z.string().max(4000).optional(),
   budget: BudgetSchema.optional(),
   concurrency: ConcurrencySchema.optional(),
   sandbox: SandboxConfigSchema.optional(),

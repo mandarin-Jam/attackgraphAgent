@@ -49,6 +49,7 @@ export interface TaskOverrides {
   targets?: string[];
   mode?: TaskMode;
   model?: string;
+  description?: string;
   budget?: Partial<Budget>;
   concurrency?: Partial<Concurrency>;
   sandbox?: SandboxConfig;
@@ -77,12 +78,14 @@ export function mergeTaskSpec(input: MergeInput = {}): TaskSpec {
   const profile = input.profile;
 
   const sandbox = cli.sandbox ?? file?.sandbox;
+  const description = cli.description ?? file?.description;
 
   const spec: TaskSpec = {
     name: pick(cli.name, file?.name, ""),
     targets: pick(cli.targets, file?.targets === undefined ? undefined : [...file.targets], []),
     mode: pick<TaskMode>(cli.mode, file?.mode, "single"),
     model: pick(cli.model, file?.model, ""),
+    ...(description === undefined || description.length === 0 ? {} : { description }),
     budget: {
       max_usd: pick(
         cli.budget?.max_usd,
