@@ -11,6 +11,10 @@ import {
   writeOpenChains,
 } from "./TaskDetail.js";
 
+vi.mock("../canvas/CanvasPane.js", () => ({
+  CanvasPane: ({ chain }: { chain: string }) => <div data-testid="canvas-pane">{chain}</div>,
+}));
+
 const TASK_ID = "t-1";
 
 function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
@@ -46,8 +50,23 @@ function chain(overrides: Partial<ChainSummary> = {}): ChainSummary {
 function fakeApi(chains: ChainSummary[]): TaskDetailApi {
   return {
     chains: vi.fn(async () => chains),
-    svgUrl: (taskId: string, name: string, revision?: number) =>
-      `/svg/${taskId}/${name}?rev=${revision ?? 0}`,
+    graph: vi.fn(async () => ({
+      chain: "root",
+      title: "",
+      agent: "",
+      nodes: [],
+      edges: [],
+      revision: 0,
+    })),
+    layout: vi.fn(async () => ({
+      chain: "root",
+      revision: 0,
+      fingerprint: "",
+      width: 0,
+      height: 0,
+      nodes: [],
+      edges: [],
+    })),
   };
 }
 
@@ -112,10 +131,9 @@ describe("TaskDetail", () => {
       "true",
     );
     expect(screen.getAllByRole("article")).toHaveLength(2);
-    const images = screen.getAllByRole("img") as HTMLImageElement[];
-    expect(images.map((image) => image.getAttribute("src"))).toEqual([
-      `/svg/${TASK_ID}/root?rev=3`,
-      `/svg/${TASK_ID}/sub-1?rev=7`,
+    expect(screen.getAllByTestId("canvas-pane").map((pane) => pane.textContent)).toEqual([
+      "root",
+      "sub-1",
     ]);
 
     expect(readOpenChains(localStorage, TASK_ID)).toEqual(["root", "sub-1"]);
@@ -132,10 +150,10 @@ describe("TaskDetail", () => {
       />,
     );
 
-    expect(await screen.findByRole("img")).toHaveProperty("alt", "主画布 画布快照");
+    expect(await screen.findByTestId("canvas-pane")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "关闭画布 主画布" }));
 
-    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByTestId("canvas-pane")).toBeNull();
     expect(readOpenChains(localStorage, TASK_ID)).toEqual([]);
   });
 
@@ -150,7 +168,7 @@ describe("TaskDetail", () => {
       />,
     );
 
-    await screen.findByRole("img");
+    await screen.findAllByTestId("canvas-pane");
     expect(readOpenChains(localStorage, TASK_ID)).toEqual(["root"]);
     expect(screen.getAllByRole("article")).toHaveLength(1);
   });

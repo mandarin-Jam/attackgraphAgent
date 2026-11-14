@@ -10,6 +10,9 @@ export default defineConfig({
       "@attackgraph/shared": pkgEntry("shared"),
       "@attackgraph/core": pkgEntry("core"),
       "@attackgraph/layout": pkgEntry("layout"),
+      "@attackgraph/layout/theme": fileURLToPath(
+        new URL("packages/layout/src/theme.ts", import.meta.url),
+      ),
       "@attackgraph/reports": pkgEntry("reports"),
       "@attackgraph/sandbox": pkgEntry("sandbox"),
       "@attackgraph/agent": pkgEntry("agent"),

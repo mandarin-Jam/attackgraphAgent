@@ -1,13 +1,13 @@
 import type { ChainSummary } from "@attackgraph/core";
 import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { type CanvasApi, CanvasPane } from "../canvas/CanvasPane.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 
 /** UI-3: task detail with a chain list and persisted multi-canvas panes. */
 
-export interface TaskDetailApi {
+export interface TaskDetailApi extends CanvasApi {
   chains(taskId: string): Promise<ChainSummary[]>;
-  svgUrl(taskId: string, chain: string, revision?: number): string;
 }
 
 export const OPEN_CHAINS_STORAGE_PREFIX = "attackgraph:open-chains:";
@@ -203,13 +203,12 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
                       关闭
                     </button>
                   </header>
-                  <div className="canvas-pane-body">
-                    <img
-                      src={client.svgUrl(task.id, chain.chain, chain.revision)}
-                      alt={`${chain.title || chain.chain} 画布快照`}
-                      loading="lazy"
-                    />
-                  </div>
+                  <CanvasPane
+                    taskId={task.id}
+                    chain={chain.chain}
+                    revision={chain.revision}
+                    client={client}
+                  />
                 </article>
               ))}
             </div>

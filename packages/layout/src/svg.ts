@@ -1,10 +1,4 @@
-import type {
-  GraphEdge,
-  GraphNode,
-  GraphProjection,
-  NodeStatus,
-  NodeType,
-} from "@attackgraph/shared";
+import type { GraphEdge, GraphNode, GraphProjection, NodeStatus } from "@attackgraph/shared";
 import {
   BODY_LINE_HEIGHT,
   BODY_PADDING_Y,
@@ -15,38 +9,10 @@ import {
   REF_CHIP_HEIGHT,
   TITLE_LINE_HEIGHT,
 } from "./measure.js";
+import { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "./theme.js";
 import type { LayoutNodeBox, LayoutPoint, LayoutResult } from "./types.js";
 
-export const STATUS_COLORS: Readonly<Record<NodeStatus, string>> = Object.freeze({
-  success: "#39ff14",
-  fail: "#ff4040",
-  partial: "#ffd60a",
-  running: "#4da3ff",
-  ready: "#9aa0b0",
-  abandoned: "#555566",
-});
-
-export const STATUS_LABELS: Readonly<Record<NodeStatus, string>> = Object.freeze({
-  success: "SUCCESS",
-  fail: "FAIL",
-  partial: "PARTIAL",
-  running: "RUNNING",
-  ready: "READY",
-  abandoned: "ABANDONED",
-});
-
-export const TYPE_ICONS: Readonly<Record<NodeType, string>> = Object.freeze({
-  observation: "◉",
-  indicator: "◇",
-  asset: "▤",
-  action: "▶",
-  exploit: "⚡",
-  vulnerability: "⚠",
-  goal: "◎",
-  milestone: "★",
-  report: "▣",
-  communication: "⇄",
-});
+export { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "./theme.js";
 
 const BACKGROUND = "#0a0b0f";
 const NODE_FILL = "#10141c";
