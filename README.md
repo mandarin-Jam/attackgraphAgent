@@ -28,6 +28,7 @@ flowchart TB
     GRAPH["图工具 / 报告工具<br/>graph_add / report_*"]
     CONTROL["Agent 控制工具<br/>create_agent / load_skill"]
     SESSION["动作工具会话<br/>TaskHttpSession / TaskShellSession<br/>Cookie / 重定向 / ScopeGuard / 审计"]
+    MANAGER["SandboxManager<br/>镜像检查 / 缺失自动拉取 / 预检"]
     PROXY["Egress Proxy<br/>HTTP / CONNECT / SOCKS5<br/>任务 token + 目标 allowlist"]
 
     subgraph RUN["runs/&lt;task-id&gt;/"]
@@ -36,16 +37,19 @@ flowchart TB
       AUDIT["audit.jsonl / http.jsonl"]
       REPORTS["报告产物"]
       WS["workspace/"]
+      CFG[".attackgraph/tools.json<br/>操作者写入"]
     end
   end
+
+  IMG["工具集镜像<br/>node + helper + 镜像内 tools.json<br/>内置 stdio MCP 服务器"]
 
   subgraph BOX["Docker 沙箱容器（每任务，固定 /workspace）"]
     direction TB
     TOOLS["动作工具执行面（Docker exec）<br/>run_command / read_file / write_file<br/>exec_command / read_output / write_stdin / stop_process<br/>port_scan / tcp_request"]
     HTTPH["http-client.mjs<br/>容器内 Node helper"]
     NETH["net-client.mjs<br/>SOCKS5 connect / scan / 原始 TCP"]
-    BROKER["Tool Broker<br/>manifest / typed JSON 调用<br/>镜像自带工具"]
-    MCP["MCP 桥接<br/>容器内 stdio MCP 服务器<br/>tools/list · tools/call"]
+    BROKER["Tool Broker<br/>启动时读取 manifest<br/>typed JSON 调用 / 审计"]
+    MCP["MCP 服务器（镜像自带）<br/>stdio JSON-RPC<br/>tools/list · tools/call"]
     WORK["/workspace<br/>WORKDIR 固定"]
     LIMITS["CapDrop ALL · no-new-privileges<br/>--internal 网络（仅代理可达）<br/>CPU / Memory / PIDs / 配额"]
   end
@@ -58,23 +62,29 @@ flowchart TB
   SESSION -->|"Docker exec"| TOOLS
   SESSION -->|"Docker exec + 请求 JSON"| HTTPH
   SESSION -->|"Docker exec + 请求 JSON"| NETH
-  SESSION -->|"Docker exec：manifest / tool call"| BROKER
-  BROKER -->|"执行镜像声明的工具命令"| TOOLS
+  SESSION -->|"Docker exec：manifest / tool call / mcp-call"| BROKER
+  BROKER -->|"执行声明的工具命令"| TOOLS
+  BROKER -->|"stdio JSON-RPC"| MCP
   HTTPH -->|"HTTP / CONNECT + 代理认证"| PROXY
   NETH -->|"SOCKS5 + 认证"| PROXY
+  MCP -.->|"代理感知客户端（如有出网）"| PROXY
   PROXY -->|"allowlist 通过后转发"| TARGET["授权目标"]
   API --> STATE
   SESSION --> AUDIT
   API --> REPORTS
 
-  TOOLS --> WORK
+  CFG -->|"只读 bind mount<br/>/opt/attackgraph/tools.json"| BROKER
+  IMG -.->|"镜像内同名文件（无挂载时）"| BROKER
   WS <-->|"bind mount rw"| WORK
+  TOOLS --> WORK
   LIMITS --- TOOLS
-
-  BROKER -->|"MCP tools/list + tools/call"| MCP
+  MANAGER -.->|"inspect / pull / create"| IMG
+  MANAGER -.->|"创建并预检"| BOX
 ```
 
 当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与审计文件不入容器。动作工具由宿主编排、在容器内执行；容器只接入每任务创建的 `--internal` 网络，`http_request`、`port_scan`、`tcp_request` 的网络 I/O 均由容器内 helper 发起，只能经宿主侧带任务 token 的出口代理访问目标。HTTP(S) 走代理请求/CONNECT，非 HTTP 协议走 SOCKS5；代理按任务 allowlist 校验目标主机（可选端口 allowlist），通过后才转发。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `node`、helper 挂载与 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区、出口网络或代理凭据。
+
+Tool Broker 与 MCP 的配置属于信任边界：`tools.json` 只能来自镜像（`/opt/attackgraph/tools.json`）或操作者在 `runs/<task-id>/.attackgraph/tools.json` 放置的覆盖文件，后者以只读 bind mount 挂载；Agent 既不在配置的读写路径内，也无法通过 `write_file` 修改只读挂载。容器返回的 manifest 仍会在宿主侧严格校验，工具名冲突、引用未声明服务器或初始化失败都会让任务启动失败。
 
 ## 包结构
 
