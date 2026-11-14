@@ -1,0 +1,86 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ApiClient } from "./client.js";
+import { describeServeError, runServe, type ServeIo, startServe } from "./serve.js";
+
+let dir: string;
+let running: Array<{ close: () => Promise<void> }>;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "attackgraph-cli-serve-"));
+  running = [];
+});
+
+afterEach(async () => {
+  for (const server of running) await server.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+function serveOptions() {
+  return {
+    port: 0,
+    runsDir: join(dir, "runs"),
+    globalConfigPath: join(dir, "missing-config.yaml"),
+  };
+}
+
+describe("startServe", () => {
+  it("starts the control plane and answers the health check", async () => {
+    const server = await startServe(serveOptions());
+    running.push(server);
+
+    const response = await fetch(`${server.url}/api/health`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "ok" });
+    expect(server.runsDir).toBe(join(dir, "runs"));
+  });
+
+  it("creates tasks through the local API", async () => {
+    const server = await startServe(serveOptions());
+    running.push(server);
+
+    const record = await new ApiClient(server.url).createTask({
+      version: 1,
+      task: {
+        name: "example",
+        targets: ["https://example.com"],
+        mode: "single",
+        model: "provider/model",
+      },
+    });
+    expect(record.status).toBe("pending");
+    expect(server.service.listTasks().map((task) => task.id)).toEqual([record.id]);
+  });
+
+  it("reports a port that is already in use", async () => {
+    const first = await startServe(serveOptions());
+    running.push(first);
+    const port = Number(new URL(first.url).port);
+
+    const error = await startServe({ ...serveOptions(), port }).catch((caught: unknown) => caught);
+    expect(describeServeError(error, "127.0.0.1", port)).toContain("已被占用");
+  });
+
+  it("explains permission errors", () => {
+    const error = Object.assign(new Error("denied"), { code: "EACCES" });
+    expect(describeServeError(error, "127.0.0.1", 80)).toContain("没有权限");
+  });
+});
+
+describe("runServe", () => {
+  it("logs readiness/farewell and shuts down on a signal", async () => {
+    const lines: string[] = [];
+    const io: ServeIo = {
+      out: (line) => lines.push(line),
+      err: (line) => lines.push(line),
+      waitForSignal: async () => "SIGINT",
+    };
+
+    const code = await runServe(serveOptions(), io);
+    expect(code).toBe(0);
+    expect(lines.some((line) => line.includes("服务已就绪"))).toBe(true);
+    expect(lines.some((line) => line.includes("服务已停止"))).toBe(true);
+  });
+});

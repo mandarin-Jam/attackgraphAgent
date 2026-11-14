@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-const [, , command] = process.argv;
+import { runCli } from "./cli.js";
 
-console.error(`attackgraph: "${command ?? ""}" is not implemented yet (see IMPLEMENTATION.md)`);
-process.exitCode = 1;
+process.exitCode = await runCli(process.argv.slice(2));
