@@ -7,6 +7,7 @@ import type {
   SandboxInspect,
 } from "./docker.js";
 import { type CreateSandboxOptions, MANAGED_LABEL, SandboxManager, TASK_LABEL } from "./manager.js";
+import { QuotaManager } from "./quota.js";
 import { parseCpu, parseMemory } from "./resources.js";
 
 function notFound(): Error & { statusCode: number } {
@@ -379,5 +380,68 @@ describe("SandboxManager cleanup", () => {
     const removed = await manager.cleanupTask("task-1");
 
     expect(removed).toEqual([second.id]);
+  });
+});
+
+describe("SandboxManager quota integration", () => {
+  function quotaSetup() {
+    const docker = new FakeDocker();
+    const quota = new QuotaManager({
+      max_concurrent_tasks: 2,
+      max_total_agents: 4,
+      max_total_sandboxes: 2,
+    });
+    const manager = new SandboxManager({
+      docker,
+      defaultImage: "image:1",
+      quota,
+      taskMaxSandboxes: 1,
+    });
+    return { docker, quota, manager };
+  }
+
+  it("admits containers up to the task and global limits", async () => {
+    const { manager } = quotaSetup();
+    await manager.create({ taskId: "task-1" });
+
+    await expect(manager.create({ taskId: "task-1" })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+
+    await manager.create({ taskId: "task-2" });
+    await expect(manager.create({ taskId: "task-3" })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+  });
+
+  it("releases the quota lease when the container is destroyed", async () => {
+    const { quota, manager } = quotaSetup();
+    const sandbox = await manager.create({ taskId: "task-1" });
+    expect(quota.activeSandboxes()).toBe(1);
+
+    await manager.destroy(sandbox.id);
+
+    expect(quota.activeSandboxes()).toBe(0);
+    await expect(manager.create({ taskId: "task-1" })).resolves.toBeDefined();
+  });
+
+  it("releases the lease when Docker creation fails", async () => {
+    const { docker, quota, manager } = quotaSetup();
+    docker.createError = new Error("image missing");
+
+    await expect(manager.create({ taskId: "task-1" })).rejects.toMatchObject({
+      code: "SANDBOX_ERROR",
+    });
+    expect(quota.activeSandboxes()).toBe(0);
+  });
+
+  it("releases leases on close and cleanup", async () => {
+    const { quota, manager } = quotaSetup();
+    await manager.create({ taskId: "task-1" });
+    await manager.create({ taskId: "task-2" });
+
+    await manager.close();
+
+    expect(quota.activeSandboxes()).toBe(0);
   });
 });

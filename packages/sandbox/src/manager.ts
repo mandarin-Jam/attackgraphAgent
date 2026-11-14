@@ -8,6 +8,7 @@ import {
   type SandboxContainerInfo,
   type SandboxInspect,
 } from "./docker.js";
+import type { QuotaLease, QuotaManager } from "./quota.js";
 import { type ResourceSpec, resolveResources } from "./resources.js";
 
 export const MANAGED_LABEL = "attackgraph.managed";
@@ -35,6 +36,8 @@ export interface CreateSandboxOptions {
   labels?: Record<string, string>;
   command?: readonly string[];
   workingDir?: string;
+  /** Per-task sandbox cap; overrides the manager default. */
+  taskMaxSandboxes?: number;
 }
 
 export interface SandboxManagerOptions {
@@ -47,6 +50,10 @@ export interface SandboxManagerOptions {
   timeoutMs?: number;
   randomSuffix?: () => string;
   now?: () => Date;
+  /** SBX-5 admission control; when set, create/destroy manage leases. */
+  quota?: QuotaManager;
+  /** Default per-task sandbox cap used with `quota` (default 4). */
+  taskMaxSandboxes?: number;
 }
 
 export const DEFAULT_PIDS_LIMIT = 512;
@@ -96,7 +103,10 @@ export class SandboxManager {
   private readonly timeoutMs: number;
   private readonly randomSuffix: () => string;
   private readonly now: () => Date;
+  private readonly quota: QuotaManager | undefined;
+  private readonly taskMaxSandboxes: number;
   private readonly sandboxes = new Map<string, Sandbox>();
+  private readonly leases = new Map<string, QuotaLease>();
 
   constructor(options: SandboxManagerOptions) {
     this.docker = options.docker;
@@ -107,6 +117,8 @@ export class SandboxManager {
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.randomSuffix = options.randomSuffix ?? (() => randomBytes(4).toString("hex"));
     this.now = options.now ?? (() => new Date());
+    this.quota = options.quota;
+    this.taskMaxSandboxes = options.taskMaxSandboxes ?? 4;
   }
 
   /** Verify the Docker daemon is reachable before a task starts. */
@@ -138,6 +150,10 @@ export class SandboxManager {
       ...options.labels,
     };
     const env = Object.entries(options.env ?? {}).map(([key, value]) => `${key}=${value}`);
+    const lease = this.quota?.acquireSandbox(taskId, {
+      taskMaxSandboxes: options.taskMaxSandboxes ?? this.taskMaxSandboxes,
+      ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
+    });
 
     let container: { id: string };
     try {
@@ -165,6 +181,7 @@ export class SandboxManager {
         "创建容器",
       );
     } catch (error) {
+      lease?.release();
       throw describeDockerFailure("创建容器", error);
     }
 
@@ -177,6 +194,7 @@ export class SandboxManager {
       createdAt: this.now().toISOString(),
     };
     this.sandboxes.set(sandbox.id, sandbox);
+    if (lease !== undefined) this.leases.set(sandbox.id, lease);
     return sandbox;
   }
 
@@ -207,6 +225,7 @@ export class SandboxManager {
       inspect = await this.withTimeout(container.inspect(), "检查容器");
     } catch (error) {
       if (dockerStatusCode(error) === 404) {
+        this.releaseLease(id);
         this.sandboxes.delete(id);
         return;
       }
@@ -219,6 +238,7 @@ export class SandboxManager {
     } catch (error) {
       if (dockerStatusCode(error) !== 404) throw describeDockerFailure("删除容器", error);
     }
+    this.releaseLease(id);
     this.sandboxes.delete(id);
   }
 
@@ -278,6 +298,11 @@ export class SandboxManager {
       }
     }
     return removed;
+  }
+
+  private releaseLease(id: string): void {
+    this.leases.get(id)?.release();
+    this.leases.delete(id);
   }
 
   private generateName(taskId: string, agentId?: string): string {
