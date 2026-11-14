@@ -1,0 +1,153 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "AttackGraph",
+          "version": "0.0.0",
+          "rules": [
+            {
+              "id": "CWE-89",
+              "name": "sql-injection-login",
+              "shortDescription": {
+                "text": "登录接口 SQL 注入"
+              },
+              "fullDescription": {
+                "text": "攻击者可绕过认证并读取任意数据库记录，导致用户凭据与订单数据泄露。"
+              },
+              "helpUri": "https://cwe.mitre.org/data/definitions/89.html",
+              "properties": {
+                "tags": [
+                  "security",
+                  "critical"
+                ],
+                "severity": "critical",
+                "security-severity": "9.1"
+              }
+            },
+            {
+              "id": "CWE-79",
+              "name": "reflected-xss-search",
+              "shortDescription": {
+                "text": "搜索页反射型 XSS"
+              },
+              "fullDescription": {
+                "text": "攻击者可构造链接窃取用户会话，导致账户被接管。"
+              },
+              "helpUri": "https://cwe.mitre.org/data/definitions/79.html",
+              "properties": {
+                "tags": [
+                  "security",
+                  "medium"
+                ],
+                "severity": "medium",
+                "security-severity": "6.1"
+              }
+            },
+            {
+              "id": "CWE-693",
+              "name": "missing-security-headers",
+              "shortDescription": {
+                "text": "缺少安全响应头"
+              },
+              "fullDescription": {
+                "text": "浏览器侧纵深防御能力不足，其他漏洞的成功率与影响面会上升。"
+              },
+              "helpUri": "https://cwe.mitre.org/data/definitions/693.html",
+              "properties": {
+                "tags": [
+                  "security",
+                  "info"
+                ],
+                "severity": "info",
+                "security-severity": "0.0"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "CWE-89",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "登录接口 SQL 注入：攻击者可绕过认证并读取任意数据库记录，导致用户凭据与订单数据泄露。"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/auth/login.ts"
+                },
+                "region": {
+                  "startLine": 42,
+                  "endLine": 48,
+                  "snippet": {
+                    "text": "const sql = `SELECT * FROM users WHERE name = '${username}'`;"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "attackgraphV1": "sql-injection-login"
+          },
+          "properties": {
+            "severity": "critical",
+            "confidence": 0.95,
+            "security-severity": "9.1",
+            "target": "https://api.example.com",
+            "endpoint": "/login",
+            "method": "POST",
+            "cve": "CVE-2024-12345",
+            "cwe": "CWE-89",
+            "fix_effort": "low"
+          }
+        },
+        {
+          "ruleId": "CWE-79",
+          "ruleIndex": 1,
+          "level": "warning",
+          "message": {
+            "text": "搜索页反射型 XSS：攻击者可构造链接窃取用户会话，导致账户被接管。"
+          },
+          "partialFingerprints": {
+            "attackgraphV1": "reflected-xss-search"
+          },
+          "properties": {
+            "severity": "medium",
+            "confidence": 0.8,
+            "security-severity": "6.1",
+            "target": "https://shop.example.com",
+            "endpoint": "/search",
+            "method": "GET",
+            "cwe": "CWE-79",
+            "fix_effort": "medium"
+          }
+        },
+        {
+          "ruleId": "CWE-693",
+          "ruleIndex": 2,
+          "level": "note",
+          "message": {
+            "text": "缺少安全响应头：浏览器侧纵深防御能力不足，其他漏洞的成功率与影响面会上升。"
+          },
+          "partialFingerprints": {
+            "attackgraphV1": "missing-security-headers"
+          },
+          "properties": {
+            "severity": "info",
+            "confidence": 0.99,
+            "security-severity": "0.0",
+            "target": "https://shop.example.com",
+            "cwe": "CWE-693",
+            "fix_effort": "trivial"
+          }
+        }
+      ]
+    }
+  ]
+}

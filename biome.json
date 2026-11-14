@@ -4,6 +4,7 @@
     "includes": [
       "**",
       "!**/node_modules",
+      "!**/__fixtures__",
       "!**/dist",
       "!**/coverage",
       "!**/runs",

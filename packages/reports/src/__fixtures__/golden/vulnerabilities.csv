@@ -1,0 +1,4 @@
+id,title,severity,confidence,cvss_score,target,method,endpoint,cwe,cve,fix_effort,created_at
+sql-injection-login,登录接口 SQL 注入,critical,0.95,9.1,https://api.example.com,POST,/login,CWE-89,CVE-2024-12345,low,2026-11-11T09:30:00.000Z
+reflected-xss-search,搜索页反射型 XSS,medium,0.8,6.1,https://shop.example.com,GET,/search,CWE-79,,medium,2026-11-11T11:00:00.000Z
+missing-security-headers,缺少安全响应头,info,0.99,0.0,https://shop.example.com,,,CWE-693,,trivial,2026-11-12T15:00:00.000Z

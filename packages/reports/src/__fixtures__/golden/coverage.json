@@ -1,0 +1,27 @@
+{
+  "task_id": "golden-task",
+  "generated_at": "2026-11-14T00:00:00.000Z",
+  "entries": [
+    {
+      "surface": "认证与会话",
+      "status": "tested",
+      "notes": "登录、登出、会话固定已覆盖",
+      "needs_follow_up": false,
+      "findings": 1
+    },
+    {
+      "surface": "文件上传",
+      "status": "partial",
+      "notes": "仅验证图片类型",
+      "needs_follow_up": true,
+      "findings": 0
+    },
+    {
+      "surface": "支付流程",
+      "status": "not_tested",
+      "notes": "测试环境未开通支付",
+      "needs_follow_up": true,
+      "findings": 0
+    }
+  ]
+}

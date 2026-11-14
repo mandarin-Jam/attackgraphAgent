@@ -134,7 +134,7 @@ function generateExecutiveSummary(context: TaskSummaryContext): string {
   }
 
   paragraphs.push(
-    `本次安全评估覆盖 ${targets}。共确认 ${reports.length} 个安全漏洞，其中 ${severityPhrase(counts)}。`,
+    `本次安全评估覆盖 ${targets}。共确认 ${reports.length} 个安全漏洞，其中${severityPhrase(counts)}。`,
   );
 
   const key = reports.filter(
@@ -196,7 +196,7 @@ function generateTechnicalAnalysis(context: TaskSummaryContext): string {
         .join("，");
       const details = [
         identifiers,
-        report.cvss_score === undefined ? "" : `CVSS ${report.cvss_score}`,
+        report.cvss_score === undefined ? "" : `CVSS ${report.cvss_score.toFixed(1)}`,
       ]
         .filter((value) => value.length > 0)
         .join("，");

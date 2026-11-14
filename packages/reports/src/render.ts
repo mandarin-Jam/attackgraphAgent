@@ -68,7 +68,9 @@ export function renderVulnerabilityMarkdown(report: Vulnerability): string {
   lines.push(`# ${report.title}`, "");
   lines.push(`- **ID**: \`${report.id}\``);
   lines.push(`- **严重度**: ${report.severity}`);
-  if (report.cvss_score !== undefined) lines.push(`- **CVSS v3.1**: ${report.cvss_score}`);
+  if (report.cvss_score !== undefined) {
+    lines.push(`- **CVSS v3.1**: ${report.cvss_score.toFixed(1)}`);
+  }
   lines.push(`- **置信度**: ${report.confidence}`);
   lines.push(`- **修复成本**: ${report.fix_effort}`);
   lines.push(`- **目标**: ${report.target}`);
@@ -190,7 +192,7 @@ export function renderVulnerabilitiesCsv(
       title: report.title,
       severity: report.severity,
       confidence: report.confidence,
-      cvss_score: report.cvss_score,
+      cvss_score: report.cvss_score?.toFixed(1),
       target: report.target,
       method: report.method,
       endpoint: report.endpoint,
