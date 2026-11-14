@@ -119,7 +119,11 @@ describe("HomePage", () => {
     const api = fakeApi({ tasks: [] });
     render(<HomePage client={api} onSelectTask={() => undefined} taskPollIntervalMs={1_000_000} />);
 
-    const create = await screen.findByRole("region", { name: "新建任务" });
+    const trigger = await screen.findByRole("button", { name: "新建任务" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(trigger);
+
+    const create = await screen.findByRole("dialog", { name: "新建任务" });
     fireEvent.change(within(create).getByLabelText("任务名称"), {
       target: { value: "新评估" },
     });
@@ -147,6 +151,19 @@ describe("HomePage", () => {
         concurrency: { max_agents: 4, max_sandboxes: 2 },
       },
     });
-    expect(await within(create).findByText(/任务「新评估」已创建/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText(/任务「新评估」已创建/)).toBeTruthy();
+  });
+
+  it("closes the create dialog without submitting", async () => {
+    const api = fakeApi({ tasks: [] });
+    render(<HomePage client={api} onSelectTask={() => undefined} taskPollIntervalMs={1_000_000} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "新建任务" }));
+    const create = await screen.findByRole("dialog", { name: "新建任务" });
+    fireEvent.click(within(create).getByRole("button", { name: "取消" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.createTask).not.toHaveBeenCalled();
   });
 });

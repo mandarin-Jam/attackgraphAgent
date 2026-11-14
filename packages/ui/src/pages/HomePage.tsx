@@ -5,7 +5,7 @@ import {
   type TaskConfigFile,
   type TaskRecord,
 } from "@attackgraph/shared";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { TaskReports } from "../api/client.js";
 import { SEVERITY_LABELS, SEVERITY_ORDER, severityRank } from "../components/ReportPanel.js";
 import { TaskConsole, type TaskConsoleApi } from "./TaskConsole.js";
@@ -132,6 +132,25 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
   const [vulnLoading, setVulnLoading] = useState(false);
   const [vulnError, setVulnError] = useState<string | null>(null);
   const [vulnReload, setVulnReload] = useState(0);
+  const [createOpen, setCreateOpen] = useState(false);
+  const createTriggerRef = useRef<HTMLButtonElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!createOpen) return;
+    nameInputRef.current?.focus();
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === "Escape") setCreateOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [createOpen]);
+
+  const closeCreate = (): void => {
+    setCreateOpen(false);
+    setFormError(null);
+    createTriggerRef.current?.focus();
+  };
 
   const submitTask = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -150,6 +169,7 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
       setForm((current) => ({ ...current, name: "", targets: "", description: "" }));
       setFormNotice(`任务「${created.name}」已创建，可在下方任务列表启动。`);
       setTasksRefreshKey((value) => value + 1);
+      setCreateOpen(false);
     } catch (reason) {
       setFormError(messageOf(reason));
     } finally {
@@ -234,134 +254,169 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
 
   return (
     <section className="home-page" aria-label="工作台">
-      <div className="home-grid">
-        <section className="home-card create-task-panel" aria-labelledby="create-task-title">
-          <header className="home-card-header">
-            <div>
-              <h3 id="create-task-title">新建任务</h3>
-              <p className="section-hint">任务创建后为等待状态，可在任务列表启动。</p>
-            </div>
-          </header>
-
-          {formError !== null && (
-            <div className="alert alert-error" role="alert">
-              {formError}
-            </div>
-          )}
-          {formNotice !== null && formError === null && (
-            <p className="home-note" role="status">
-              {formNotice}
-            </p>
-          )}
-
-          <form className="create-task-form" onSubmit={(event) => void submitTask(event)}>
-            <div className="form-grid">
-              <label className="field">
-                <span>任务名称</span>
-                <input
-                  name="task-name"
-                  value={form.name}
-                  required
-                  autoComplete="off"
-                  onChange={(event) => setForm({ ...form, name: event.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>模式</span>
-                <select
-                  name="task-mode"
-                  value={form.mode}
-                  onChange={(event) =>
-                    setForm({ ...form, mode: event.target.value === "multi" ? "multi" : "single" })
-                  }
-                >
-                  <option value="single">单 Agent</option>
-                  <option value="multi">多 Agent</option>
-                </select>
-              </label>
-              <label className="field field-wide">
-                <span>目标</span>
-                <textarea
-                  name="task-targets"
-                  rows={3}
-                  value={form.targets}
-                  required
-                  placeholder="每行一个目标，也可用逗号分隔"
-                  spellCheck={false}
-                  onChange={(event) => setForm({ ...form, targets: event.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>模型</span>
-                <input
-                  name="task-model"
-                  value={form.model}
-                  required
-                  autoComplete="off"
-                  placeholder="provider/model"
-                  spellCheck={false}
-                  onChange={(event) => setForm({ ...form, model: event.target.value })}
-                />
-              </label>
-              <label className="field field-wide">
-                <span>任务说明（可选）</span>
-                <textarea
-                  name="task-description"
-                  rows={3}
-                  value={form.description}
-                  placeholder="凭据、范围、提示等上下文，会提供给 Agent"
-                  onChange={(event) => setForm({ ...form, description: event.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>预算 USD</span>
-                <input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={form.maxUsd}
-                  onChange={(event) => setForm({ ...form, maxUsd: event.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>最大轮次</span>
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={form.maxTurns}
-                  onChange={(event) => setForm({ ...form, maxTurns: event.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>最多 Agent</span>
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={form.maxAgents}
-                  onChange={(event) => setForm({ ...form, maxAgents: event.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>最多沙箱</span>
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={form.maxSandboxes}
-                  onChange={(event) => setForm({ ...form, maxSandboxes: event.target.value })}
-                />
-              </label>
-            </div>
-            <div className="home-actions">
-              <button type="submit" className="button button-primary" disabled={creating}>
-                {creating ? "创建中…" : "创建任务"}
-              </button>
-            </div>
-          </form>
-        </section>
+      <div className="home-toolbar">
+        {formNotice !== null && (
+          <p className="home-note" role="status">
+            {formNotice}
+          </p>
+        )}
+        <button
+          type="button"
+          ref={createTriggerRef}
+          className="button button-primary"
+          onClick={() => setCreateOpen(true)}
+        >
+          新建任务
+        </button>
       </div>
+
+      {createOpen && (
+        <div className="modal-backdrop">
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-task-title"
+          >
+            <header className="modal-header">
+              <div>
+                <h3 id="create-task-title">新建任务</h3>
+                <p className="section-hint">任务创建后为等待状态，可在任务列表启动。</p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="关闭新建任务弹窗"
+                onClick={closeCreate}
+              >
+                ×
+              </button>
+            </header>
+
+            {formError !== null && (
+              <div className="alert alert-error" role="alert">
+                {formError}
+              </div>
+            )}
+
+            <form className="create-task-form" onSubmit={(event) => void submitTask(event)}>
+              <div className="modal-body">
+                <div className="form-grid">
+                  <label className="field">
+                    <span>任务名称</span>
+                    <input
+                      ref={nameInputRef}
+                      name="task-name"
+                      value={form.name}
+                      required
+                      autoComplete="off"
+                      onChange={(event) => setForm({ ...form, name: event.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>模式</span>
+                    <select
+                      name="task-mode"
+                      value={form.mode}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          mode: event.target.value === "multi" ? "multi" : "single",
+                        })
+                      }
+                    >
+                      <option value="single">单 Agent</option>
+                      <option value="multi">多 Agent</option>
+                    </select>
+                  </label>
+                  <label className="field field-wide">
+                    <span>目标</span>
+                    <textarea
+                      name="task-targets"
+                      rows={3}
+                      value={form.targets}
+                      required
+                      placeholder="每行一个目标，也可用逗号分隔"
+                      spellCheck={false}
+                      onChange={(event) => setForm({ ...form, targets: event.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>模型</span>
+                    <input
+                      name="task-model"
+                      value={form.model}
+                      required
+                      autoComplete="off"
+                      placeholder="provider/model"
+                      spellCheck={false}
+                      onChange={(event) => setForm({ ...form, model: event.target.value })}
+                    />
+                  </label>
+                  <label className="field field-wide">
+                    <span>任务说明（可选）</span>
+                    <textarea
+                      name="task-description"
+                      rows={3}
+                      value={form.description}
+                      placeholder="凭据、范围、提示等上下文，会提供给 Agent"
+                      onChange={(event) => setForm({ ...form, description: event.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>预算 USD</span>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={form.maxUsd}
+                      onChange={(event) => setForm({ ...form, maxUsd: event.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>最大轮次</span>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={form.maxTurns}
+                      onChange={(event) => setForm({ ...form, maxTurns: event.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>最多 Agent</span>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={form.maxAgents}
+                      onChange={(event) => setForm({ ...form, maxAgents: event.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>最多沙箱</span>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={form.maxSandboxes}
+                      onChange={(event) => setForm({ ...form, maxSandboxes: event.target.value })}
+                    />
+                  </label>
+                </div>
+              </div>
+              <footer className="modal-footer">
+                <button type="button" className="button" onClick={closeCreate}>
+                  取消
+                </button>
+                <button type="submit" className="button button-primary" disabled={creating}>
+                  {creating ? "创建中…" : "创建任务"}
+                </button>
+              </footer>
+            </form>
+          </div>
+        </div>
+      )}
 
       <section className="home-card vuln-board" aria-labelledby="vuln-board-title">
         <header className="home-card-header">
