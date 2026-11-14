@@ -3,11 +3,12 @@ import type { GraphProjection, TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type CanvasApi, CanvasPane } from "../canvas/CanvasPane.js";
 import { type CrossChainRef, collectChainRefs, parseCanvasRef } from "../canvas/refs.js";
+import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 
-/** UI-3/UI-5: task detail with persisted multi-canvas panes, overview, and ref navigation. */
+/** UI-3/UI-5/UI-6: task detail with multi-canvas panes, overview, refs, and reports. */
 
-export interface TaskDetailApi extends CanvasApi {
+export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
   chains(taskId: string): Promise<ChainSummary[]>;
 }
 
@@ -60,7 +61,7 @@ export interface TaskDetailProps {
   refreshIntervalMs?: number;
 }
 
-type DetailView = "canvases" | "overview";
+type DetailView = "canvases" | "overview" | "reports";
 
 export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }: TaskDetailProps) {
   const [chains, setChains] = useState<ChainSummary[]>([]);
@@ -207,6 +208,14 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
             >
               总览
             </button>
+            <button
+              type="button"
+              className={`button button-small${view === "reports" ? " button-active" : ""}`}
+              aria-pressed={view === "reports"}
+              onClick={() => setView("reports")}
+            >
+              报告
+            </button>
           </div>
           <StatusBadge status={task.status} pauseReason={task.pauseReason} />
           <button type="button" className="button" onClick={onBack}>
@@ -260,10 +269,14 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
         </aside>
 
         <section
-          className={view === "overview" ? "canvas-overview" : "canvas-panes"}
-          aria-label={view === "overview" ? "任务总览" : "已打开的画布"}
+          className={view === "canvases" ? "canvas-panes" : "canvas-overview"}
+          aria-label={
+            view === "reports" ? "报告视图" : view === "overview" ? "任务总览" : "已打开的画布"
+          }
         >
-          {view === "overview" ? (
+          {view === "reports" ? (
+            <ReportPanel taskId={task.id} client={client} />
+          ) : view === "overview" ? (
             overviewLoading ? (
               <p className="empty-hint" role="status">
                 正在加载总览…

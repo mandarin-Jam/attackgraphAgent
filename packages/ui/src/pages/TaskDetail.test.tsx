@@ -95,6 +95,8 @@ function fakeApi(
       nodes: [],
       edges: [],
     })),
+    reports: vi.fn(async () => ({ summary: null, vulnerabilities: [] })),
+    artifacts: vi.fn(async (taskId: string) => ({ taskId, artifacts: [] })),
   };
 }
 
@@ -229,6 +231,28 @@ describe("TaskDetail", () => {
     expect(pane.getAttribute("data-highlight")).toBe("N3");
     expect(screen.getByRole("button", { name: "画布" }).getAttribute("aria-pressed")).toBe("true");
     expect(readOpenChains(localStorage, TASK_ID)).toEqual(["sub-1"]);
+  });
+
+  it("switches to the report view", async () => {
+    const api: TaskDetailApi = {
+      ...fakeApi([chain()]),
+      reports: vi.fn(async () => ({ summary: "任务完成", vulnerabilities: [] })),
+    };
+    render(
+      <TaskDetail
+        task={task()}
+        client={api}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+
+    await screen.findByRole("button", { name: /^主画布/ });
+    fireEvent.click(screen.getByRole("button", { name: "报告" }));
+
+    expect(await screen.findByText("任务完成")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "任务总结" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "报告" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("reports refs that point at a missing chain", async () => {

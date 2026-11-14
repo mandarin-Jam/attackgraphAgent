@@ -738,6 +738,203 @@ body {
   margin: 0;
 }
 
+.report-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.report-panel h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.report-summary-panel,
+.report-vulns,
+.report-artifacts {
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--panel);
+}
+
+.report-summary {
+  margin: 0;
+  max-height: 340px;
+  overflow: auto;
+  color: #cfd6de;
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.report-vulns-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.report-vuln-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(320px, 2fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.vuln-list {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+}
+
+.vuln-item {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto 1fr;
+  gap: 4px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #10141c;
+  color: var(--text);
+  text-align: left;
+}
+
+.vuln-item-active {
+  border-color: #6f7b8f;
+  background: #1c2530;
+}
+
+.vuln-item-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vuln-item-meta {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.severity-badge {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.severity-critical {
+  background: #6b1d1d;
+  color: #ffd7d7;
+}
+
+.severity-high {
+  background: #713b13;
+  color: #ffe0c2;
+}
+
+.severity-medium {
+  background: #6b5a12;
+  color: #fff2bd;
+}
+
+.severity-low {
+  background: #1d426b;
+  color: #d3e8ff;
+}
+
+.severity-info {
+  background: #33404d;
+  color: #dbe6f0;
+}
+
+.vuln-detail {
+  min-width: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  padding: 12px;
+  background: #10141c;
+}
+
+.vuln-detail header h4 {
+  margin: 8px 0 4px;
+  font-size: 16px;
+}
+
+.vuln-fields {
+  display: flex;
+  margin: 12px 0 0;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vuln-field dt {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.vuln-field dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vuln-code {
+  margin: 6px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 8px;
+  background: #0b0e13;
+  color: #c9d4e0;
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.vuln-locations {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.artifact-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.report-artifacts table.artifact-table th,
+.report-artifacts table.artifact-table td {
+  border-bottom: 1px solid var(--panel-border);
+  padding: 6px 8px;
+  text-align: left;
+}
+
+.report-artifacts table.artifact-table th {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .report-vuln-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 800px) {
   .canvas-flow {
     height: 46vh;
