@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AgentControl,
@@ -7,6 +7,7 @@ import {
   BudgetTracker,
   buildTaskResumePrompt,
   buildTaskStartPrompt,
+  createBrokerTools,
   createCreateAgentTool,
   createHttpTools,
   createModelProvider,
@@ -39,6 +40,7 @@ import {
 } from "@attackgraph/reports";
 import {
   AuditLog,
+  type BrokerManifest,
   createDockerPort,
   createTaskEgressNetwork,
   type DockerPort,
@@ -52,6 +54,7 @@ import {
   type ProcessReadResult,
   type ProcessStopResult,
   type ProcessWriteResult,
+  parseBrokerManifest,
   QuotaManager,
   SANDBOX_WORKSPACE_DIR,
   SandboxManager,
@@ -60,6 +63,9 @@ import {
   startEgressProxy,
   TargetScope,
   type TaskEgressNetwork,
+  TOOL_BROKER_CONTAINER_PATH,
+  TOOL_BROKER_SCRIPT,
+  TOOL_BROKER_TOOLS_CONTAINER_PATH,
 } from "@attackgraph/sandbox";
 import {
   AttackgraphError,
@@ -185,6 +191,8 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
   private containerId: string | undefined;
   private opening: Promise<string> | undefined;
   private egress: { proxy: EgressProxy; network: TaskEgressNetwork } | undefined;
+  private manifest: BrokerManifest | undefined;
+  private preparing: Promise<BrokerManifest> | undefined;
 
   constructor(
     private readonly options: {
@@ -553,6 +561,65 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     return this.opening;
   }
 
+  /** Start the sandbox and fetch the container-declared tool manifest. */
+  async prepare(): Promise<BrokerManifest> {
+    if (this.manifest !== undefined) return this.manifest;
+    if (this.preparing !== undefined) return this.preparing;
+    this.preparing = this.loadManifest().catch((error: unknown) => {
+      this.preparing = undefined;
+      throw error;
+    });
+    return this.preparing;
+  }
+
+  private async loadManifest(): Promise<BrokerManifest> {
+    const containerId = await this.ensure();
+    const result = await this.runner.run({
+      containerId,
+      command: `node ${TOOL_BROKER_CONTAINER_PATH} manifest`,
+      workingDir: SANDBOX_WORKSPACE_DIR,
+      timeoutMs: 10_000,
+    });
+    if (result.exitCode !== 0) {
+      throw new AttackgraphError("SANDBOX_ERROR", "读取容器工具 manifest 失败", {
+        exitCode: result.exitCode,
+        stderr: result.stderr.slice(0, 1000),
+      });
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(result.stdout);
+    } catch (error) {
+      throw new AttackgraphError("SANDBOX_ERROR", "容器工具 manifest 不是有效 JSON", {
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+    this.manifest = parseBrokerManifest(parsed);
+    return this.manifest;
+  }
+
+  /** Execute a tool declared by the container manifest through the broker. */
+  async callBrokerTool(name: string, input: unknown): Promise<unknown> {
+    const manifest = await this.prepare();
+    const descriptor = manifest.tools.find((entry) => entry.name === name);
+    if (descriptor === undefined) {
+      throw new AttackgraphError("VALIDATION_ERROR", `镜像未声明工具: ${name}`);
+    }
+    await this.audit?.record({
+      ts: new Date().toISOString(),
+      taskId: this.options.task.id,
+      action: "tool.call",
+      target: name,
+      outcome: "allowed",
+    });
+    return this.runHelper<Record<string, unknown>>({
+      scriptPath: TOOL_BROKER_CONTAINER_PATH,
+      scriptInput: { action: "call", tool: name, input },
+      timeoutMs: Math.min(600_000, (descriptor.timeoutMs ?? 120_000) + 5_000),
+      outputLimitBytes: 8 * 1024 * 1024,
+    });
+  }
+
   private async open(): Promise<string> {
     await this.manager.ensureAvailable();
     // The host directory is task-specific; the container path never changes.
@@ -564,6 +631,16 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     await writeFile(httpClientPath, HTTP_CLIENT_SCRIPT, { encoding: "utf8", mode: 0o644 });
     const netClientPath = join(supportDir, "net-client.mjs");
     await writeFile(netClientPath, NET_CLIENT_SCRIPT, { encoding: "utf8", mode: 0o644 });
+    const brokerPath = join(supportDir, "tool-broker.mjs");
+    await writeFile(brokerPath, TOOL_BROKER_SCRIPT, { encoding: "utf8", mode: 0o644 });
+    const toolsManifestPath = join(supportDir, "tools.json");
+    let toolsManifest = false;
+    try {
+      await access(toolsManifestPath);
+      toolsManifest = true;
+    } catch {
+      // Images may instead bake /opt/attackgraph/tools.json into the image.
+    }
 
     let network: TaskEgressNetwork | undefined;
     let proxy: EgressProxy | undefined;
@@ -585,6 +662,16 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
           { source: workspaceDir, target: SANDBOX_WORKSPACE_DIR },
           { source: httpClientPath, target: HTTP_CLIENT_CONTAINER_PATH, readOnly: true },
           { source: netClientPath, target: NET_CLIENT_CONTAINER_PATH, readOnly: true },
+          { source: brokerPath, target: TOOL_BROKER_CONTAINER_PATH, readOnly: true },
+          ...(toolsManifest
+            ? [
+                {
+                  source: toolsManifestPath,
+                  target: TOOL_BROKER_TOOLS_CONTAINER_PATH,
+                  readOnly: true,
+                },
+              ]
+            : []),
         ],
         env: { ...this.options.spec?.sandbox?.env, ...proxyEnv(proxy) },
         ...(this.options.spec?.sandbox?.resources === undefined
@@ -600,7 +687,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
       // write the fixed workspace. There is no host-side fallback path.
       const probe = await this.runner.run({
         containerId: sandbox.id,
-        command: `node --version && test -r ${HTTP_CLIENT_CONTAINER_PATH} && test -r ${NET_CLIENT_CONTAINER_PATH} && test -w ${SANDBOX_WORKSPACE_DIR}`,
+        command: `node --version && test -r ${HTTP_CLIENT_CONTAINER_PATH} && test -r ${NET_CLIENT_CONTAINER_PATH} && test -r ${TOOL_BROKER_CONTAINER_PATH} && test -w ${SANDBOX_WORKSPACE_DIR}`,
         workingDir: SANDBOX_WORKSPACE_DIR,
         timeoutMs: 10_000,
       });
@@ -677,7 +764,7 @@ export class AgentTaskExecutor implements TaskExecutor {
             transport: (input) => shell.httpRequest(input),
             now,
           });
-    const actionTools =
+    const builtinActionTools =
       shell === undefined || http === undefined
         ? []
         : [
@@ -685,6 +772,30 @@ export class AgentTaskExecutor implements TaskExecutor {
             ...createShellTools(shell),
             ...createProcessTools(shell),
             ...createNetworkTools(shell),
+          ];
+    // The image declares extra typed tools through the container Tool Broker.
+    // A manifest/transport failure aborts task start instead of degrading.
+    const brokerManifest = shell === undefined ? undefined : await shell.prepare();
+    const actionTools =
+      shell === undefined || brokerManifest === undefined
+        ? builtinActionTools
+        : [
+            ...builtinActionTools,
+            ...createBrokerTools(shell, brokerManifest.tools, {
+              reservedNames: [
+                ...builtinActionTools.map((entry) => entry.name),
+                "graph_add",
+                "graph_update",
+                "graph_summary",
+                "graph_link",
+                "graph_observe",
+                "graph_status",
+                "create_vulnerability_report",
+                "list_vulnerability_reports",
+                "get_vulnerability_report",
+                "create_agent",
+              ],
+            }),
           ];
 
     const providerBundle =

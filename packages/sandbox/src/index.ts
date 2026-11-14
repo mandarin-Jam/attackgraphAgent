@@ -13,3 +13,5 @@ export * from "./scope.js";
 export * from "./shell.js";
 export * from "./stream.js";
 export * from "./tar.js";
+export * from "./tool-broker.js";
+export * from "./tool-broker-script.js";

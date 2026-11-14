@@ -62,8 +62,10 @@ function dockerFrame(text: string): Buffer {
 }
 
 class FakeExec implements SandboxExec {
+  constructor(private readonly output = "ok\n") {}
+
   async start(): Promise<NodeJS.ReadableStream> {
-    return Readable.from([dockerFrame("ok\n")]);
+    return Readable.from([dockerFrame(this.output)]);
   }
 
   async inspect(): Promise<{ ExitCode: number | null; Running: boolean }> {
@@ -74,6 +76,20 @@ class FakeExec implements SandboxExec {
 class FakeWorkspaceContainer implements SandboxContainer {
   readonly id = "container-workspace";
   readonly execCalls: Array<{ WorkingDir?: string }> = [];
+  readonly manifest = JSON.stringify({
+    protocol: 1,
+    node: "v22.0.0",
+    helpers: { http: true, network: true },
+    tools: [
+      {
+        name: "image_echo",
+        description: "Echo input from the image-declared toolset.",
+        command: ["node", "/opt/attackgraph/tools/echo.mjs"],
+        inputSchema: { type: "object", properties: { text: { type: "string" } } },
+      },
+    ],
+    mcpServers: [],
+  });
 
   async start(): Promise<unknown> {
     return undefined;
@@ -95,9 +111,12 @@ class FakeWorkspaceContainer implements SandboxContainer {
     };
   }
 
-  async exec(options: { WorkingDir?: string }): Promise<SandboxExec> {
-    this.execCalls.push(options);
-    return new FakeExec();
+  async exec(options: { WorkingDir?: string; Cmd?: string[] }): Promise<SandboxExec> {
+    this.execCalls.push({
+      ...(options.WorkingDir === undefined ? {} : { WorkingDir: options.WorkingDir }),
+    });
+    const command = (options.Cmd ?? []).join(" ");
+    return new FakeExec(command.includes("tool-broker.mjs manifest") ? this.manifest : "ok\n");
   }
 
   async getArchive(): Promise<never> {
@@ -251,7 +270,9 @@ describe("SVC-3 Agent runtime wiring", () => {
 
   it("attaches multi-agent and sandbox tools to the runtime agent", async () => {
     let toolNames: string[] = [];
+    const docker = new FakeWorkspaceDocker();
     const executor = new AgentTaskExecutor({
+      docker,
       runnerFactory: (agent) => {
         toolNames = agent.tools.map((entry) => entry.name);
         return {
@@ -295,6 +316,7 @@ describe("SVC-3 Agent runtime wiring", () => {
         "graph_add",
         "graph_status",
         "create_vulnerability_report",
+        "image_echo",
       ]),
     );
   });
@@ -340,6 +362,7 @@ describe("SVC-3 Agent runtime wiring", () => {
         `${workspace}:/workspace:rw`,
         `${join(task.runDir, ".attackgraph", "http-client.mjs")}:/opt/attackgraph-http-client.mjs:ro`,
         `${join(task.runDir, ".attackgraph", "net-client.mjs")}:/opt/attackgraph-net-client.mjs:ro`,
+        `${join(task.runDir, ".attackgraph", "tool-broker.mjs")}:/opt/attackgraph/tool-broker.mjs:ro`,
       ],
       NetworkMode: docker.networks[0],
     });
