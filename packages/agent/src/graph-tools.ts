@@ -94,6 +94,15 @@ export interface NodeRef {
   title: string;
   type: string;
   status: string;
+  lines: string[];
+}
+
+/** Operator annotation promoted into the per-call reasoning context. */
+export interface OperatorNoteContext {
+  id: string;
+  lines: string[];
+  anchor: NodeRef;
+  refs: NodeRef[];
 }
 
 export interface GraphStatus {
@@ -111,6 +120,7 @@ export interface GraphStatus {
   summaries: NodeRef[];
   refs: Array<{ id: string; refs: string[] }>;
   recent: NodeRef[];
+  operatorNotes: OperatorNoteContext[];
   hints: string[];
 }
 
@@ -120,6 +130,7 @@ function toNodeRef(node: GraphProjection["nodes"][number]): NodeRef {
     title: node.title,
     type: node.type,
     status: node.status,
+    lines: [...node.lines],
   };
 }
 
@@ -139,8 +150,28 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
   const summaries = visible.filter((node) => node.type === "report").map(toNodeRef);
   const milestones = visible.filter((node) => node.type === "milestone");
   const refs = visible
-    .filter((node) => node.refs.length > 0)
+    .filter((node) => node.refs.length > 0 && node.type !== "note")
     .map((node) => ({ id: node.id, refs: [...node.refs] }));
+
+  // Operator notes are chain-local directives. A note whose bound node is gone
+  // (archived) is skipped entirely rather than injected without context.
+  const visibleById = new Map(visible.map((node) => [node.id, node]));
+  const operatorNotes: OperatorNoteContext[] = [];
+  for (const node of visible) {
+    if (node.type !== "note" || node.lines.length === 0) continue;
+    const anchor = node.anchor === undefined ? undefined : visibleById.get(node.anchor);
+    if (anchor === undefined) continue;
+    const noteRefs = node.refs
+      .map((ref) => visibleById.get(ref))
+      .filter((ref): ref is GraphProjection["nodes"][number] => ref !== undefined)
+      .map(toNodeRef);
+    operatorNotes.push({
+      id: node.id,
+      lines: [...node.lines],
+      anchor: toNodeRef(anchor),
+      refs: noteRefs,
+    });
+  }
 
   const hints: string[] = [];
   if (running.length > 0) {
@@ -154,7 +185,9 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
   }
   const userNodes = visible.filter((node) => node.type === "note");
   if (userNodes.length > 0) {
-    hints.push(`有 ${userNodes.length} 个用户注释节点（U*），只读，不要 graph_update`);
+    hints.push(
+      `有 ${userNodes.length} 个操作者注释节点（U*），已注入推理上下文；只读，不要 graph_update`,
+    );
   }
 
   return {
@@ -172,6 +205,7 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
     summaries,
     refs,
     recent: visible.slice(-5).map(toNodeRef),
+    operatorNotes,
     hints,
   };
 }

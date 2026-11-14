@@ -151,7 +151,7 @@ describe("operator id space", () => {
       },
     ]);
     const status = service.status();
-    expect(status.hints.join("\n")).toMatch(/用户注释节点/);
+    expect(status.hints.join("\n")).toMatch(/操作者注释/);
     expect(status.recent[0]).toMatchObject({ id: "U1", type: "note" });
   });
 });

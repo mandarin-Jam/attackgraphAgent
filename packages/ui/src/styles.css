@@ -585,68 +585,6 @@ body {
   font-size: 11px;
 }
 
-.canvas-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border-bottom: 1px solid var(--panel-border);
-  background: rgba(77, 163, 255, 0.05);
-}
-
-.canvas-editor-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.canvas-editor-fields {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
-}
-
-.canvas-editor-title {
-  flex: 1;
-}
-
-.canvas-editor-title input {
-  min-width: 220px;
-}
-
-.canvas-editor-static {
-  padding-bottom: 6px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.canvas-editor textarea {
-  border: 1px solid var(--panel-border);
-  border-radius: 6px;
-  padding: 6px 8px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  resize: vertical;
-}
-
-.canvas-editor textarea:focus {
-  border-color: var(--accent);
-  outline: none;
-}
-
-.canvas-editor-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.canvas-editor-error {
-  margin: 0;
-}
-
 .canvas-flow {
   height: 56vh;
   min-height: 320px;
@@ -780,6 +718,108 @@ body {
 .flow-handle-hidden {
   opacity: 0;
   pointer-events: none;
+}
+
+.flow-handle-connectable {
+  width: 10px;
+  height: 10px;
+  border: 1px solid #0a0b0f;
+  background: #8a7bff;
+}
+
+.canvas-hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.canvas-context-menu {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  min-width: 160px;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: #141922;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.canvas-context-menu button {
+  border: none;
+  border-radius: 5px;
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.canvas-context-menu button:hover {
+  background: rgba(77, 163, 255, 0.18);
+}
+
+.graph-node-editing {
+  cursor: default;
+}
+
+.note-editor {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.note-editor-input {
+  width: 100%;
+  min-height: 64px;
+  flex: 1;
+  border: 1px solid #3a4150;
+  border-radius: 5px;
+  padding: 5px 6px;
+  background: #0a0d13;
+  color: #e6e8ee;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  resize: none;
+}
+
+.note-editor-input:focus {
+  border-color: #8a7bff;
+  outline: none;
+}
+
+.note-editor-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.note-editor-hint {
+  color: #9aa0b0;
+  font-size: 10px;
+}
+
+.note-editor-error {
+  margin: 0;
+  color: #ff6b6b;
+  font-size: 10px;
+}
+
+.note-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.edge-label-reference {
+  border-color: #514a91;
+  color: #b9b0ff;
 }
 
 .canvas-pane .react-flow__controls,

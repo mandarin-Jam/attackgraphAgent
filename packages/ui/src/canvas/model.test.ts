@@ -120,9 +120,15 @@ describe("buildFlowGraph", () => {
     expect(flow.nodes.every((item) => item.data.dimmed === false)).toBe(true);
     expect(flow.totalEdges).toBe(2);
     expect(flow.edges.map((edge) => edge.id)).toEqual(["N1->N2:利用", "N2->N3:汇总"]);
-    expect(flow.edges[1]?.data.edge.style).toBe("dashed");
-    expect(flow.edges[0]?.data.sections).toHaveLength(1);
-    expect(flow.edges[1]?.data.sections).toEqual([]);
+    const first = flow.edges[0];
+    const second = flow.edges[1];
+    expect(first?.type).toBe("routedEdge");
+    expect(second?.type).toBe("routedEdge");
+    if (first?.type === "routedEdge" && second?.type === "routedEdge") {
+      expect(second.data.edge.style).toBe("dashed");
+      expect(first.data.sections).toHaveLength(1);
+      expect(second.data.sections).toEqual([]);
+    }
     expect(flow.edges.every((edge) => edge.data.dimmed === false)).toBe(true);
   });
 

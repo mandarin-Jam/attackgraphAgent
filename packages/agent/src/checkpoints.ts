@@ -1,6 +1,6 @@
 import type { GraphProjection } from "@attackgraph/shared";
 import type { CallModelInputFilter, ModelInputData } from "@openai/agents";
-import { type GraphStatus, graphStatus } from "./graph-tools.js";
+import { type GraphStatus, graphStatus, type NodeRef } from "./graph-tools.js";
 
 export type CheckpointTrigger = "after_tool" | "phase_switch" | "before_finish";
 
@@ -25,6 +25,13 @@ function nodeLine(
   return `- ${node.id} | ${label}${clip(node.title, maxTitleChars)}`;
 }
 
+function describeNodeRef(ref: NodeRef, maxTitleChars: number): string {
+  const details = ref.lines.slice(0, 2).map((line) => clip(line, 200));
+  const title = clip(ref.title, maxTitleChars);
+  const suffix = details.length === 0 ? "" : `\n      · ${details.join(" / ")}`;
+  return `${ref.id}（${ref.type}/${ref.status}）${title}${suffix}`;
+}
+
 /**
  * AGT-4: compact graph context injected before each model call. The format is
  * deterministic and bounded so it cannot crowd out the conversation.
@@ -40,6 +47,27 @@ export function formatGraphContext(status: GraphStatus, options: ContextOptions 
     `- 节点: ${status.counts.nodes} | 边: ${status.counts.edges} | running: ${status.counts.running} | milestone: ${status.counts.milestones} | REPORT: ${status.counts.reports}`,
   ];
 
+  if (status.operatorNotes.length > 0) {
+    const noteLines: string[] = [
+      "以下内容由操作者直接写入本画布，优先级高于自动规划；请在后续行动中体现。",
+    ];
+    for (const note of status.operatorNotes) {
+      noteLines.push(`- ${note.id}`);
+      for (const line of note.lines) noteLines.push(`  - ${clip(line, 300)}`);
+      noteLines.push(`  绑定节点：${describeNodeRef(note.anchor, maxTitleChars)}`);
+      if (note.refs.length > 0) {
+        noteLines.push("  引用节点：");
+        for (const ref of note.refs) {
+          noteLines.push(`  - ${describeNodeRef(ref, maxTitleChars)}`);
+        }
+      }
+    }
+    const noteText = noteLines.join("\n");
+    lines.push("### 操作者注释（优先于自动规划）");
+    lines.push(
+      noteText.length <= 2000 ? noteText : `${clip(noteText, 1997)}\n（操作者注释已截断）`,
+    );
+  }
   if (status.running.length > 0) {
     lines.push("### 未收尾的 running 节点");
     for (const node of status.running) lines.push(nodeLine(node, maxTitleChars));

@@ -178,28 +178,37 @@ describe("HTTP graph endpoints", () => {
   it("creates and updates operator nodes over HTTP", async () => {
     const taskId = await createTask();
     const base = `/api/tasks/${taskId}/chains/root/nodes`;
+    await (await service.eventStore(taskId)).append("root", [
+      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
+    ]);
 
     const created = await call(base, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: "人工备注", lines: ["待验证"] }),
+      body: JSON.stringify({ anchor: "N1", lines: ["待验证"] }),
     });
     expect(created.status).toBe(201);
     expect(created.body).toMatchObject({
       chain: "root",
-      revision: 1,
-      node: { id: "U1", type: "note", status: "ready", title: "人工备注" },
+      revision: 2,
+      node: {
+        id: "U1",
+        type: "note",
+        status: "ready",
+        title: "待验证",
+        anchor: "N1",
+      },
     });
 
     const updated = await call(`${base}/U1`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status: "success", lines: ["已验证"] }),
+      body: JSON.stringify({ lines: ["已验证"] }),
     });
     expect(updated.status).toBe(200);
     expect(updated.body).toMatchObject({
-      revision: 2,
-      node: { id: "U1", type: "note", status: "success" },
+      revision: 3,
+      node: { id: "U1", type: "note", title: "已验证" },
     });
 
     const moved = await call(`${base}/U1/position`, {
@@ -230,7 +239,7 @@ describe("HTTP graph endpoints", () => {
     const bad = await call(base, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: "exploit", title: "越权类型" }),
+      body: JSON.stringify({ anchor: "N1", type: "exploit" }),
     });
     expect(bad.status).toBe(400);
     expect(
@@ -238,16 +247,16 @@ describe("HTTP graph endpoints", () => {
         await call(`${base}/N1`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ title: "x" }),
+          body: JSON.stringify({ lines: ["x"] }),
         })
       ).status,
-    ).toBe(404);
+    ).toBe(400);
     expect(
       (
         await call(`/api/tasks/${taskId}/chains/nope/nodes`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ title: "x" }),
+          body: JSON.stringify({ anchor: "N1" }),
         })
       ).status,
     ).toBe(404);

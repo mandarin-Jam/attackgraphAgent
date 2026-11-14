@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   MAX_LINE_LENGTH,
   MAX_LINES,
+  MAX_REFS,
   MAX_TITLE_LENGTH,
   SIGNIFICANCE_KIND_PATTERN,
 } from "./constants.js";
@@ -34,6 +35,8 @@ export const GraphNodeSchema = z.strictObject({
   title: TitleSchema,
   lines: LinesSchema,
   refs: RefsSchema,
+  /** Operator annotation binding; only meaningful on `note` nodes. */
+  anchor: NodeIdSchema.optional(),
   significance: SignificanceSchema.nullable(),
   archived: z.boolean(),
 });
@@ -81,16 +84,31 @@ function nodeAddShape<T extends z.ZodTypeAny>(type: T) {
     title: TitleSchema,
     lines: LinesSchema.default([]),
     refs: RefsSchema.default([]),
+    anchor: NodeIdSchema.optional(),
     after: NodeIdSchema.optional(),
   };
 }
 
-function refineNodeAdd(value: { refs: string[]; type: string }, ctx: z.RefinementCtx): void {
+function refineNodeAdd(
+  value: { refs: string[]; type: string; anchor?: string | undefined },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.type === "note") {
+    // Operator notes carry same-chain bindings and references.
+    return;
+  }
   if (value.refs.length > 0 && value.type !== "communication") {
     ctx.addIssue({
       code: "custom",
       path: ["refs"],
       message: "refs are only allowed on communication nodes",
+    });
+  }
+  if (value.anchor !== undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["anchor"],
+      message: "anchor is only allowed on note nodes",
     });
   }
 }
@@ -112,18 +130,14 @@ export const StoredNodeAddSchema = z
 
 export type StoredNodeAdd = z.infer<typeof StoredNodeAddSchema>;
 
-/** Statuses an operator may assign to their own note nodes. */
-export const USER_NODE_STATUSES = ["ready", "success", "fail", "partial"] as const;
+/** Same-chain references drawn by the operator; `anchor` is the creation target. */
+export const UserNodeRefsSchema = z.array(NodeIdSchema).max(MAX_REFS);
 
-export type UserNodeStatus = (typeof USER_NODE_STATUSES)[number];
-
-const UserNodeStatusSchema = z.enum(USER_NODE_STATUSES);
-
-/** Operator annotations always become `note` nodes; refs are Agent-only. */
+/** Operator annotations always become `note` nodes bound to one existing node. */
 export const UserNodeAddSchema = z.strictObject({
-  status: UserNodeStatusSchema.default("ready"),
-  title: TitleSchema,
+  anchor: NodeIdSchema,
   lines: LinesSchema.default([]),
+  refs: UserNodeRefsSchema.default([]),
 });
 
 export type UserNodeAdd = z.infer<typeof UserNodeAddSchema>;
@@ -132,12 +146,11 @@ export type UserNodeAddInput = z.input<typeof UserNodeAddSchema>;
 
 export const UserNodeUpdateSchema = z
   .strictObject({
-    title: TitleSchema.optional(),
     lines: LinesSchema.optional(),
-    status: UserNodeStatusSchema.optional(),
+    refs: UserNodeRefsSchema.optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.title === undefined && value.lines === undefined && value.status === undefined) {
+    if (value.lines === undefined && value.refs === undefined) {
       ctx.addIssue({
         code: "custom",
         message: "user node update requires at least one field to change",

@@ -1,6 +1,6 @@
 import { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "@attackgraph/layout/theme";
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
-import { useState } from "react";
+import { type KeyboardEvent, useState } from "react";
 import type { GraphNodeData } from "./model.js";
 import { nodePlainText } from "./refs.js";
 
@@ -10,6 +10,8 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
   const { node } = data;
   const color = STATUS_COLORS[node.status];
   const [copied, setCopied] = useState(false);
+  const editing = data.editing;
+  const isNote = node.type === "note";
 
   const copy = async (): Promise<void> => {
     try {
@@ -20,68 +22,154 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
     }
   };
 
+  const onEditorKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      editing?.onSave();
+    }
+  };
+
   const highlightClass = data.highlighted === true ? " graph-node-highlighted" : "";
   const dimmedClass = data.dimmed === true && data.highlighted !== true ? " graph-node-dimmed" : "";
 
   return (
     <div
       className={`graph-node graph-node-${node.status}${
-        node.type === "note" ? " graph-node-note" : ""
-      }${selected ? " graph-node-selected" : ""}${highlightClass}${dimmedClass}`}
+        isNote ? " graph-node-note" : ""
+      }${editing !== undefined ? " graph-node-editing" : ""}${
+        selected ? " graph-node-selected" : ""
+      }${highlightClass}${dimmedClass}`}
       style={{ borderColor: selected || data.highlighted ? "#ffffff" : "#2a3140" }}
     >
-      <Handle type="target" position={Position.Left} className="flow-handle-hidden" />
+      <Handle
+        type="target"
+        position={Position.Left}
+        className={data.connectable === true ? "flow-handle-connectable" : "flow-handle-hidden"}
+      />
       <header className="graph-node-header" style={{ color }}>
         <span className="graph-node-type-icon" aria-hidden="true">
           {TYPE_ICONS[node.type]}
         </span>
         <span className="graph-node-type">{node.type.toUpperCase()}</span>
-        {node.type === "note" && <span className="graph-node-origin">用户</span>}
-        <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>
-        <button
-          type="button"
-          className="graph-node-copy nodrag"
-          aria-label="复制节点内容"
-          title="复制节点内容"
-          onClick={() => {
-            void copy();
-          }}
-        >
-          {copied ? "已复制" : "复制"}
-        </button>
+        {isNote && <span className="graph-node-origin">用户</span>}
+        {!isNote && <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>}
+        {editing === undefined && (
+          <button
+            type="button"
+            className="graph-node-copy nodrag"
+            aria-label="复制节点内容"
+            title="复制节点内容"
+            onClick={() => {
+              void copy();
+            }}
+          >
+            {copied ? "已复制" : "复制"}
+          </button>
+        )}
       </header>
 
       <div className="graph-node-body">
-        <h4 className="graph-node-title" style={{ color }}>
-          {node.title}
-        </h4>
-        {node.lines.length > 0 && (
-          <ul className="graph-node-lines">
-            {node.lines.map((line, index) => {
-              // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional text without stable ids
-              return <li key={`${node.id}-line-${index}`}>{line}</li>;
-            })}
-          </ul>
-        )}
-        {node.refs.length > 0 && (
-          <div className="graph-node-refs">
-            {node.refs.map((ref) => (
+        {editing !== undefined ? (
+          <div className="note-editor">
+            <textarea
+              className="note-editor-input nodrag nowheel nopan"
+              rows={4}
+              value={editing.lines}
+              placeholder="输入注释内容；Ctrl/⌘+Enter 保存"
+              onChange={(event) => editing.onChangeLines(event.target.value)}
+              onKeyDown={onEditorKeyDown}
+            />
+            <div className="note-editor-refs">
+              {editing.refs.length === 0 ? (
+                <span className="note-editor-hint">从右侧圆点拖到目标节点以添加引用线</span>
+              ) : (
+                editing.refs.map((ref) => (
+                  <button
+                    type="button"
+                    className="ref-chip nodrag nopan"
+                    key={ref}
+                    title={`移除引用 ${ref}`}
+                    onClick={() => editing.onRemoveRef(ref)}
+                  >
+                    × {ref}
+                  </button>
+                ))
+              )}
+            </div>
+            {editing.error !== null && <p className="note-editor-error">{editing.error}</p>}
+            <div className="note-editor-actions">
               <button
                 type="button"
-                className="ref-chip nodrag nopan"
-                key={ref}
-                title={`打开引用 ${ref}`}
-                onClick={() => data.onOpenRef?.(ref)}
+                className="button button-small nodrag"
+                disabled={editing.saving}
+                onClick={editing.onSave}
               >
-                ↗ {ref}
+                {editing.saving ? "保存中…" : "保存"}
               </button>
-            ))}
+              <button
+                type="button"
+                className="button button-small nodrag"
+                disabled={editing.saving}
+                onClick={editing.onCancel}
+              >
+                取消
+              </button>
+            </div>
           </div>
+        ) : (
+          <>
+            {!isNote && (
+              <h4 className="graph-node-title" style={{ color }}>
+                {node.title}
+              </h4>
+            )}
+            {node.lines.length > 0 && (
+              <ul className="graph-node-lines">
+                {node.lines.map((line, index) => {
+                  // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional text without stable ids
+                  return <li key={`${node.id}-line-${index}`}>{line}</li>;
+                })}
+              </ul>
+            )}
+            {isNote && node.anchor !== undefined && (
+              <div className="graph-node-refs">
+                <button
+                  type="button"
+                  className="ref-chip nodrag nopan"
+                  title={`定位绑定节点 ${node.anchor}`}
+                  onClick={() => data.onFocusNode?.(node.anchor ?? "")}
+                >
+                  ⌖ 绑定 {node.anchor}
+                </button>
+              </div>
+            )}
+            {node.refs.length > 0 && (
+              <div className="graph-node-refs">
+                {node.refs.map((ref) => (
+                  <button
+                    type="button"
+                    className="ref-chip nodrag nopan"
+                    key={ref}
+                    title={isNote ? `定位引用节点 ${ref}` : `打开引用 ${ref}`}
+                    onClick={() => (isNote ? data.onFocusNode?.(ref) : data.onOpenRef?.(ref))}
+                  >
+                    ↗ {ref}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
 
       <span className="graph-node-id">{node.id}</span>
-      <Handle type="source" position={Position.Right} className="flow-handle-hidden" />
+      {isNote && (
+        <Handle
+          type="source"
+          position={Position.Right}
+          className={data.connectable === true ? "flow-handle-connectable" : "flow-handle-hidden"}
+        />
+      )}
     </div>
   );
 }

@@ -158,10 +158,14 @@ describe("operator node projection", () => {
           type: "note",
           status: "ready",
           title: "待验证假设",
+          anchor: "N1",
         },
       },
       { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
-      { op: "node.update", data: { id: "U1", status: "success", lines: ["已验证"] } },
+      {
+        op: "node.update",
+        data: { id: "U1", status: "success", lines: ["已验证"], refs: ["N1"] },
+      },
     ]);
 
     expect(projection.nodes[0]).toMatchObject({
@@ -169,6 +173,8 @@ describe("operator node projection", () => {
       type: "note",
       status: "success",
       lines: ["已验证"],
+      refs: ["N1"],
+      anchor: "N1",
     });
     expect(projection.nodes[1]).not.toHaveProperty("type", "note");
   });

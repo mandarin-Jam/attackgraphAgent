@@ -7,20 +7,27 @@ import {
   NODE_TYPES,
   type NodeStatus,
   type NodeType,
-  USER_NODE_STATUSES,
   type UserNodeAddInput,
-  type UserNodeStatus,
   type UserNodeUpdateInput,
 } from "@attackgraph/shared";
 import {
   Background,
+  type Connection,
   Controls,
+  type IsValidConnection,
   MiniMap,
   type Node,
   ReactFlow,
   type ReactFlowInstance,
 } from "@xyflow/react";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { GraphNodeView } from "./GraphNode.js";
 import {
   buildFlowGraph,
@@ -29,12 +36,14 @@ import {
   type FlowEdge,
   type FlowGraph,
   type FlowNode,
+  type FlowReferenceEdge,
   filtersActive,
   type GraphNodeData,
 } from "./model.js";
+import { ReferenceEdge } from "./ReferenceEdge.js";
 import { RoutedEdge } from "./RoutedEdge.js";
 
-/** UI-4: read-only React Flow canvas with status/type filters and text search. */
+/** UI-4: canvas with filters, operator annotations, and inline note editing. */
 
 export interface CanvasApi {
   graph(taskId: string, chain: string): Promise<GraphProjection>;
@@ -42,7 +51,7 @@ export interface CanvasApi {
 }
 
 export const NODE_TYPES_MAP = { graphNode: GraphNodeView };
-export const EDGE_TYPES_MAP = { routedEdge: RoutedEdge };
+export const EDGE_TYPES_MAP = { routedEdge: RoutedEdge, referenceEdge: ReferenceEdge };
 
 /** Optional operator-node mutations; omitted for read-only panes. */
 export interface CanvasNodeApi {
@@ -69,19 +78,23 @@ interface CanvasData {
   layout: LayoutResult;
 }
 
-type EditorTarget = { kind: "create" } | { kind: "edit"; nodeId: string };
+type EditorTarget = { kind: "create"; anchorId: string } | { kind: "edit"; nodeId: string };
 
-interface EditorForm {
-  status: UserNodeStatus;
-  title: string;
+interface Draft {
   lines: string;
+  refs: string[];
 }
 
-const EMPTY_FORM: EditorForm = {
-  status: "ready",
-  title: "",
-  lines: "",
-};
+interface ContextMenuState {
+  nodeId: string;
+  x: number;
+  y: number;
+}
+
+const DRAFT_ID = "__note_draft__";
+const EMPTY_DRAFT: Draft = { lines: "", refs: [] };
+const NOTE_CARD_WIDTH = 300;
+const NOTE_CARD_HEIGHT = 220;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -92,14 +105,6 @@ function splitEntries(text: string): string[] {
     .split(/\r?\n/)
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
-}
-
-function formFromNode(node: GraphNode): EditorForm {
-  return {
-    status: node.status as UserNodeStatus,
-    title: node.title,
-    lines: node.lines.join("\n"),
-  };
 }
 
 export function CanvasPane({
@@ -116,9 +121,10 @@ export function CanvasPane({
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<CanvasFilters>(EMPTY_FILTERS);
   const [editor, setEditor] = useState<EditorTarget | null>(null);
-  const [form, setForm] = useState<EditorForm>(EMPTY_FORM);
+  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [editorError, setEditorError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [positionOverrides, setPositionOverrides] = useState<
     Record<string, { x: number; y: number }>
   >({});
@@ -148,34 +154,202 @@ export function CanvasPane({
     };
   }, [client, taskId, chain, revision, reloadKey]);
 
+  const focusNode = useCallback((nodeId: string) => {
+    const instance = flowInstanceRef.current;
+    const target = latestFlowRef.current?.nodes.find((item) => item.id === nodeId);
+    if (instance === null || target === undefined) return;
+    void instance.setCenter(
+      target.position.x + target.width / 2,
+      target.position.y + target.height / 2,
+      { zoom: 1.15, duration: 350 },
+    );
+  }, []);
+
+  const cancelEditor = useCallback(() => {
+    setEditor(null);
+    setDraft(EMPTY_DRAFT);
+    setEditorError(null);
+    setSaving(false);
+  }, []);
+
+  const saveDraft = useCallback(() => {
+    if (nodeApi === undefined || editor === null || saving) return;
+    const lines = splitEntries(draft.lines);
+    if (lines.length === 0) {
+      setEditorError("内容不能为空");
+      return;
+    }
+    setSaving(true);
+    setEditorError(null);
+    const request =
+      editor.kind === "create"
+        ? nodeApi.create({ anchor: editor.anchorId, lines, refs: draft.refs })
+        : nodeApi.update(editor.nodeId, { lines, refs: draft.refs });
+    void request
+      .then(() => {
+        setEditor(null);
+        setDraft(EMPTY_DRAFT);
+        setReloadKey((value) => value + 1);
+      })
+      .catch((reason: unknown) => setEditorError(messageOf(reason)))
+      .finally(() => setSaving(false));
+  }, [draft, editor, nodeApi, saving]);
+
+  const openCreate = useCallback(
+    (anchorId: string) => {
+      if (nodeApi === undefined || editor !== null) return;
+      setEditor({ kind: "create", anchorId });
+      setDraft(EMPTY_DRAFT);
+      setEditorError(null);
+      setMenu(null);
+    },
+    [editor, nodeApi],
+  );
+
+  const openEdit = useCallback(
+    (node: GraphNode) => {
+      if (nodeApi === undefined || node.type !== "note" || editor !== null) return;
+      setEditor({ kind: "edit", nodeId: node.id });
+      setDraft({ lines: node.lines.join("\n"), refs: [...node.refs] });
+      setEditorError(null);
+      setMenu(null);
+    },
+    [editor, nodeApi],
+  );
+
+  const editingSourceId =
+    editor === null ? null : editor.kind === "edit" ? editor.nodeId : DRAFT_ID;
+
   const flow = useMemo(() => {
     if (data === null) return null;
     const base = buildFlowGraph(data.projection, data.layout, filters);
+    const connectable = editor !== null && nodeApi !== undefined;
+    const editorData =
+      editor === null
+        ? undefined
+        : {
+            lines: draft.lines,
+            refs: draft.refs,
+            saving,
+            error: editorError,
+            onChangeLines: (lines: string) => setDraft((current) => ({ ...current, lines })),
+            onSave: saveDraft,
+            onCancel: cancelEditor,
+            onRemoveRef: (ref: string) =>
+              setDraft((current) => ({
+                ...current,
+                refs: current.refs.filter((item) => item !== ref),
+              })),
+          };
+
+    const nodes: FlowNode[] = base.nodes.map((flowNode) => {
+      const highlighted = flowNode.id === highlightNodeId;
+      const override = positionOverrides[flowNode.id];
+      const editing = editor !== null && editor.kind === "edit" && editor.nodeId === flowNode.id;
+      return {
+        ...flowNode,
+        position: override ?? flowNode.position,
+        connectable,
+        data: {
+          ...flowNode.data,
+          ...(onOpenRef === undefined ? {} : { onOpenRef }),
+          onFocusNode: focusNode,
+          highlighted,
+          dimmed: flowNode.data.dimmed === true && !highlighted,
+          connectable,
+          ...(editing && editorData !== undefined ? { editing: editorData } : {}),
+        },
+      };
+    });
+
+    if (editor?.kind === "create") {
+      const anchorFlow = base.nodes.find((item) => item.id === editor.anchorId);
+      const draftNode: FlowNode = {
+        id: DRAFT_ID,
+        type: "graphNode",
+        position: {
+          x: (anchorFlow?.position.x ?? 0) + (anchorFlow?.width ?? 180) + 64,
+          y: anchorFlow?.position.y ?? 0,
+        },
+        width: NOTE_CARD_WIDTH,
+        height: NOTE_CARD_HEIGHT,
+        draggable: false,
+        selectable: true,
+        connectable: true,
+        data: {
+          node: {
+            id: DRAFT_ID,
+            type: "note",
+            status: "ready",
+            title: "",
+            lines: [],
+            refs: [],
+            anchor: editor.anchorId,
+            significance: null,
+            archived: false,
+          },
+          onFocusNode: focusNode,
+          connectable: true,
+          ...(editorData === undefined ? {} : { editing: editorData }),
+        },
+      };
+      nodes.push(draftNode);
+    }
+
+    const visibleIds = new Set(nodes.map((item) => item.id));
+    const dimmedById = new Map(nodes.map((item) => [item.id, item.data.dimmed === true]));
+    const referenceEdges: FlowReferenceEdge[] = [];
+    const addReference = (source: string, target: string, isDraft: boolean): void => {
+      if (source === target || !visibleIds.has(target)) return;
+      referenceEdges.push({
+        id: `reference:${source}->${target}:${isDraft ? "draft" : "saved"}`,
+        type: "referenceEdge",
+        source,
+        target,
+        selectable: true,
+        data: {
+          noteId: source,
+          targetId: target,
+          draft: isDraft,
+          dimmed: dimmedById.get(source) === true || dimmedById.get(target) === true,
+        },
+      });
+    };
+
+    for (const flowNode of base.nodes) {
+      const graphNode = flowNode.data.node;
+      if (graphNode.type !== "note") continue;
+      if (editor?.kind === "edit" && editor.nodeId === graphNode.id) continue;
+      for (const ref of graphNode.refs) addReference(graphNode.id, ref, false);
+    }
+    if (editingSourceId !== null) {
+      for (const ref of draft.refs) addReference(editingSourceId, ref, true);
+    }
+
     const next: FlowGraph = {
       ...base,
-      nodes: base.nodes.map((flowNode) => {
-        const highlighted = flowNode.id === highlightNodeId;
-        const override = positionOverrides[flowNode.id];
-        return {
-          ...flowNode,
-          position: override ?? flowNode.position,
-          data: {
-            ...flowNode.data,
-            ...(onOpenRef === undefined ? {} : { onOpenRef }),
-            highlighted,
-            dimmed: flowNode.data.dimmed === true && !highlighted,
-          },
-        };
-      }),
+      nodes,
+      edges: [...base.edges, ...referenceEdges],
     };
     latestFlowRef.current = next;
     return next;
-  }, [data, filters, onOpenRef, highlightNodeId, positionOverrides]);
+  }, [
+    data,
+    filters,
+    onOpenRef,
+    highlightNodeId,
+    positionOverrides,
+    editor,
+    draft,
+    saving,
+    editorError,
+    saveDraft,
+    cancelEditor,
+    focusNode,
+    editingSourceId,
+    nodeApi,
+  ]);
 
-  const editedNode =
-    editor?.kind === "edit"
-      ? (flow?.nodes.find((item) => item.id === editor.nodeId)?.data.node ?? null)
-      : null;
   useEffect(() => {
     if (highlightNodeId === undefined) return;
     const instance = flowInstanceRef.current;
@@ -209,82 +383,83 @@ export function CanvasPane({
     setFilters((current) => ({ ...current, type }));
   }, []);
 
-  const openCreate = useCallback(() => {
-    setEditor({ kind: "create" });
-    setForm(EMPTY_FORM);
-    setEditorError(null);
-  }, []);
-
-  const openEdit = useCallback((node: GraphNode) => {
-    if (node.type !== "note") return;
-    setEditor({ kind: "edit", nodeId: node.id });
-    setForm(formFromNode(node));
-    setEditorError(null);
-  }, []);
-
-  const submitEditor = useCallback(
-    async (event: FormEvent) => {
-      event.preventDefault();
-      if (nodeApi === undefined || editor === null) return;
-      const title = form.title.trim();
-      if (title.length === 0) {
-        setEditorError("标题不能为空");
-        return;
-      }
-      const lines = splitEntries(form.lines);
-      setSaving(true);
-      setEditorError(null);
-      try {
-        if (editor.kind === "create") {
-          const input: UserNodeAddInput = {
-            status: form.status,
-            title,
-            lines,
-          };
-          await nodeApi.create(input);
-        } else {
-          if (editedNode === null) {
-            throw new Error(`节点 ${editor.nodeId} 已不存在`);
-          }
-          const input: UserNodeUpdateInput = {
-            title,
-            status: form.status,
-            lines,
-          };
-          await nodeApi.update(editor.nodeId, input);
-        }
-        setEditor(null);
-        setReloadKey((value) => value + 1);
-      } catch (reason) {
-        setEditorError(messageOf(reason));
-      } finally {
-        setSaving(false);
-      }
-    },
-    [editor, editedNode, form, nodeApi],
-  );
-
   const handleNodeClick = useCallback(
-    (_event: unknown, node: Node) => {
+    (_event: ReactMouseEvent, node: Node) => {
       const graphNode = (node.data as GraphNodeData | undefined)?.node;
       if (graphNode !== undefined) openEdit(graphNode);
     },
     [openEdit],
   );
 
+  const handleNodeContextMenu = useCallback(
+    (event: ReactMouseEvent, node: Node) => {
+      event.preventDefault();
+      if (nodeApi === undefined || editor !== null) return;
+      setMenu({ nodeId: node.id, x: event.clientX, y: event.clientY });
+    },
+    [editor, nodeApi],
+  );
+
   const handleNodeDragStop = useCallback(
     (_event: unknown, node: Node) => {
       if (nodeApi === undefined) return;
       const graphNode = (node.data as GraphNodeData | undefined)?.node;
-      if (graphNode?.type !== "note") return;
+      if (graphNode?.type !== "note" || graphNode.id === DRAFT_ID) return;
       const position = { x: node.position.x, y: node.position.y };
       setPositionOverrides((current) => ({ ...current, [node.id]: position }));
       void nodeApi.move(node.id, position).catch((reason: unknown) => {
-        setEditorError(`位置保存失败：${messageOf(reason)}`);
+        setError(`位置保存失败：${messageOf(reason)}`);
       });
     },
     [nodeApi],
   );
+
+  const handleConnect = useCallback(
+    (connection: Connection) => {
+      if (editor === null || editingSourceId === null) return;
+      const target = connection.target;
+      if (connection.source !== editingSourceId || target === null) return;
+      if (target === editingSourceId) return;
+      const anchorId = latestFlowRef.current?.nodes.find((item) => item.id === editingSourceId)
+        ?.data.node.anchor;
+      if (target === anchorId) return;
+      setDraft((current) =>
+        current.refs.includes(target) ? current : { ...current, refs: [...current.refs, target] },
+      );
+    },
+    [editingSourceId, editor],
+  );
+
+  const isValidConnection: IsValidConnection<FlowEdge> = useCallback(
+    (connection) => {
+      if (editor === null || editingSourceId === null) return false;
+      const target = connection.target;
+      if (connection.source !== editingSourceId || target === null) return false;
+      if (target === editingSourceId || target === DRAFT_ID) return false;
+      const nodes = latestFlowRef.current?.nodes ?? [];
+      if (!nodes.some((item) => item.id === target)) return false;
+      const anchorId = nodes.find((item) => item.id === editingSourceId)?.data.node.anchor;
+      return target !== anchorId;
+    },
+    [editor, editingSourceId],
+  );
+
+  const handleEdgeClick = useCallback(
+    (_event: ReactMouseEvent, edge: FlowEdge) => {
+      if (editor === null || editingSourceId === null) return;
+      if (edge.type !== "referenceEdge" || edge.source !== editingSourceId) return;
+      setDraft((current) => ({
+        ...current,
+        refs: current.refs.filter((item) => item !== edge.target),
+      }));
+    },
+    [editor, editingSourceId],
+  );
+
+  const menuNode =
+    menu === null
+      ? null
+      : (latestFlowRef.current?.nodes.find((item) => item.id === menu.nodeId)?.data.node ?? null);
 
   return (
     <div className="canvas-pane-canvas">
@@ -349,75 +524,8 @@ export function CanvasPane({
             清除筛选
           </button>
         )}
-        {nodeApi !== undefined && (
-          <button type="button" className="button button-small" onClick={openCreate}>
-            + 添加注释
-          </button>
-        )}
+        {nodeApi !== undefined && <span className="canvas-hint">右键节点新增用户注释</span>}
       </div>
-
-      {editor !== null && nodeApi !== undefined && (
-        <form className="canvas-editor" onSubmit={(event) => void submitEditor(event)}>
-          <div className="canvas-editor-heading">
-            <strong>{editor.kind === "create" ? "添加注释节点" : `编辑 ${editor.nodeId}`}</strong>
-            <button type="button" className="button button-small" onClick={() => setEditor(null)}>
-              取消
-            </button>
-          </div>
-          <div className="canvas-editor-fields">
-            <span className="canvas-editor-static">类型 {TYPE_ICONS.note} NOTE</span>
-            <label className="canvas-control">
-              <span>状态</span>
-              <select
-                value={form.status}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    status: event.target.value as UserNodeStatus,
-                  }))
-                }
-              >
-                {USER_NODE_STATUSES.map((status) => (
-                  <option value={status} key={status}>
-                    {STATUS_LABELS[status]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="canvas-control canvas-editor-title">
-              <span>标题</span>
-              <input
-                type="text"
-                value={form.title}
-                maxLength={256}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, title: event.target.value }))
-                }
-              />
-            </label>
-          </div>
-          <label className="canvas-control">
-            <span>明细（每行一条）</span>
-            <textarea
-              rows={4}
-              value={form.lines}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, lines: event.target.value }))
-              }
-            />
-          </label>
-          {editorError !== null && (
-            <p className="alert alert-error canvas-editor-error" role="alert">
-              {editorError}
-            </p>
-          )}
-          <div className="canvas-editor-actions">
-            <button type="submit" className="button button-small" disabled={saving}>
-              {saving ? "保存中…" : "保存"}
-            </button>
-          </div>
-        </form>
-      )}
 
       {loading && data === null ? (
         <p className="empty-hint canvas-message" role="status">
@@ -461,13 +569,19 @@ export function CanvasPane({
                 flowInstanceRef.current = instance;
               }}
               onNodeClick={handleNodeClick}
+              onNodeContextMenu={handleNodeContextMenu}
               onNodeDragStop={handleNodeDragStop}
+              onPaneClick={() => setMenu(null)}
+              onConnect={handleConnect}
+              isValidConnection={isValidConnection}
+              onEdgeClick={handleEdgeClick}
+              nodesConnectable={editor !== null && nodeApi !== undefined}
+              edgesFocusable={editor !== null}
+              deleteKeyCode={null}
               fitView
               fitViewOptions={{ padding: 0.15 }}
               minZoom={0.1}
               maxZoom={2}
-              nodesConnectable={false}
-              edgesFocusable={false}
               proOptions={{ hideAttribution: true }}
             >
               <Background gap={24} color="#222b36" />
@@ -485,6 +599,56 @@ export function CanvasPane({
             </ReactFlow>
           </div>
         </>
+      )}
+
+      {menu !== null && menuNode !== null && (
+        <div
+          className="canvas-context-menu"
+          style={{ left: menu.x, top: menu.y }}
+          role="menu"
+          onMouseLeave={() => setMenu(null)}
+        >
+          <button type="button" role="menuitem" onClick={() => openCreate(menu.nodeId)}>
+            新增用户节点
+          </button>
+          {menuNode.type === "note" && (
+            <button type="button" role="menuitem" onClick={() => openEdit(menuNode)}>
+              编辑注释
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              focusNode(menu.nodeId);
+              setMenu(null);
+            }}
+          >
+            聚焦节点
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void navigator.clipboard.writeText(menu.nodeId);
+              setMenu(null);
+            }}
+          >
+            复制节点 ID
+          </button>
+          {menuNode.type !== "note" && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setFilters((current) => ({ ...current, type: menuNode.type }));
+                setMenu(null);
+              }}
+            >
+              按此类型筛选
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

@@ -17,17 +17,41 @@ export interface CanvasFilters {
 
 export const EMPTY_FILTERS: CanvasFilters = { search: "", status: "all", type: "all" };
 
+/** Draft/inline editor state attached to a note flow node. */
+export interface NoteEditorData {
+  lines: string;
+  refs: string[];
+  saving: boolean;
+  error: string | null;
+  onChangeLines: (value: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onRemoveRef: (ref: string) => void;
+}
+
 export interface GraphNodeData extends Record<string, unknown> {
   node: GraphNode;
   onOpenRef?: (ref: string) => void;
+  onFocusNode?: (nodeId: string) => void;
   highlighted?: boolean;
   /** Filters highlight matches instead of hiding non-matches. */
   dimmed?: boolean;
+  /** Inline note editing; only present for the active note. */
+  editing?: NoteEditorData;
+  /** Operators may drop reference lines while editing. */
+  connectable?: boolean;
 }
 
 export interface RoutedEdgeData extends Record<string, unknown> {
   edge: GraphEdge;
   sections: LayoutEdgeSection[];
+  dimmed?: boolean;
+}
+
+export interface ReferenceEdgeData extends Record<string, unknown> {
+  noteId: string;
+  targetId: string;
+  draft: boolean;
   dimmed?: boolean;
 }
 
@@ -40,10 +64,12 @@ export interface FlowNode {
   /** Operator annotations may be dragged; Agent nodes stay read-only. */
   draggable: boolean;
   selectable: boolean;
+  /** Only note nodes (and the active editor) participate in connections. */
+  connectable?: boolean;
   data: GraphNodeData;
 }
 
-export interface FlowEdge {
+export interface FlowRoutedEdge {
   id: string;
   type: "routedEdge";
   source: string;
@@ -51,6 +77,17 @@ export interface FlowEdge {
   selectable: false;
   data: RoutedEdgeData;
 }
+
+export interface FlowReferenceEdge {
+  id: string;
+  type: "referenceEdge";
+  source: string;
+  target: string;
+  selectable: true;
+  data: ReferenceEdgeData;
+}
+
+export type FlowEdge = FlowRoutedEdge | FlowReferenceEdge;
 
 export interface FlowGraph {
   nodes: FlowNode[];
@@ -113,6 +150,7 @@ export function buildFlowGraph(
         height: box.height,
         draggable: node.type === "note",
         selectable: true,
+        connectable: node.type === "note",
         data: { node, dimmed: active && !matchedIds.has(node.id) },
       };
     }),

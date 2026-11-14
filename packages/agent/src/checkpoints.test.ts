@@ -92,6 +92,75 @@ describe("buildCheckpoint", () => {
   });
 });
 
+function operatorProjection(options: { archiveAnchor?: boolean; empty?: boolean } = {}) {
+  const empty = options.empty === true;
+  return {
+    chain: "root",
+    title: "root",
+    agent: "tester",
+    revision: 3,
+    nodes: [
+      {
+        id: "N1",
+        type: "observation" as const,
+        status: "fail" as const,
+        title: "/admin 返回 403",
+        lines: ["GET /admin -> 403"],
+        refs: [],
+        significance: null,
+        archived: options.archiveAnchor === true,
+      },
+      {
+        id: "N2",
+        type: "action" as const,
+        status: "success" as const,
+        title: "尝试登录",
+        lines: ["POST /rest/user/login"],
+        refs: [],
+        significance: null,
+        archived: false,
+      },
+      {
+        id: "U1",
+        type: "note" as const,
+        status: "ready" as const,
+        title: "优先测试 /admin",
+        lines: empty ? [] : ["优先测试 /admin", "改用低权限令牌"],
+        refs: ["N2"],
+        anchor: "N1",
+        significance: null,
+        archived: false,
+      },
+    ],
+    edges: [],
+  };
+}
+
+describe("operator notes", () => {
+  it("promotes notes with binding and references into the injected context", () => {
+    const status = graphStatus(operatorProjection());
+    expect(status.operatorNotes).toHaveLength(1);
+    expect(status.operatorNotes[0]).toMatchObject({
+      id: "U1",
+      lines: ["优先测试 /admin", "改用低权限令牌"],
+      anchor: { id: "N1" },
+      refs: [{ id: "N2" }],
+    });
+
+    const text = formatGraphContext(status);
+    expect(text).toContain("操作者注释（优先于自动规划）");
+    expect(text).toContain("优先测试 /admin");
+    expect(text).toContain("绑定节点：N1");
+    expect(text).toContain("引用节点");
+    expect(text).toContain("N2（action/success）");
+  });
+
+  it("skips annotations whose bound node is archived or whose content is empty", () => {
+    expect(graphStatus(operatorProjection({ archiveAnchor: true })).operatorNotes).toHaveLength(0);
+    expect(graphStatus(operatorProjection({ empty: true })).operatorNotes).toHaveLength(0);
+  });
+});
+
 describe("createGraphContextFilter", () => {
   it("appends context and checkpoint to existing instructions", async () => {
     const filter = createGraphContextFilter(() => projection(2, { running: 1 }));
