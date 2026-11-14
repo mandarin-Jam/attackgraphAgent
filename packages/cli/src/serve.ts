@@ -37,7 +37,9 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
   const global = await loadGlobalConfig(globalConfigPath);
 
   const executor =
-    options.executor === null ? undefined : (options.executor ?? new AgentTaskExecutor());
+    options.executor === null
+      ? undefined
+      : (options.executor ?? new AgentTaskExecutor({ limits: global.limits }));
   const service = new TaskService({
     runsRoot: options.runsDir,
     limits: global.limits,

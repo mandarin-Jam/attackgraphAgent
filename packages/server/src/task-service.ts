@@ -266,6 +266,12 @@ export class TaskService {
       return;
     }
 
+    // The task may have been paused, cancelled, or deleted while `start` was
+    // loading state. Do not let a stale loop run against a non-running task.
+    if (this.registry.get(record.id)?.status !== "running") {
+      control.cancel("state-changed");
+    }
+
     const settled = control.result
       .then((outcome) => this.finishExecution(record.id, outcome))
       .catch((error: unknown) =>

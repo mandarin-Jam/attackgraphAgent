@@ -174,6 +174,7 @@ describe("SVC-3 Agent runtime wiring", () => {
       expect.arrayContaining([
         "create_agent",
         "run_command",
+        "read_file",
         "graph_add",
         "graph_status",
         "create_vulnerability_report",

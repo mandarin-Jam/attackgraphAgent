@@ -15,6 +15,7 @@ import {
   SdkAgentRunner,
   type ShellToolPort,
   SingleAgentLoop,
+  type SubAgentExecutor,
 } from "@attackgraph/agent";
 import {
   buildTaskSummary,
@@ -29,12 +30,20 @@ import {
   AuditLog,
   createDockerPort,
   type DockerPort,
+  FileReader,
   networkPolicyFor,
+  QuotaManager,
   SandboxManager,
   ShellRunner,
   TargetScope,
 } from "@attackgraph/sandbox";
-import type { Budget, GraphProjection, TaskRecord, TaskSpec } from "@attackgraph/shared";
+import type {
+  Budget,
+  GlobalLimits,
+  GraphProjection,
+  TaskRecord,
+  TaskSpec,
+} from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
 import {
   createEventGraphToolStore,
@@ -64,6 +73,8 @@ export interface AgentTaskExecutorOptions {
   auditFor?: (request: TaskExecutionRequest) => AuditLog | undefined;
   language?: string;
   now?: () => Date;
+  /** Global agent/sandbox ceilings (SVC-5, SBX-5). */
+  limits?: GlobalLimits;
 }
 
 function initialPrompt(task: TaskRecord): string {
@@ -94,6 +105,7 @@ async function loadReportBook(runDir: string): Promise<ReportBook> {
 class TaskShellSession implements ShellToolPort {
   private readonly manager: SandboxManager;
   private readonly runner: ShellRunner;
+  private readonly files: FileReader;
   private readonly audit: AuditLog | undefined;
   private containerId: string | undefined;
   private opening: Promise<string> | undefined;
@@ -104,6 +116,7 @@ class TaskShellSession implements ShellToolPort {
       spec: TaskSpec;
       docker: DockerPort;
       audit?: AuditLog;
+      quota?: QuotaManager;
     },
   ) {
     this.manager = new SandboxManager({
@@ -113,8 +126,10 @@ class TaskShellSession implements ShellToolPort {
         ? {}
         : { resources: options.spec.sandbox.resources }),
       networkPolicy: networkPolicyFor(new TargetScope(options.task.targets), "bridge"),
+      ...(options.quota === undefined ? {} : { quota: options.quota }),
     });
     this.runner = new ShellRunner(options.docker);
+    this.files = new FileReader(options.docker);
     this.audit = options.audit;
   }
 
@@ -145,6 +160,27 @@ class TaskShellSession implements ShellToolPort {
     });
   }
 
+  async readFile(input: {
+    path: string;
+    maxBytes?: number;
+  }): Promise<{ path: string; size: number; truncated: boolean; text: string }> {
+    const containerId = await this.ensure();
+    await this.audit?.record({
+      ts: new Date().toISOString(),
+      taskId: this.options.task.id,
+      action: "file.read",
+      target: input.path,
+      outcome: "allowed",
+      ...(input.maxBytes === undefined ? {} : { detail: { maxBytes: input.maxBytes } }),
+    });
+    const file = await this.files.readText({
+      containerId,
+      path: input.path,
+      ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes }),
+    });
+    return { path: file.path, size: file.size, truncated: file.truncated, text: file.text };
+  }
+
   async close(): Promise<void> {
     if (this.containerId !== undefined) {
       await this.manager.destroy(this.containerId).catch(() => undefined);
@@ -155,7 +191,10 @@ class TaskShellSession implements ShellToolPort {
   private ensure(): Promise<string> {
     if (this.containerId !== undefined) return Promise.resolve(this.containerId);
     if (this.opening !== undefined) return this.opening;
-    this.opening = this.open();
+    this.opening = this.open().catch((error: unknown) => {
+      this.opening = undefined;
+      throw error;
+    });
     return this.opening;
   }
 
@@ -167,6 +206,9 @@ class TaskShellSession implements ShellToolPort {
       ...(this.options.spec.sandbox?.resources === undefined
         ? {}
         : { resources: this.options.spec.sandbox.resources }),
+      ...(this.options.spec.concurrency === undefined
+        ? {}
+        : { taskMaxSandboxes: this.options.spec.concurrency.max_sandboxes }),
     });
     await this.manager.start(sandbox.id);
     this.containerId = sandbox.id;
@@ -175,7 +217,11 @@ class TaskShellSession implements ShellToolPort {
 }
 
 export class AgentTaskExecutor implements TaskExecutor {
-  constructor(private readonly options: AgentTaskExecutorOptions = {}) {}
+  private readonly quota: QuotaManager | undefined;
+
+  constructor(private readonly options: AgentTaskExecutorOptions = {}) {
+    this.quota = options.limits === undefined ? undefined : new QuotaManager(options.limits);
+  }
 
   async start(request: TaskExecutionRequest): Promise<TaskExecutionControl> {
     const { task, spec, events, store } = request;
@@ -200,6 +246,7 @@ export class AgentTaskExecutor implements TaskExecutor {
             spec,
             docker: this.options.docker ?? createDockerPort(),
             ...(audit === undefined ? {} : { audit }),
+            ...(this.quota === undefined ? {} : { quota: this.quota }),
           });
     const actionTools = shell === undefined ? [] : createShellTools(shell);
 
@@ -221,22 +268,23 @@ export class AgentTaskExecutor implements TaskExecutor {
     if (task.mode === "multi") {
       const storeFor = (context: { chain: string; agent: string }) =>
         createEventGraphToolStore(events, context.chain, context.agent);
+      const subagents = new LoopSubAgentExecutor({
+        task: {
+          targets: task.targets,
+          mode: task.mode,
+          ...(this.options.language === undefined ? {} : { language: this.options.language }),
+        },
+        model: modelName,
+        storeFor,
+        budgetFor: () => new BudgetTracker(spec?.budget ?? DEFAULT_BUDGET),
+        ...(resolved === undefined ? {} : { modelProvider: resolved }),
+        reports,
+        control,
+        ...(actionTools.length === 0 ? {} : { extraTools: actionTools }),
+      });
       coordinator = new MultiAgentCoordinator({
         parentStore: rootStore,
-        executor: new LoopSubAgentExecutor({
-          task: {
-            targets: task.targets,
-            mode: task.mode,
-            ...(this.options.language === undefined ? {} : { language: this.options.language }),
-          },
-          model: modelName,
-          storeFor,
-          budgetFor: () => new BudgetTracker(spec?.budget ?? DEFAULT_BUDGET),
-          ...(resolved === undefined ? {} : { modelProvider: resolved }),
-          reports,
-          control,
-          ...(actionTools.length === 0 ? {} : { extraTools: actionTools }),
-        }),
+        executor: this.withAgentQuota(subagents, task.id, spec),
         maxAgents: spec?.concurrency?.max_agents ?? DEFAULT_MAX_AGENTS,
         signal: control.signal,
         now,
@@ -288,6 +336,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     shell: TaskShellSession | undefined,
     now: () => Date,
   ): Promise<TaskExecutionOutcome> {
+    const taskLease = this.quota?.acquireTask(request.task.id);
     try {
       const result = await loop.start();
       if (
@@ -312,7 +361,30 @@ export class AgentTaskExecutor implements TaskExecutor {
       };
     } finally {
       await shell?.close();
+      taskLease?.release();
     }
+  }
+
+  /** SBX-5: bound subagents by both per-task and global ceilings. */
+  private withAgentQuota(
+    inner: SubAgentExecutor,
+    taskId: string,
+    spec: TaskSpec | undefined,
+  ): SubAgentExecutor {
+    const quota = this.quota;
+    if (quota === undefined) return inner;
+    return {
+      run: async (context) => {
+        const lease = quota.acquireAgent(taskId, context.id, {
+          taskMaxAgents: spec?.concurrency?.max_agents ?? DEFAULT_MAX_AGENTS,
+        });
+        try {
+          return await inner.run(context);
+        } finally {
+          lease.release();
+        }
+      },
+    };
   }
 
   private async persistReports(
