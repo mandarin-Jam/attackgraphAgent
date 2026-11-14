@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ChainSummary } from "@attackgraph/core";
-import type { TaskRecord } from "@attackgraph/shared";
+import type { GraphNode, GraphProjection, TaskRecord } from "@attackgraph/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,8 +12,30 @@ import {
 } from "./TaskDetail.js";
 
 vi.mock("../canvas/CanvasPane.js", () => ({
-  CanvasPane: ({ chain }: { chain: string }) => <div data-testid="canvas-pane">{chain}</div>,
+  CanvasPane: ({ chain, highlightNodeId }: { chain: string; highlightNodeId?: string }) => (
+    <div data-testid="canvas-pane" data-highlight={highlightNodeId ?? ""}>
+      {chain}
+    </div>
+  ),
 }));
+
+function graphNode(overrides: Partial<GraphNode> = {}): GraphNode {
+  return {
+    id: "N1",
+    type: "communication",
+    status: "success",
+    title: "通信节点",
+    lines: [],
+    refs: [],
+    significance: null,
+    archived: false,
+    ...overrides,
+  };
+}
+
+function projection(chain: string, nodes: GraphNode[]): GraphProjection {
+  return { chain, title: chain, agent: "root", revision: 1, nodes, edges: [] };
+}
 
 const TASK_ID = "t-1";
 
@@ -47,17 +69,23 @@ function chain(overrides: Partial<ChainSummary> = {}): ChainSummary {
   };
 }
 
-function fakeApi(chains: ChainSummary[]): TaskDetailApi {
+function fakeApi(
+  chains: ChainSummary[],
+  graphs: Record<string, GraphProjection> = {},
+): TaskDetailApi {
   return {
     chains: vi.fn(async () => chains),
-    graph: vi.fn(async () => ({
-      chain: "root",
-      title: "",
-      agent: "",
-      nodes: [],
-      edges: [],
-      revision: 0,
-    })),
+    graph: vi.fn(
+      async (_taskId: string, chain: string) =>
+        graphs[chain] ?? {
+          chain,
+          title: "",
+          agent: "",
+          nodes: [],
+          edges: [],
+          revision: 0,
+        },
+    ),
     layout: vi.fn(async () => ({
       chain: "root",
       revision: 0,
@@ -171,6 +199,57 @@ describe("TaskDetail", () => {
     await screen.findAllByTestId("canvas-pane");
     expect(readOpenChains(localStorage, TASK_ID)).toEqual(["root"]);
     expect(screen.getAllByRole("article")).toHaveLength(1);
+  });
+
+  it("shows an overview and follows cross-chain refs into a highlighted pane", async () => {
+    const api = fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A", revision: 7 })], {
+      root: projection("root", [graphNode({ id: "N1", title: "移交凭据", refs: ["sub-1/N3"] })]),
+      "sub-1": projection("sub-1", [graphNode({ id: "N3" })]),
+    });
+    render(
+      <TaskDetail
+        task={task()}
+        client={api}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+
+    await screen.findByRole("button", { name: /^主画布/ });
+    fireEvent.click(screen.getByRole("button", { name: "总览" }));
+
+    expect(await screen.findByRole("region", { name: "任务总览" })).toBeTruthy();
+    const refButton = await screen.findByRole("button", { name: "↗ sub-1/N3" });
+    expect(screen.queryByTestId("canvas-pane")).toBeNull();
+
+    fireEvent.click(refButton);
+
+    const pane = await screen.findByTestId("canvas-pane");
+    expect(pane.textContent).toBe("sub-1");
+    expect(pane.getAttribute("data-highlight")).toBe("N3");
+    expect(screen.getByRole("button", { name: "画布" }).getAttribute("aria-pressed")).toBe("true");
+    expect(readOpenChains(localStorage, TASK_ID)).toEqual(["sub-1"]);
+  });
+
+  it("reports refs that point at a missing chain", async () => {
+    const api = fakeApi([chain()], {
+      root: projection("root", [graphNode({ refs: ["ghost/N1"] })]),
+    });
+    render(
+      <TaskDetail
+        task={task()}
+        client={api}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+
+    await screen.findByRole("button", { name: /^主画布/ });
+    fireEvent.click(screen.getByRole("button", { name: "总览" }));
+    fireEvent.click(await screen.findByRole("button", { name: "↗ ghost/N1" }));
+
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "找不到目标画布：ghost");
+    expect(screen.queryByTestId("canvas-pane")).toBeNull();
   });
 
   it("shows empty states and surfaces chain errors", async () => {

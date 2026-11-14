@@ -1,10 +1,11 @@
 import type { ChainSummary } from "@attackgraph/core";
-import type { TaskRecord } from "@attackgraph/shared";
+import type { GraphProjection, TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type CanvasApi, CanvasPane } from "../canvas/CanvasPane.js";
+import { type CrossChainRef, collectChainRefs, parseCanvasRef } from "../canvas/refs.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 
-/** UI-3: task detail with a chain list and persisted multi-canvas panes. */
+/** UI-3/UI-5: task detail with persisted multi-canvas panes, overview, and ref navigation. */
 
 export interface TaskDetailApi extends CanvasApi {
   chains(taskId: string): Promise<ChainSummary[]>;
@@ -59,11 +60,17 @@ export interface TaskDetailProps {
   refreshIntervalMs?: number;
 }
 
+type DetailView = "canvases" | "overview";
+
 export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }: TaskDetailProps) {
   const [chains, setChains] = useState<ChainSummary[]>([]);
   const [openChains, setOpenChains] = useState<string[]>(() =>
     readOpenChains(browserStorage(), task.id),
   );
+  const [view, setView] = useState<DetailView>("canvases");
+  const [highlight, setHighlight] = useState<Record<string, string>>({});
+  const [overviewRefs, setOverviewRefs] = useState<CrossChainRef[]>([]);
+  const [overviewLoading, setOverviewLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const activeRef = useRef(true);
@@ -102,6 +109,30 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
     writeOpenChains(browserStorage(), task.id, openChains);
   }, [openChains, task.id]);
 
+  useEffect(() => {
+    if (view !== "overview" || chains.length === 0) return;
+    let active = true;
+    setOverviewLoading(true);
+    void Promise.all(
+      chains.map(async (summary) => {
+        try {
+          return await client.graph(task.id, summary.chain);
+        } catch {
+          return null;
+        }
+      }),
+    ).then((projections) => {
+      if (!active) return;
+      setOverviewRefs(
+        collectChainRefs(projections.filter((item): item is GraphProjection => item !== null)),
+      );
+      setOverviewLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [view, chains, client, task.id]);
+
   const toggleChain = (chain: ChainSummary): void => {
     setOpenChains((current) =>
       current.includes(chain.chain)
@@ -112,7 +143,40 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
 
   const closeChain = (chain: string): void => {
     setOpenChains((current) => current.filter((item) => item !== chain));
+    setHighlight((current) => {
+      if (!(chain in current)) return current;
+      const next = { ...current };
+      delete next[chain];
+      return next;
+    });
   };
+
+  /** UI-5: follow a cross-canvas ref, opening or focusing the target pane. */
+  const openRef = useCallback(
+    (ref: string) => {
+      const parsed = parseCanvasRef(ref);
+      if (parsed === null) {
+        setError(`无效的画布引用：${ref}`);
+        return;
+      }
+      if (!chains.some((summary) => summary.chain === parsed.chain)) {
+        setError(`找不到目标画布：${parsed.chain}`);
+        return;
+      }
+      setError(null);
+      setOpenChains((current) =>
+        current.includes(parsed.chain) ? current : [...current, parsed.chain],
+      );
+      setHighlight((current) => {
+        const next = { ...current };
+        if (parsed.node === undefined) delete next[parsed.chain];
+        else next[parsed.chain] = parsed.node;
+        return next;
+      });
+      setView("canvases");
+    },
+    [chains],
+  );
 
   const openSummaries = openChains
     .map((name) => chains.find((chain) => chain.chain === name))
@@ -126,6 +190,24 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
           <p className="section-hint mono">{task.id}</p>
         </div>
         <div className="heading-meta">
+          <div className="view-toggle">
+            <button
+              type="button"
+              className={`button button-small${view === "overview" ? "" : " button-active"}`}
+              aria-pressed={view === "canvases"}
+              onClick={() => setView("canvases")}
+            >
+              画布
+            </button>
+            <button
+              type="button"
+              className={`button button-small${view === "overview" ? " button-active" : ""}`}
+              aria-pressed={view === "overview"}
+              onClick={() => setView("overview")}
+            >
+              总览
+            </button>
+          </div>
           <StatusBadge status={task.status} pauseReason={task.pauseReason} />
           <button type="button" className="button" onClick={onBack}>
             返回任务列表
@@ -177,8 +259,65 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
           )}
         </aside>
 
-        <section className="canvas-panes" aria-label="已打开的画布">
-          {openSummaries.length === 0 ? (
+        <section
+          className={view === "overview" ? "canvas-overview" : "canvas-panes"}
+          aria-label={view === "overview" ? "任务总览" : "已打开的画布"}
+        >
+          {view === "overview" ? (
+            overviewLoading ? (
+              <p className="empty-hint" role="status">
+                正在加载总览…
+              </p>
+            ) : chains.length === 0 ? (
+              <p className="empty-hint">该任务尚未产生画布。</p>
+            ) : (
+              <div className="overview-grid">
+                {chains.map((summary) => {
+                  const outgoing = overviewRefs.filter((ref) => ref.from === summary.chain);
+                  return (
+                    <article className="overview-card" key={summary.chain}>
+                      <header className="overview-card-header">
+                        <div>
+                          <h3>{summary.title || summary.chain}</h3>
+                          <p className="muted small mono">{summary.chain}</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="button button-small"
+                          onClick={() => toggleChain(summary)}
+                        >
+                          打开画布
+                        </button>
+                      </header>
+                      <p className="muted small">
+                        {summary.agent || "unknown"} · {summary.nodeCount} 节点 ·{" "}
+                        {summary.edgeCount} 边 · {summary.summaryCount} 个总结 · rev{" "}
+                        {summary.revision}
+                      </p>
+                      <div className="overview-refs">
+                        <span className="muted small">跨画布引用</span>
+                        {outgoing.length === 0 ? (
+                          <p className="muted small">无</p>
+                        ) : (
+                          outgoing.map((ref) => (
+                            <button
+                              type="button"
+                              className="ref-chip"
+                              key={`${ref.from}-${ref.ref}`}
+                              title={`来自 ${ref.sourceNode} ${ref.sourceTitle}`}
+                              onClick={() => openRef(ref.ref)}
+                            >
+                              ↗ {ref.ref}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )
+          ) : openSummaries.length === 0 ? (
             <div className="placeholder-panel">
               <h2>选择任务画布</h2>
               <p>点击左侧画布可并排打开多个窗格；打开状态会保存在当前浏览器。</p>
@@ -208,6 +347,8 @@ export function TaskDetail({ task, client, onBack, refreshIntervalMs = 10_000 }:
                     chain={chain.chain}
                     revision={chain.revision}
                     client={client}
+                    onOpenRef={openRef}
+                    highlightNodeId={highlight[chain.chain]}
                   />
                 </article>
               ))}

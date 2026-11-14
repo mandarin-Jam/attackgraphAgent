@@ -664,6 +664,80 @@ body {
   overflow: hidden;
 }
 
+.graph-node-copy {
+  margin-left: 6px;
+  border: 1px solid #3a4150;
+  border-radius: 4px;
+  padding: 0 6px;
+  background: #0f1218;
+  color: #9aa0b0;
+  font-size: 9px;
+}
+
+.graph-node-copy:hover {
+  color: #e6e8ee;
+}
+
+.graph-node-highlighted {
+  box-shadow: 0 0 0 3px rgba(77, 163, 255, 0.65);
+}
+
+.view-toggle {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.button-active {
+  border-color: #6f7b8f;
+  background: #232a36;
+  color: #ffffff;
+}
+
+.canvas-overview {
+  min-width: 0;
+}
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.overview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--panel);
+}
+
+.overview-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.overview-card-header h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.overview-refs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--panel-border);
+  padding-top: 8px;
+}
+
+.overview-refs p {
+  margin: 0;
+}
+
 @media (max-width: 800px) {
   .canvas-flow {
     height: 46vh;

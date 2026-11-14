@@ -19,6 +19,8 @@ export const EMPTY_FILTERS: CanvasFilters = { search: "", status: "all", type: "
 
 export interface GraphNodeData extends Record<string, unknown> {
   node: GraphNode;
+  onOpenRef?: (ref: string) => void;
+  highlighted?: boolean;
 }
 
 export interface RoutedEdgeData extends Record<string, unknown> {

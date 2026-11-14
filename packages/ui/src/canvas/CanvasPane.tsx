@@ -28,6 +28,8 @@ export interface CanvasPaneProps {
   chain: string;
   revision: number;
   client: CanvasApi;
+  onOpenRef?: (ref: string) => void;
+  highlightNodeId?: string;
 }
 
 interface CanvasData {
@@ -39,7 +41,14 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function CanvasPane({ taskId, chain, revision, client }: CanvasPaneProps) {
+export function CanvasPane({
+  taskId,
+  chain,
+  revision,
+  client,
+  onOpenRef,
+  highlightNodeId,
+}: CanvasPaneProps) {
   const [data, setData] = useState<CanvasData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -68,10 +77,21 @@ export function CanvasPane({ taskId, chain, revision, client }: CanvasPaneProps)
     };
   }, [client, taskId, chain, revision, reloadKey]);
 
-  const flow = useMemo(
-    () => (data === null ? null : buildFlowGraph(data.projection, data.layout, filters)),
-    [data, filters],
-  );
+  const flow = useMemo(() => {
+    if (data === null) return null;
+    const base = buildFlowGraph(data.projection, data.layout, filters);
+    return {
+      ...base,
+      nodes: base.nodes.map((flowNode) => ({
+        ...flowNode,
+        data: {
+          ...flowNode.data,
+          ...(onOpenRef === undefined ? {} : { onOpenRef }),
+          highlighted: flowNode.id === highlightNodeId,
+        },
+      })),
+    };
+  }, [data, filters, onOpenRef, highlightNodeId]);
 
   const updateSearch = useCallback((search: string) => {
     setFilters((current) => ({ ...current, search }));

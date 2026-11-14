@@ -1,17 +1,33 @@
 import { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "@attackgraph/layout/theme";
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
+import { useState } from "react";
 import type { GraphNodeData } from "./model.js";
+import { nodePlainText } from "./refs.js";
 
 export type CanvasFlowNode = Node<GraphNodeData, "graphNode">;
 
 export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
   const { node } = data;
   const color = STATUS_COLORS[node.status];
+  const [copied, setCopied] = useState(false);
+
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(nodePlainText(node));
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const highlightClass = data.highlighted === true ? " graph-node-highlighted" : "";
 
   return (
     <div
-      className={`graph-node graph-node-${node.status}${selected ? " graph-node-selected" : ""}`}
-      style={{ borderColor: selected ? "#ffffff" : "#2a3140" }}
+      className={`graph-node graph-node-${node.status}${
+        selected ? " graph-node-selected" : ""
+      }${highlightClass}`}
+      style={{ borderColor: selected || data.highlighted ? "#ffffff" : "#2a3140" }}
     >
       <Handle type="target" position={Position.Left} className="flow-handle-hidden" />
       <header className="graph-node-header" style={{ color }}>
@@ -20,6 +36,17 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
         </span>
         <span className="graph-node-type">{node.type.toUpperCase()}</span>
         <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>
+        <button
+          type="button"
+          className="graph-node-copy nodrag"
+          aria-label="复制节点内容"
+          title="复制节点内容"
+          onClick={() => {
+            void copy();
+          }}
+        >
+          {copied ? "已复制" : "复制"}
+        </button>
       </header>
 
       <div className="graph-node-body">
@@ -37,9 +64,15 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
         {node.refs.length > 0 && (
           <div className="graph-node-refs">
             {node.refs.map((ref) => (
-              <span className="ref-chip" key={ref}>
+              <button
+                type="button"
+                className="ref-chip nodrag nopan"
+                key={ref}
+                title={`打开引用 ${ref}`}
+                onClick={() => data.onOpenRef?.(ref)}
+              >
                 ↗ {ref}
-              </span>
+              </button>
             ))}
           </div>
         )}
