@@ -172,6 +172,13 @@ export function CanvasPane({
     setSaving(false);
   }, []);
 
+  /** Place a new note just right of the node it is bound to. */
+  const positionNearAnchor = useCallback((anchorId: string) => {
+    const anchor = latestFlowRef.current?.nodes.find((item) => item.id === anchorId);
+    if (anchor === undefined) return undefined;
+    return { x: anchor.position.x + anchor.width + 64, y: anchor.position.y };
+  }, []);
+
   const saveDraft = useCallback(() => {
     if (nodeApi === undefined || editor === null || saving) return;
     const lines = splitEntries(draft.lines);
@@ -183,7 +190,16 @@ export function CanvasPane({
     setEditorError(null);
     const request =
       editor.kind === "create"
-        ? nodeApi.create({ anchor: editor.anchorId, lines, refs: draft.refs })
+        ? nodeApi
+            .create({ anchor: editor.anchorId, lines, refs: draft.refs })
+            .then(async (result) => {
+              const position = positionNearAnchor(editor.anchorId);
+              if (position !== undefined) {
+                setPositionOverrides((current) => ({ ...current, [result.node.id]: position }));
+                await nodeApi.move(result.node.id, position).catch(() => undefined);
+              }
+              return result;
+            })
         : nodeApi.update(editor.nodeId, { lines, refs: draft.refs });
     void request
       .then(() => {
@@ -193,7 +209,7 @@ export function CanvasPane({
       })
       .catch((reason: unknown) => setEditorError(messageOf(reason)))
       .finally(() => setSaving(false));
-  }, [draft, editor, nodeApi, saving]);
+  }, [draft, editor, nodeApi, positionNearAnchor, saving]);
 
   const openCreate = useCallback(
     (anchorId: string) => {
@@ -254,6 +270,9 @@ export function CanvasPane({
           ...flowNode.data,
           ...(onOpenRef === undefined ? {} : { onOpenRef }),
           onFocusNode: focusNode,
+          ...(flowNode.data.node.type === "note"
+            ? { onEdit: () => openEdit(flowNode.data.node) }
+            : {}),
           highlighted,
           dimmed: flowNode.data.dimmed === true && !highlighted,
           connectable,
@@ -263,7 +282,7 @@ export function CanvasPane({
     });
 
     if (editor?.kind === "create") {
-      const anchorFlow = base.nodes.find((item) => item.id === editor.anchorId);
+      const anchorFlow = nodes.find((item) => item.id === editor.anchorId);
       const draftNode: FlowNode = {
         id: DRAFT_ID,
         type: "graphNode",
@@ -298,6 +317,7 @@ export function CanvasPane({
 
     const visibleIds = new Set(nodes.map((item) => item.id));
     const dimmedById = new Map(nodes.map((item) => [item.id, item.data.dimmed === true]));
+    const bindingEdges: FlowReferenceEdge[] = [];
     const referenceEdges: FlowReferenceEdge[] = [];
     const addReference = (source: string, target: string, isDraft: boolean): void => {
       if (source === target || !visibleIds.has(target)) return;
@@ -308,6 +328,7 @@ export function CanvasPane({
         target,
         selectable: true,
         data: {
+          kind: "reference",
           noteId: source,
           targetId: target,
           draft: isDraft,
@@ -315,6 +336,27 @@ export function CanvasPane({
         },
       });
     };
+
+    for (const flowNode of nodes) {
+      const graphNode = flowNode.data.node;
+      if (graphNode.type !== "note" || graphNode.anchor === undefined) continue;
+      if (!visibleIds.has(graphNode.anchor)) continue;
+      bindingEdges.push({
+        id: `binding:${graphNode.anchor}->${graphNode.id}`,
+        type: "referenceEdge",
+        source: graphNode.anchor,
+        target: graphNode.id,
+        selectable: false,
+        data: {
+          kind: "binding",
+          noteId: graphNode.id,
+          targetId: graphNode.anchor,
+          draft: graphNode.id === DRAFT_ID,
+          dimmed:
+            dimmedById.get(graphNode.anchor) === true || dimmedById.get(graphNode.id) === true,
+        },
+      });
+    }
 
     for (const flowNode of base.nodes) {
       const graphNode = flowNode.data.node;
@@ -329,7 +371,7 @@ export function CanvasPane({
     const next: FlowGraph = {
       ...base,
       nodes,
-      edges: [...base.edges, ...referenceEdges],
+      edges: [...base.edges, ...bindingEdges, ...referenceEdges],
     };
     latestFlowRef.current = next;
     return next;
@@ -345,6 +387,7 @@ export function CanvasPane({
     editorError,
     saveDraft,
     cancelEditor,
+    openEdit,
     focusNode,
     editingSourceId,
     nodeApi,
@@ -383,12 +426,34 @@ export function CanvasPane({
     setFilters((current) => ({ ...current, type }));
   }, []);
 
+  /** Add or remove a reference while editing by clicking a target node. */
+  const toggleDraftRef = useCallback(
+    (targetId: string) => {
+      if (editor === null || editingSourceId === null) return;
+      const source = latestFlowRef.current?.nodes.find((item) => item.id === editingSourceId);
+      if (targetId === editingSourceId || targetId === DRAFT_ID) return;
+      if (targetId === source?.data.node.anchor) return;
+      setDraft((current) => ({
+        ...current,
+        refs: current.refs.includes(targetId)
+          ? current.refs.filter((item) => item !== targetId)
+          : [...current.refs, targetId],
+      }));
+    },
+    [editor, editingSourceId],
+  );
+
   const handleNodeClick = useCallback(
     (_event: ReactMouseEvent, node: Node) => {
       const graphNode = (node.data as GraphNodeData | undefined)?.node;
-      if (graphNode !== undefined) openEdit(graphNode);
+      if (graphNode === undefined) return;
+      if (editor !== null) {
+        toggleDraftRef(graphNode.id);
+        return;
+      }
+      openEdit(graphNode);
     },
-    [openEdit],
+    [editor, openEdit, toggleDraftRef],
   );
 
   const handleNodeContextMenu = useCallback(
@@ -447,7 +512,8 @@ export function CanvasPane({
   const handleEdgeClick = useCallback(
     (_event: ReactMouseEvent, edge: FlowEdge) => {
       if (editor === null || editingSourceId === null) return;
-      if (edge.type !== "referenceEdge" || edge.source !== editingSourceId) return;
+      if (edge.type !== "referenceEdge" || edge.data.kind !== "reference") return;
+      if (edge.source !== editingSourceId) return;
       setDraft((current) => ({
         ...current,
         refs: current.refs.filter((item) => item !== edge.target),

@@ -721,10 +721,16 @@ body {
 }
 
 .flow-handle-connectable {
-  width: 10px;
-  height: 10px;
-  border: 1px solid #0a0b0f;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #0a0b0f;
   background: #8a7bff;
+  box-shadow: 0 0 0 3px rgba(138, 123, 255, 0.25);
+  cursor: crosshair;
+}
+
+.flow-handle-connectable:hover {
+  background: #b9b0ff;
 }
 
 .canvas-hint {
@@ -820,6 +826,12 @@ body {
 .edge-label-reference {
   border-color: #514a91;
   color: #b9b0ff;
+}
+
+.edge-label-binding {
+  border-color: #3a4150;
+  color: #9aa4b8;
+  font-size: 9px;
 }
 
 .canvas-pane .react-flow__controls,

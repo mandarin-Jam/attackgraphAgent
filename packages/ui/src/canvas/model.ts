@@ -33,6 +33,7 @@ export interface GraphNodeData extends Record<string, unknown> {
   node: GraphNode;
   onOpenRef?: (ref: string) => void;
   onFocusNode?: (nodeId: string) => void;
+  onEdit?: () => void;
   highlighted?: boolean;
   /** Filters highlight matches instead of hiding non-matches. */
   dimmed?: boolean;
@@ -49,6 +50,8 @@ export interface RoutedEdgeData extends Record<string, unknown> {
 }
 
 export interface ReferenceEdgeData extends Record<string, unknown> {
+  /** `binding` links a note to its anchor; `reference` is operator-drawn. */
+  kind: "binding" | "reference";
   noteId: string;
   targetId: string;
   draft: boolean;
@@ -83,7 +86,8 @@ export interface FlowReferenceEdge {
   type: "referenceEdge";
   source: string;
   target: string;
-  selectable: true;
+  /** Operator-drawn references can be clicked; binding lines cannot. */
+  selectable: boolean;
   data: ReferenceEdgeData;
 }
 

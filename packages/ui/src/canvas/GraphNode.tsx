@@ -1,6 +1,6 @@
 import { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "@attackgraph/layout/theme";
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useState } from "react";
 import type { GraphNodeData } from "./model.js";
 import { nodePlainText } from "./refs.js";
 
@@ -21,6 +21,9 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
       setCopied(false);
     }
   };
+
+  /** Buttons inside a node must not toggle the node's reference state. */
+  const stop = (event: MouseEvent): void => event.stopPropagation();
 
   const onEditorKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -53,13 +56,27 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
         <span className="graph-node-type">{node.type.toUpperCase()}</span>
         {isNote && <span className="graph-node-origin">用户</span>}
         {!isNote && <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>}
+        {isNote && editing === undefined && data.onEdit !== undefined && (
+          <button
+            type="button"
+            className="graph-node-copy nodrag"
+            aria-label="编辑注释"
+            onClick={(event) => {
+              stop(event);
+              data.onEdit?.();
+            }}
+          >
+            编辑
+          </button>
+        )}
         {editing === undefined && (
           <button
             type="button"
             className="graph-node-copy nodrag"
             aria-label="复制节点内容"
             title="复制节点内容"
-            onClick={() => {
+            onClick={(event) => {
+              stop(event);
               void copy();
             }}
           >
@@ -81,7 +98,9 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
             />
             <div className="note-editor-refs">
               {editing.refs.length === 0 ? (
-                <span className="note-editor-hint">从右侧圆点拖到目标节点以添加引用线</span>
+                <span className="note-editor-hint">
+                  点击目标节点，或从右侧圆点拖线，添加/移除引用
+                </span>
               ) : (
                 editing.refs.map((ref) => (
                   <button
@@ -89,7 +108,10 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
                     className="ref-chip nodrag nopan"
                     key={ref}
                     title={`移除引用 ${ref}`}
-                    onClick={() => editing.onRemoveRef(ref)}
+                    onClick={(event) => {
+                      stop(event);
+                      editing.onRemoveRef(ref);
+                    }}
                   >
                     × {ref}
                   </button>
@@ -102,7 +124,10 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
                 type="button"
                 className="button button-small nodrag"
                 disabled={editing.saving}
-                onClick={editing.onSave}
+                onClick={(event) => {
+                  stop(event);
+                  editing.onSave();
+                }}
               >
                 {editing.saving ? "保存中…" : "保存"}
               </button>
@@ -110,7 +135,10 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
                 type="button"
                 className="button button-small nodrag"
                 disabled={editing.saving}
-                onClick={editing.onCancel}
+                onClick={(event) => {
+                  stop(event);
+                  editing.onCancel();
+                }}
               >
                 取消
               </button>
@@ -137,7 +165,10 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
                   type="button"
                   className="ref-chip nodrag nopan"
                   title={`定位绑定节点 ${node.anchor}`}
-                  onClick={() => data.onFocusNode?.(node.anchor ?? "")}
+                  onClick={(event) => {
+                    stop(event);
+                    data.onFocusNode?.(node.anchor ?? "");
+                  }}
                 >
                   ⌖ 绑定 {node.anchor}
                 </button>
@@ -151,7 +182,11 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
                     className="ref-chip nodrag nopan"
                     key={ref}
                     title={isNote ? `定位引用节点 ${ref}` : `打开引用 ${ref}`}
-                    onClick={() => (isNote ? data.onFocusNode?.(ref) : data.onOpenRef?.(ref))}
+                    onClick={(event) => {
+                      stop(event);
+                      if (isNote) data.onFocusNode?.(ref);
+                      else data.onOpenRef?.(ref);
+                    }}
                   >
                     ↗ {ref}
                   </button>
@@ -163,13 +198,13 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
       </div>
 
       <span className="graph-node-id">{node.id}</span>
-      {isNote && (
-        <Handle
-          type="source"
-          position={Position.Right}
-          className={data.connectable === true ? "flow-handle-connectable" : "flow-handle-hidden"}
-        />
-      )}
+      <Handle
+        type="source"
+        position={Position.Right}
+        className={
+          isNote && data.connectable === true ? "flow-handle-connectable" : "flow-handle-hidden"
+        }
+      />
     </div>
   );
 }
