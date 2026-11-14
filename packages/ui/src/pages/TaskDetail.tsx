@@ -1,13 +1,18 @@
 import type { ChainSummary } from "@attackgraph/core";
 import type { GraphNode, GraphProjection, TaskRecord, UserNodeAddInput } from "@attackgraph/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
-import { type CanvasApi, type CanvasNodeApi, CanvasPane } from "../canvas/CanvasPane.js";
+import type { CanvasApi, CanvasNodeApi } from "../canvas/CanvasPane.js";
 import { type CrossChainRef, collectChainRefs, parseCanvasRef } from "../canvas/refs.js";
 import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 
 /** UI-3/UI-5/UI-6/UI-7: multi-canvas panes, overview, refs, reports, and live updates. */
+
+/** React Flow dominates the bundle; load the canvas only when a pane opens. */
+const CanvasPane = lazy(() =>
+  import("../canvas/CanvasPane.js").then((module) => ({ default: module.CanvasPane })),
+);
 
 export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
   chains(taskId: string): Promise<ChainSummary[]>;
@@ -95,6 +100,12 @@ interface RefReturnState {
   openChains: string[];
   highlight: Record<string, string>;
 }
+
+const VIEW_LABELS: Readonly<Record<DetailView, string>> = Object.freeze({
+  canvases: "画布",
+  overview: "总览",
+  reports: "报告",
+});
 
 export function TaskDetail({
   task,
@@ -282,40 +293,35 @@ export function TaskDetail({
     .map((name) => chains.find((chain) => chain.chain === name))
     .filter((chain): chain is ChainSummary => chain !== undefined);
 
+  const streamLabel = STREAM_LABELS[streamState];
+  const viewLabel =
+    view === "reports" ? "报告视图" : view === "overview" ? "任务总览" : "已打开的画布";
+
   return (
-    <section className="task-detail" aria-labelledby="task-detail-title">
+    <section className="task-detail" aria-labelledby="task-detail-title" aria-busy={loading}>
       <div className="section-heading">
         <div>
-          <h2 id="task-detail-title">{task.name}</h2>
-          <p className="section-hint mono">{task.id}</p>
+          <h2 id="task-detail-title" title={task.name}>
+            {task.name}
+          </h2>
+          <p className="section-hint mono" title={task.id} translate="no">
+            {task.id}
+          </p>
         </div>
         <div className="heading-meta">
-          <div className="view-toggle">
-            <button
-              type="button"
-              className={`button button-small${view === "overview" ? "" : " button-active"}`}
-              aria-pressed={view === "canvases"}
-              onClick={() => setView("canvases")}
-            >
-              画布
-            </button>
-            <button
-              type="button"
-              className={`button button-small${view === "overview" ? " button-active" : ""}`}
-              aria-pressed={view === "overview"}
-              onClick={() => setView("overview")}
-            >
-              总览
-            </button>
-            <button
-              type="button"
-              className={`button button-small${view === "reports" ? " button-active" : ""}`}
-              aria-pressed={view === "reports"}
-              onClick={() => setView("reports")}
-            >
-              报告
-            </button>
-          </div>
+          <fieldset className="view-toggle" aria-label="视图切换">
+            {(Object.keys(VIEW_LABELS) as DetailView[]).map((item) => (
+              <button
+                type="button"
+                className="button button-small"
+                key={item}
+                aria-pressed={view === item}
+                onClick={() => setView(item)}
+              >
+                {VIEW_LABELS[item]}
+              </button>
+            ))}
+          </fieldset>
           {refStack.length > 0 && (
             <button
               type="button"
@@ -326,9 +332,9 @@ export function TaskDetail({
               ← 返回上一画布
             </button>
           )}
-          {STREAM_LABELS[streamState] !== "" && (
+          {streamLabel !== "" && (
             <span className={`stream-state stream-${streamState}`} role="status">
-              {STREAM_LABELS[streamState]}
+              {streamLabel}
             </span>
           )}
           <StatusBadge
@@ -352,7 +358,7 @@ export function TaskDetail({
         <aside className="chain-list" aria-label="任务画布">
           <div className="chain-list-heading">
             <h3>任务画布</h3>
-            <span className="muted small">{chains.length}</span>
+            <span className="chain-count">{chains.length}</span>
           </div>
           {loading ? (
             <p className="empty-hint" role="status">
@@ -370,10 +376,13 @@ export function TaskDetail({
                       type="button"
                       className={`chain-item${open ? " chain-item-active" : ""}`}
                       aria-pressed={open}
+                      title={`${open ? "关闭" : "打开"}画布 ${chain.title || chain.chain}`}
                       onClick={() => toggleChain(chain)}
                     >
                       <span className="chain-item-title">{chain.title || chain.chain}</span>
-                      <span className="chain-item-meta mono">{chain.chain}</span>
+                      <span className="chain-item-meta mono" translate="no">
+                        {chain.chain}
+                      </span>
                       <span className="chain-item-meta">
                         {chain.agent || "unknown"} · {chain.nodeCount} 节点 · {chain.edgeCount} 边 ·
                         rev {chain.revision}
@@ -388,9 +397,7 @@ export function TaskDetail({
 
         <section
           className={view === "canvases" ? "canvas-panes" : "canvas-overview"}
-          aria-label={
-            view === "reports" ? "报告视图" : view === "overview" ? "任务总览" : "已打开的画布"
-          }
+          aria-label={viewLabel}
         >
           {view === "reports" ? (
             <ReportPanel taskId={task.id} client={client} refreshKey={reportRefreshKey} />
@@ -409,8 +416,12 @@ export function TaskDetail({
                     <article className="overview-card" key={summary.chain}>
                       <header className="overview-card-header">
                         <div>
-                          <h3>{summary.title || summary.chain}</h3>
-                          <p className="muted small mono">{summary.chain}</p>
+                          <h3 title={summary.title || summary.chain}>
+                            {summary.title || summary.chain}
+                          </h3>
+                          <p className="muted small mono" translate="no">
+                            {summary.chain}
+                          </p>
                         </div>
                         <button
                           type="button"
@@ -420,7 +431,7 @@ export function TaskDetail({
                           打开画布
                         </button>
                       </header>
-                      <p className="muted small">
+                      <p className="overview-meta">
                         {summary.agent || "unknown"} · {summary.nodeCount} 节点 ·{" "}
                         {summary.edgeCount} 边 · {summary.summaryCount} 个总结 · rev{" "}
                         {summary.revision}
@@ -459,8 +470,8 @@ export function TaskDetail({
                 <article className="canvas-pane" key={chain.chain}>
                   <header className="canvas-pane-header">
                     <div>
-                      <h3>{chain.title || chain.chain}</h3>
-                      <p className="muted small mono">
+                      <h3 title={chain.title || chain.chain}>{chain.title || chain.chain}</h3>
+                      <p className="muted small mono" translate="no">
                         {chain.chain} · rev {chain.revision} · {chain.summaryCount} 个总结
                       </p>
                     </div>
@@ -473,15 +484,23 @@ export function TaskDetail({
                       关闭
                     </button>
                   </header>
-                  <CanvasPane
-                    taskId={task.id}
-                    chain={chain.chain}
-                    revision={chain.revision}
-                    client={client}
-                    nodeApi={nodeApiFor(chain.chain)}
-                    onOpenRef={openRef}
-                    highlightNodeId={highlight[chain.chain]}
-                  />
+                  <Suspense
+                    fallback={
+                      <p className="empty-hint canvas-message" role="status">
+                        正在加载画布模块…
+                      </p>
+                    }
+                  >
+                    <CanvasPane
+                      taskId={task.id}
+                      chain={chain.chain}
+                      revision={chain.revision}
+                      client={client}
+                      nodeApi={nodeApiFor(chain.chain)}
+                      onOpenRef={openRef}
+                      highlightNodeId={highlight[chain.chain]}
+                    />
+                  </Suspense>
                 </article>
               ))}
             </div>

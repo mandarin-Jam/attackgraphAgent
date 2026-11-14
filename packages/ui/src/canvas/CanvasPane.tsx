@@ -13,9 +13,9 @@ import {
   Background,
   Controls,
   MiniMap,
-  type Node,
   ReactFlow,
   type ReactFlowInstance,
+  type Node as XYNode,
 } from "@xyflow/react";
 import {
   type MouseEvent as ReactMouseEvent,
@@ -89,6 +89,9 @@ const DRAFT_ID = "__note_draft__";
 const EMPTY_DRAFT: Draft = { lines: "" };
 const NOTE_CARD_WIDTH = 300;
 const NOTE_CARD_HEIGHT = 220;
+const MENU_WIDTH = 200;
+const MENU_HEIGHT = 190;
+const MENU_MARGIN = 8;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -99,6 +102,13 @@ function splitEntries(text: string): string[] {
     .split(/\r?\n/)
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+}
+
+function clampMenu(x: number, y: number): { x: number; y: number } {
+  return {
+    x: Math.max(MENU_MARGIN, Math.min(x, window.innerWidth - MENU_WIDTH - MENU_MARGIN)),
+    y: Math.max(MENU_MARGIN, Math.min(y, window.innerHeight - MENU_HEIGHT - MENU_MARGIN)),
+  };
 }
 
 export function CanvasPane({
@@ -119,6 +129,7 @@ export function CanvasPane({
   const [editorError, setEditorError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [liveMessage, setLiveMessage] = useState("");
   const [positionOverrides, setPositionOverrides] = useState<
     Record<string, { x: number; y: number }>
   >({});
@@ -126,6 +137,7 @@ export function CanvasPane({
   const activeRef = useRef(true);
   const flowInstanceRef = useRef<ReactFlowInstance<FlowNode, FlowEdge> | null>(null);
   const latestFlowRef = useRef<FlowGraph | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision and reloadKey intentionally retrigger the fetch
   useEffect(() => {
@@ -160,11 +172,14 @@ export function CanvasPane({
   }, []);
 
   const cancelEditor = useCallback(() => {
+    if (draft.lines.trim() !== "" && globalThis.confirm?.("放弃未保存的注释内容？") !== true) {
+      return;
+    }
     setEditor(null);
     setDraft(EMPTY_DRAFT);
     setEditorError(null);
     setSaving(false);
-  }, []);
+  }, [draft.lines]);
 
   const saveDraft = useCallback(() => {
     if (nodeApi === undefined || editor === null || saving) return;
@@ -182,6 +197,7 @@ export function CanvasPane({
       .then(() => {
         setEditor(null);
         setDraft(EMPTY_DRAFT);
+        setLiveMessage("用户注释已保存，已加入自动布局。");
         setReloadKey((value) => value + 1);
       })
       .catch((reason: unknown) => setEditorError(messageOf(reason)))
@@ -223,6 +239,7 @@ export function CanvasPane({
         data: {
           ...flowNode.data,
           ...(onOpenRef === undefined ? {} : { onOpenRef }),
+          ...(nodeApi === undefined ? {} : { onAnnotate: openCreate }),
           onFocusNode: focusNode,
           highlighted,
           dimmed: flowNode.data.dimmed === true && !highlighted,
@@ -306,6 +323,8 @@ export function CanvasPane({
     saveDraft,
     cancelEditor,
     focusNode,
+    nodeApi,
+    openCreate,
   ]);
 
   useEffect(() => {
@@ -322,6 +341,47 @@ export function CanvasPane({
     }, 30);
     return () => window.clearTimeout(timer);
   }, [highlightNodeId]);
+
+  // Menus are keyboard operable: focus enters on open, arrows cycle, Escape closes.
+  useEffect(() => {
+    if (menu === null) return;
+    const container = menuRef.current;
+    const items = (): HTMLButtonElement[] =>
+      Array.from(container?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+    items()[0]?.focus();
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMenu(null);
+        return;
+      }
+      if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        const all = items();
+        (event.key === "Home" ? all[0] : all[all.length - 1])?.focus();
+        return;
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      const all = items();
+      if (all.length === 0) return;
+      const index = all.indexOf(document.activeElement as HTMLButtonElement);
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      all[(index + delta + all.length) % all.length]?.focus();
+    };
+
+    const onPointerDown = (event: PointerEvent): void => {
+      if (container !== null && !container.contains(event.target as Node)) setMenu(null);
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [menu]);
 
   const filterActive = filtersActive(filters);
   const missingHighlight =
@@ -342,16 +402,17 @@ export function CanvasPane({
   }, []);
 
   const handleNodeContextMenu = useCallback(
-    (event: ReactMouseEvent, node: Node) => {
+    (event: ReactMouseEvent, node: XYNode) => {
       event.preventDefault();
       if (nodeApi === undefined || editor !== null) return;
-      setMenu({ nodeId: node.id, x: event.clientX, y: event.clientY });
+      const point = clampMenu(event.clientX, event.clientY);
+      setMenu({ nodeId: node.id, ...point });
     },
     [editor, nodeApi],
   );
 
   const handleNodeDragStop = useCallback(
-    (_event: unknown, node: Node) => {
+    (_event: unknown, node: XYNode) => {
       if (nodeApi === undefined) return;
       const graphNode = (node.data as GraphNodeData | undefined)?.node;
       if (graphNode?.type !== "note" || graphNode.id === DRAFT_ID) return;
@@ -376,14 +437,18 @@ export function CanvasPane({
           <span>搜索</span>
           <input
             type="search"
+            name="node-search"
             value={filters.search}
             placeholder="标题 / 明细 / ID"
+            autoComplete="off"
+            spellCheck={false}
             onChange={(event) => updateSearch(event.target.value)}
           />
         </label>
         <label className="canvas-control">
           <span>状态</span>
           <select
+            name="node-status-filter"
             value={filters.status}
             onChange={(event) =>
               updateStatus(
@@ -402,6 +467,7 @@ export function CanvasPane({
         <label className="canvas-control">
           <span>类型</span>
           <select
+            name="node-type-filter"
             value={filters.type}
             onChange={(event) =>
               updateType(event.target.value === "all" ? "all" : (event.target.value as NodeType))
@@ -417,13 +483,11 @@ export function CanvasPane({
         </label>
         {flow !== null && (
           <span className="canvas-count" role="status">
-            {filterActive
-              ? `高亮 ${flow.matchedNodes} / ${flow.totalNodes} 节点`
-              : `${flow.totalNodes} 节点`}{" "}
-            · {flow.edges.length} 条边
+            {filterActive ? "高亮 " : ""}
+            {flow.matchedNodes} / {flow.totalNodes} 节点 · {flow.edges.length} 条边
           </span>
         )}
-        {(filters.search !== "" || filters.status !== "all" || filters.type !== "all") && (
+        {filterActive && (
           <button
             type="button"
             className="button button-small"
@@ -432,8 +496,14 @@ export function CanvasPane({
             清除筛选
           </button>
         )}
-        {nodeApi !== undefined && <span className="canvas-hint">右键节点新增用户注释</span>}
+        {nodeApi !== undefined && (
+          <span className="canvas-hint">右键节点或选中后 Shift+F10 新增注释</span>
+        )}
       </div>
+
+      <p className="visually-hidden" role="status">
+        {liveMessage}
+      </p>
 
       {loading && data === null ? (
         <p className="empty-hint canvas-message" role="status">
@@ -491,7 +561,7 @@ export function CanvasPane({
               <MiniMap
                 pannable
                 zoomable
-                nodeColor={(node: Node) => {
+                nodeColor={(node: XYNode) => {
                   const graphNode = node.data?.node as { status?: NodeStatus } | undefined;
                   return graphNode?.status === undefined
                     ? "#555566"
@@ -505,13 +575,14 @@ export function CanvasPane({
 
       {menu !== null && menuNode !== null && (
         <div
+          ref={menuRef}
           className="canvas-context-menu"
           style={{ left: menu.x, top: menu.y }}
           role="menu"
-          onMouseLeave={() => setMenu(null)}
+          aria-label="节点操作"
         >
           <button type="button" role="menuitem" onClick={() => openCreate(menu.nodeId)}>
-            新增用户节点
+            <span aria-hidden="true">✎</span> 新增用户节点
           </button>
           <button
             type="button"
@@ -521,29 +592,35 @@ export function CanvasPane({
               setMenu(null);
             }}
           >
-            聚焦节点
+            <span aria-hidden="true">⌖</span> 聚焦节点
           </button>
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              void navigator.clipboard.writeText(menu.nodeId);
+              void navigator.clipboard
+                .writeText(menu.nodeId)
+                .then(() => setLiveMessage(`已复制节点 ID ${menu.nodeId}`))
+                .catch(() => setLiveMessage("复制节点 ID 失败"));
               setMenu(null);
             }}
           >
-            复制节点 ID
+            <span aria-hidden="true">⧉</span> 复制节点 ID
           </button>
           {menuNode.type !== "note" && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setFilters((current) => ({ ...current, type: menuNode.type }));
-                setMenu(null);
-              }}
-            >
-              按此类型筛选
-            </button>
+            <>
+              <hr className="context-menu-separator" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setFilters((current) => ({ ...current, type: menuNode.type }));
+                  setMenu(null);
+                }}
+              >
+                <span aria-hidden="true">▽</span> 按此类型筛选
+              </button>
+            </>
           )}
         </div>
       )}

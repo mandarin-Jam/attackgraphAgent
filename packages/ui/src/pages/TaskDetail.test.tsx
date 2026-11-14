@@ -183,7 +183,7 @@ describe("TaskDetail", () => {
       "true",
     );
     expect(screen.getAllByRole("article")).toHaveLength(2);
-    expect(screen.getAllByTestId("canvas-pane").map((pane) => pane.textContent)).toEqual([
+    expect((await screen.findAllByTestId("canvas-pane")).map((pane) => pane.textContent)).toEqual([
       "root",
       "sub-1",
     ]);

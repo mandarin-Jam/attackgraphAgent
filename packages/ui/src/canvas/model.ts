@@ -31,6 +31,8 @@ export interface GraphNodeData extends Record<string, unknown> {
   node: GraphNode;
   onOpenRef?: (ref: string) => void;
   onFocusNode?: (nodeId: string) => void;
+  /** Opens the annotation editor for this node; keyboard-accessible alternative to right-click. */
+  onAnnotate?: (nodeId: string) => void;
   highlighted?: boolean;
   /** Filters highlight matches instead of hiding non-matches. */
   dimmed?: boolean;
