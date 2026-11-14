@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ChainSummary, summarizeChains } from "@attackgraph/core";
 import {
@@ -8,6 +8,7 @@ import {
   layoutIncremental,
   renderSvg,
 } from "@attackgraph/layout";
+import { listTaskArtifacts } from "@attackgraph/reports";
 import {
   AttackgraphError,
   type GraphProjection,
@@ -229,40 +230,7 @@ export class TaskService {
 
   async artifacts(id: string): Promise<{ taskId: string; artifacts: ArtifactEntry[] }> {
     const record = this.getTask(id);
-    const artifacts: ArtifactEntry[] = [];
-
-    const add = async (kind: string, name: string): Promise<void> => {
-      const path = join(record.runDir, name);
-      try {
-        const info = await stat(path);
-        if (!info.isFile()) return;
-        artifacts.push({
-          kind,
-          name,
-          bytes: info.size,
-          modifiedAt: info.mtime.toISOString(),
-        });
-      } catch {
-        return;
-      }
-    };
-
-    await add("summary", RUN_FILES.taskSummary);
-    await add("vulnerabilities", RUN_FILES.vulnerabilitiesJson);
-    await add("vulnerabilities_csv", RUN_FILES.vulnerabilitiesCsv);
-    await add("coverage", RUN_FILES.coverage);
-    await add("sarif", RUN_FILES.sarif);
-
-    try {
-      const names = await readdir(join(record.runDir, RUN_DIRS.vulnerabilities));
-      for (const name of names.sort()) {
-        await add("vulnerability", join(RUN_DIRS.vulnerabilities, name));
-      }
-    } catch {
-      // Directory may not exist for older run dirs.
-    }
-
-    return { taskId: id, artifacts };
+    return { taskId: id, artifacts: await listTaskArtifacts(record.runDir) };
   }
 
   async reports(id: string): Promise<TaskReports> {
