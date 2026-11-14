@@ -132,6 +132,9 @@ importers:
       '@attackgraph/reports':
         specifier: workspace:*
         version: link:../reports
+      '@attackgraph/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
       '@attackgraph/shared':
         specifier: workspace:*
         version: link:../shared

@@ -11,6 +11,7 @@
     { "path": "../core" },
     { "path": "../layout" },
     { "path": "../reports" },
-    { "path": "../agent" }
+    { "path": "../agent" },
+    { "path": "../sandbox" }
   ]
 }

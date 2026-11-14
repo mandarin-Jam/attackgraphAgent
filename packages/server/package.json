@@ -22,6 +22,7 @@
     "@attackgraph/core": "workspace:*",
     "@attackgraph/layout": "workspace:*",
     "@attackgraph/reports": "workspace:*",
+    "@attackgraph/sandbox": "workspace:*",
     "@attackgraph/shared": "workspace:*"
   }
 }

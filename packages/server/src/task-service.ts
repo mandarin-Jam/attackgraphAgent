@@ -256,7 +256,15 @@ export class TaskService {
       const parsed: unknown = JSON.parse(
         await readFile(join(record.runDir, RUN_FILES.vulnerabilitiesJson), "utf8"),
       );
-      if (Array.isArray(parsed)) vulnerabilities = parsed;
+      if (Array.isArray(parsed)) {
+        vulnerabilities = parsed;
+      } else if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        Array.isArray((parsed as { vulnerabilities?: unknown }).vulnerabilities)
+      ) {
+        vulnerabilities = (parsed as { vulnerabilities: unknown[] }).vulnerabilities;
+      }
     } catch {
       vulnerabilities = [];
     }
