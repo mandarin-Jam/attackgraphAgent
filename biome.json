@@ -10,7 +10,8 @@
       "!**/runs",
       "!**/.runs",
       "!**/playwright-report",
-      "!**/test-results"
+      "!**/test-results",
+      "!legacy"
     ]
   },
   "formatter": {
