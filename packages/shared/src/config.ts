@@ -21,6 +21,8 @@ export const SandboxResourcesSchema = z.strictObject({
   memory: z.string().min(1).max(32),
 });
 
+export type SandboxResources = z.infer<typeof SandboxResourcesSchema>;
+
 export const SandboxConfigSchema = z.strictObject({
   image: z.string().min(1).max(512),
   resources: SandboxResourcesSchema.optional(),

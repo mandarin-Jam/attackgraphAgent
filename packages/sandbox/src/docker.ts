@@ -1,0 +1,75 @@
+import Dockerode from "dockerode";
+
+/** Subset of `docker inspect` used by the sandbox lifecycle. */
+export interface SandboxInspect {
+  Id: string;
+  Name: string;
+  State: {
+    Status: string;
+    Running: boolean;
+    ExitCode: number;
+    Pid: number;
+    StartedAt?: string;
+    FinishedAt?: string;
+  };
+  Config?: {
+    Image?: string;
+    Labels?: Record<string, string>;
+  };
+}
+
+/** Subset of `docker ps` used for task cleanup. */
+export interface SandboxContainerInfo {
+  Id: string;
+  Names: string[];
+  Image: string;
+  State: string;
+  Labels: Record<string, string>;
+}
+
+/** Narrow container surface so lifecycle logic is testable without Docker. */
+export interface SandboxContainer {
+  id: string;
+  start(options?: { detachKeys?: string }): Promise<unknown>;
+  stop(options?: { t?: number; signal?: string }): Promise<unknown>;
+  remove(options?: { force?: boolean; v?: boolean; link?: boolean }): Promise<unknown>;
+  inspect(): Promise<SandboxInspect>;
+}
+
+/** Narrow Docker surface used by `SandboxManager`. */
+export interface DockerPort {
+  createContainer(options: Dockerode.ContainerCreateOptions): Promise<SandboxContainer>;
+  getContainer(id: string): SandboxContainer;
+  listContainers(options?: Dockerode.ContainerListOptions): Promise<SandboxContainerInfo[]>;
+  ping(): Promise<unknown>;
+}
+
+/** Create the real Docker client; kept behind a port for fake-model tests. */
+export function createDockerPort(options?: Dockerode.DockerOptions): DockerPort {
+  return new Dockerode(options) as unknown as DockerPort;
+}
+
+export interface DockerErrorLike {
+  statusCode?: number;
+  reason?: string;
+  message?: string;
+}
+
+export function dockerStatusCode(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const candidate = error as DockerErrorLike;
+  return typeof candidate.statusCode === "number" ? candidate.statusCode : undefined;
+}
+
+export function dockerErrorMessage(error: unknown): string {
+  if (typeof error === "object" && error !== null) {
+    const candidate = error as DockerErrorLike;
+    if (typeof candidate.reason === "string" && candidate.reason.length > 0) {
+      return candidate.reason;
+    }
+    if (typeof candidate.message === "string" && candidate.message.length > 0) {
+      return candidate.message;
+    }
+  }
+  return String(error);
+}
