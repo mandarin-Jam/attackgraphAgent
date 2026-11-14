@@ -7,6 +7,7 @@ import {
   fixedNodeMeasurement,
   layoutGraph,
 } from "./layout.js";
+import { BODY_PADDING_Y, HEADER_HEIGHT, NODE_MIN_WIDTH, TITLE_LINE_HEIGHT } from "./measure.js";
 
 function node(id: string, overrides: Partial<GraphNode> = {}): GraphNode {
   return {
@@ -72,7 +73,13 @@ describe("layoutGraph", () => {
     expect(result.chain).toBe("task");
     expect(result.revision).toBe(7);
     expect(result.nodes.map((value) => value.id)).toEqual(["N1", "N2", "N3"]);
-    expect(result.nodes.every((value) => value.width === 240 && value.height === 96)).toBe(true);
+    expect(
+      result.nodes.every(
+        (value) =>
+          value.width === NODE_MIN_WIDTH &&
+          value.height === HEADER_HEIGHT + BODY_PADDING_Y * 2 + TITLE_LINE_HEIGHT,
+      ),
+    ).toBe(true);
 
     const [first, second, third] = result.nodes;
     expect(first?.x).toBeLessThan(second?.x ?? 0);

@@ -1,5 +1,6 @@
 import type { GraphNode, GraphProjection } from "@attackgraph/shared";
 import ElkConstructor, { type ELK, type ElkExtendedEdge, type ElkNode } from "elkjs";
+import { measureNode } from "./measure.js";
 import type {
   LayoutEdgeRoute,
   LayoutNodeBox,
@@ -35,7 +36,7 @@ export const DEFAULT_LAYOUT_OPTIONS: Readonly<Record<string, string>> = Object.f
   "elk.randomSeed": "1",
 });
 
-/** LAY-1 placeholder size; LAY-2 replaces it with the width table. */
+/** LAY-1 baseline size, kept for callers that want a uniform grid. */
 export function fixedNodeMeasurement(_node: GraphNode): NodeMeasurement {
   return { width: 240, height: 96 };
 }
@@ -131,7 +132,7 @@ export async function layoutGraph(
   projection: GraphProjection,
   options: LayoutOptions = {},
 ): Promise<LayoutResult> {
-  const measure = options.measure ?? fixedNodeMeasurement;
+  const measure = options.measure ?? measureNode;
   const graph = buildElkGraph(projection, measure);
 
   if ((graph.children ?? []).length === 0) {
