@@ -1381,9 +1381,9 @@ button:disabled {
 
 .ref-chip {
   display: inline-flex;
-  max-width: 100%;
+  max-width: calc(100% * 5 / 6);
   min-height: 26px;
-  flex: 1 1 96px;
+  flex: 0 1 auto;
   align-items: center;
   overflow: hidden;
   border: 1px solid #3a4252;
