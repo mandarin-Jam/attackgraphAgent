@@ -1,0 +1,69 @@
+import type { TaskMode } from "@attackgraph/shared";
+import type { ModelProvider } from "@openai/agents";
+import {
+  type AgentControl,
+  createTaskAgent,
+  SdkAgentRunner,
+  SingleAgentLoop,
+} from "./agent-loop.js";
+import type { BudgetTracker } from "./budget.js";
+import type { GraphToolStore } from "./graph-tools.js";
+import type { SubAgentExecutionContext, SubAgentExecutor, SubAgentOutcome } from "./multi-agent.js";
+
+export interface SubAgentTaskConfig {
+  targets: readonly string[];
+  mode: TaskMode;
+  language?: string;
+}
+
+export interface LoopSubAgentExecutorOptions {
+  task: SubAgentTaskConfig;
+  model: string;
+  /** Each subagent gets its own store bound to its chain and agent name. */
+  storeFor: (context: SubAgentExecutionContext) => GraphToolStore;
+  budgetFor: (context: SubAgentExecutionContext) => BudgetTracker;
+  modelProvider?: ModelProvider;
+  /** Optional parent control; cancellation propagates through the signal. */
+  control?: AgentControl;
+}
+
+/**
+ * AGT-6 adapter: run each subagent through the AGT-5 single-agent loop with a
+ * dedicated chain. The SDK runner owns model calls; all state stays in events.
+ */
+export class LoopSubAgentExecutor implements SubAgentExecutor {
+  constructor(private readonly options: LoopSubAgentExecutorOptions) {}
+
+  async run(context: SubAgentExecutionContext): Promise<SubAgentOutcome> {
+    const store = this.options.storeFor(context);
+    const agent = createTaskAgent({
+      name: context.agent,
+      chain: context.chain,
+      targets: this.options.task.targets,
+      mode: this.options.task.mode,
+      model: context.model ?? this.options.model,
+      store,
+      ...(this.options.task.language === undefined ? {} : { language: this.options.task.language }),
+    });
+    const runner = new SdkAgentRunner(agent, {
+      ...(this.options.modelProvider === undefined
+        ? {}
+        : { modelProvider: this.options.modelProvider }),
+    });
+    const loop = new SingleAgentLoop({
+      runner,
+      budget: this.options.budgetFor(context),
+      prompt: context.task,
+      projection: () => store.projection(),
+      ...(this.options.control === undefined ? {} : { control: this.options.control }),
+    });
+
+    const result = await loop.start();
+    return {
+      status: result.status,
+      ...(result.output === undefined ? {} : { output: result.output }),
+      ...(result.error === undefined ? {} : { error: result.error.message }),
+      ...(result.serializedState === undefined ? {} : { serializedState: result.serializedState }),
+    };
+  }
+}
