@@ -381,7 +381,7 @@ export class TaskService {
         inputs: [
           {
             op: "node.add" as const,
-            data: { id: nodeId, ...parsed.data, origin: "user" as const },
+            data: { id: nodeId, type: "note" as const, ...parsed.data },
             agent: "user",
           },
         ],
@@ -411,29 +411,19 @@ export class TaskService {
       if (current === undefined) {
         throw new AttackgraphError("NOT_FOUND", "node not found in chain", { chain, node: nodeId });
       }
-      if (current.origin !== "user") {
-        throw new AttackgraphError("VALIDATION_ERROR", "只能修改用户创建的节点", {
+      if (current.type !== "note") {
+        throw new AttackgraphError("VALIDATION_ERROR", "只能修改用户创建的注释节点", {
           node: nodeId,
         });
       }
       if (current.archived) {
         throw new AttackgraphError("CONFLICT", "node is archived", { node: nodeId });
       }
-      if (
-        parsed.data.refs !== undefined &&
-        parsed.data.refs.length > 0 &&
-        current.type !== "communication"
-      ) {
-        throw new AttackgraphError("VALIDATION_ERROR", "refs 只允许出现在 communication 节点", {
-          node: nodeId,
-        });
-      }
       const data = {
         id: nodeId,
         ...(parsed.data.title === undefined ? {} : { title: parsed.data.title }),
         ...(parsed.data.lines === undefined ? {} : { lines: parsed.data.lines }),
         ...(parsed.data.status === undefined ? {} : { status: parsed.data.status }),
-        ...(parsed.data.refs === undefined ? {} : { refs: parsed.data.refs }),
       };
       return {
         inputs: [{ op: "node.update" as const, data, agent: "user" }],
@@ -494,8 +484,10 @@ export class TaskService {
     if (node === undefined) {
       throw new AttackgraphError("NOT_FOUND", "node not found in chain", { chain, node: nodeId });
     }
-    if (node.origin !== "user") {
-      throw new AttackgraphError("VALIDATION_ERROR", "只能移动用户创建的节点", { node: nodeId });
+    if (node.type !== "note") {
+      throw new AttackgraphError("VALIDATION_ERROR", "只能移动用户创建的注释节点", {
+        node: nodeId,
+      });
     }
     if (node.archived) {
       throw new AttackgraphError("CONFLICT", "node is archived", { node: nodeId });

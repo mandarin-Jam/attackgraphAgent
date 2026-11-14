@@ -1,5 +1,6 @@
 import { type NewEventInput, nextNodeId, planSummary, SUMMARY_STATUSES } from "@attackgraph/core";
 import {
+  AgentNodeTypeSchema,
   AttackgraphError,
   ChainNameSchema,
   EdgeAddSchema,
@@ -8,7 +9,6 @@ import {
   NodeAddSchema,
   NodeIdSchema,
   NodeStatusSchema,
-  NodeTypeSchema,
   RefsSchema,
   TitleSchema,
 } from "@attackgraph/shared";
@@ -49,7 +49,7 @@ const GraphUpdateInputSchema = z.strictObject({
   chain: ChainArgSchema,
   id: NodeIdSchema,
   status: NodeStatusSchema.optional(),
-  type: NodeTypeSchema.optional(),
+  type: AgentNodeTypeSchema.optional(),
   title: TitleSchema.optional(),
   lines: LinesSchema.optional(),
   refs: RefsSchema.optional(),
@@ -94,8 +94,6 @@ export interface NodeRef {
   title: string;
   type: string;
   status: string;
-  /** Set for operator annotations; the Agent must not edit these nodes. */
-  origin?: "user";
 }
 
 export interface GraphStatus {
@@ -122,7 +120,6 @@ function toNodeRef(node: GraphProjection["nodes"][number]): NodeRef {
     title: node.title,
     type: node.type,
     status: node.status,
-    ...(node.origin === undefined ? {} : { origin: node.origin }),
   };
 }
 
@@ -155,7 +152,7 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
   if (visible.length >= 4 && summaries.length === 0) {
     hints.push("任务尚无 REPORT 总结；结果明确时调用 graph_summary");
   }
-  const userNodes = visible.filter((node) => node.origin === "user");
+  const userNodes = visible.filter((node) => node.type === "note");
   if (userNodes.length > 0) {
     hints.push(`有 ${userNodes.length} 个用户注释节点（U*），只读，不要 graph_update`);
   }
@@ -280,8 +277,8 @@ export class GraphToolService {
     input = GraphUpdateInputSchema.parse(input);
     this.assertChain(input.chain);
     const existing = this.store.projection().nodes.find((node) => node.id === input.id);
-    if (existing?.origin === "user") {
-      throw new AttackgraphError("VALIDATION_ERROR", "用户节点只能由用户修改", {
+    if (existing?.type === "note") {
+      throw new AttackgraphError("VALIDATION_ERROR", "用户注释节点只能由用户修改", {
         id: input.id,
       });
     }

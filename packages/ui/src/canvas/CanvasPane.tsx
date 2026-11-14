@@ -8,10 +8,8 @@ import {
   type NodeStatus,
   type NodeType,
   USER_NODE_STATUSES,
-  USER_NODE_TYPES,
   type UserNodeAddInput,
   type UserNodeStatus,
-  type UserNodeType,
   type UserNodeUpdateInput,
 } from "@attackgraph/shared";
 import {
@@ -74,19 +72,15 @@ interface CanvasData {
 type EditorTarget = { kind: "create" } | { kind: "edit"; nodeId: string };
 
 interface EditorForm {
-  type: UserNodeType;
   status: UserNodeStatus;
   title: string;
   lines: string;
-  refs: string;
 }
 
 const EMPTY_FORM: EditorForm = {
-  type: "observation",
   status: "ready",
   title: "",
   lines: "",
-  refs: "",
 };
 
 function messageOf(error: unknown): string {
@@ -102,11 +96,9 @@ function splitEntries(text: string): string[] {
 
 function formFromNode(node: GraphNode): EditorForm {
   return {
-    type: node.type as UserNodeType,
     status: node.status as UserNodeStatus,
     title: node.title,
     lines: node.lines.join("\n"),
-    refs: node.refs.join("\n"),
   };
 }
 
@@ -184,8 +176,6 @@ export function CanvasPane({
     editor?.kind === "edit"
       ? (flow?.nodes.find((item) => item.id === editor.nodeId)?.data.node ?? null)
       : null;
-  const editorType = editor?.kind === "create" ? form.type : editedNode?.type;
-
   useEffect(() => {
     if (highlightNodeId === undefined) return;
     const instance = flowInstanceRef.current;
@@ -226,7 +216,7 @@ export function CanvasPane({
   }, []);
 
   const openEdit = useCallback((node: GraphNode) => {
-    if (node.origin !== "user") return;
+    if (node.type !== "note") return;
     setEditor({ kind: "edit", nodeId: node.id });
     setForm(formFromNode(node));
     setEditorError(null);
@@ -247,11 +237,9 @@ export function CanvasPane({
       try {
         if (editor.kind === "create") {
           const input: UserNodeAddInput = {
-            type: form.type,
             status: form.status,
             title,
             lines,
-            ...(form.type === "communication" ? { refs: splitEntries(form.refs) } : {}),
           };
           await nodeApi.create(input);
         } else {
@@ -262,7 +250,6 @@ export function CanvasPane({
             title,
             status: form.status,
             lines,
-            ...(editedNode.type === "communication" ? { refs: splitEntries(form.refs) } : {}),
           };
           await nodeApi.update(editor.nodeId, input);
         }
@@ -289,7 +276,7 @@ export function CanvasPane({
     (_event: unknown, node: Node) => {
       if (nodeApi === undefined) return;
       const graphNode = (node.data as GraphNodeData | undefined)?.node;
-      if (graphNode?.origin !== "user") return;
+      if (graphNode?.type !== "note") return;
       const position = { x: node.position.x, y: node.position.y };
       setPositionOverrides((current) => ({ ...current, [node.id]: position }));
       void nodeApi.move(node.id, position).catch((reason: unknown) => {
@@ -378,30 +365,7 @@ export function CanvasPane({
             </button>
           </div>
           <div className="canvas-editor-fields">
-            {editor.kind === "create" ? (
-              <label className="canvas-control">
-                <span>类型</span>
-                <select
-                  value={form.type}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      type: event.target.value as UserNodeType,
-                    }))
-                  }
-                >
-                  {USER_NODE_TYPES.map((type) => (
-                    <option value={type} key={type}>
-                      {TYPE_ICONS[type]} {type.toUpperCase()}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <span className="canvas-editor-static">
-                类型 {editedNode?.type.toUpperCase() ?? "UNKNOWN"}
-              </span>
-            )}
+            <span className="canvas-editor-static">类型 {TYPE_ICONS.note} NOTE</span>
             <label className="canvas-control">
               <span>状态</span>
               <select
@@ -442,18 +406,6 @@ export function CanvasPane({
               }
             />
           </label>
-          {editorType === "communication" && (
-            <label className="canvas-control">
-              <span>引用（每行一个 `chain` 或 `chain/node`）</span>
-              <textarea
-                rows={2}
-                value={form.refs}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, refs: event.target.value }))
-                }
-              />
-            </label>
-          )}
           {editorError !== null && (
             <p className="alert alert-error canvas-editor-error" role="alert">
               {editorError}

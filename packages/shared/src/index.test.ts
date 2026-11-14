@@ -6,8 +6,8 @@ describe("shared ontology constants", () => {
     expect(EVENT_SCHEMA_VERSION).toBe(1);
   });
 
-  it("exposes all ten node types", () => {
-    expect(NODE_TYPES).toHaveLength(10);
+  it("exposes all eleven node types", () => {
+    expect(NODE_TYPES).toHaveLength(11);
     expect(new Set(NODE_TYPES).size).toBe(NODE_TYPES.length);
   });
 

@@ -18,10 +18,10 @@ function clip(value: string, max: number): string {
 }
 
 function nodeLine(
-  node: { id: string; title: string; origin?: "user" },
+  node: { id: string; title: string; type: string },
   maxTitleChars: number,
 ): string {
-  const label = node.origin === "user" ? "[用户] " : "";
+  const label = node.type === "note" ? "[用户] " : "";
   return `- ${node.id} | ${label}${clip(node.title, maxTitleChars)}`;
 }
 

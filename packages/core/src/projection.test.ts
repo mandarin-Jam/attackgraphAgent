@@ -149,16 +149,15 @@ describe("node projection", () => {
 });
 
 describe("operator node projection", () => {
-  it("preserves the user origin across updates and omits it for agent nodes", () => {
+  it("keeps operator notes as a dedicated type across updates", () => {
     const projection = project([
       {
         op: "node.add",
         data: {
           id: "U1",
-          type: "observation",
+          type: "note",
           status: "ready",
           title: "待验证假设",
-          origin: "user",
         },
       },
       { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
@@ -167,11 +166,11 @@ describe("operator node projection", () => {
 
     expect(projection.nodes[0]).toMatchObject({
       id: "U1",
+      type: "note",
       status: "success",
       lines: ["已验证"],
-      origin: "user",
     });
-    expect(projection.nodes[1]).not.toHaveProperty("origin");
+    expect(projection.nodes[1]).not.toHaveProperty("type", "note");
   });
 });
 

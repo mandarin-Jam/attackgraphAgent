@@ -182,13 +182,13 @@ describe("HTTP graph endpoints", () => {
     const created = await call(base, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: "observation", title: "人工备注", lines: ["待验证"] }),
+      body: JSON.stringify({ title: "人工备注", lines: ["待验证"] }),
     });
     expect(created.status).toBe(201);
     expect(created.body).toMatchObject({
       chain: "root",
       revision: 1,
-      node: { id: "U1", status: "ready", origin: "user", title: "人工备注" },
+      node: { id: "U1", type: "note", status: "ready", title: "人工备注" },
     });
 
     const updated = await call(`${base}/U1`, {
@@ -199,7 +199,7 @@ describe("HTTP graph endpoints", () => {
     expect(updated.status).toBe(200);
     expect(updated.body).toMatchObject({
       revision: 2,
-      node: { id: "U1", status: "success", origin: "user" },
+      node: { id: "U1", type: "note", status: "success" },
     });
 
     const moved = await call(`${base}/U1/position`, {
@@ -247,7 +247,7 @@ describe("HTTP graph endpoints", () => {
         await call(`/api/tasks/${taskId}/chains/nope/nodes`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ type: "observation", title: "x" }),
+          body: JSON.stringify({ title: "x" }),
         })
       ).status,
     ).toBe(404);

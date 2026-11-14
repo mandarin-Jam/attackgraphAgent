@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-/** Node types anchored to STIX 2.1 / ATT&CK (DESIGN §5.2). */
-export const NODE_TYPES = [
+/** Node types the Agent may author, anchored to STIX 2.1 / ATT&CK (DESIGN §5.2). */
+export const AGENT_NODE_TYPES = [
   "observation",
   "indicator",
   "asset",
@@ -13,6 +13,11 @@ export const NODE_TYPES = [
   "report",
   "communication",
 ] as const;
+
+export type AgentNodeType = (typeof AGENT_NODE_TYPES)[number];
+
+/** All node types; `note` is reserved for operator annotations. */
+export const NODE_TYPES = [...AGENT_NODE_TYPES, "note"] as const;
 
 export type NodeType = (typeof NODE_TYPES)[number];
 
@@ -33,6 +38,7 @@ export const EDGE_STYLES = ["", "dashed"] as const;
 
 export type EdgeStyle = (typeof EDGE_STYLES)[number];
 
+export const AgentNodeTypeSchema = z.enum(AGENT_NODE_TYPES);
 export const NodeTypeSchema = z.enum(NODE_TYPES);
 export const NodeStatusSchema = z.enum(NODE_STATUSES);
 export const EdgeStyleSchema = z.enum(EDGE_STYLES);

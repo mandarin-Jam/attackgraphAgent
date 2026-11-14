@@ -111,7 +111,7 @@ export function buildFlowGraph(
         position: { x: box.x, y: box.y },
         width: box.width,
         height: box.height,
-        draggable: node.origin === "user",
+        draggable: node.type === "note",
         selectable: true,
         data: { node, dimmed: active && !matchedIds.has(node.id) },
       };

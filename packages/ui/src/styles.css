@@ -696,8 +696,9 @@ body {
   font-size: 11px;
 }
 
-.graph-node-user {
+.graph-node-note {
   cursor: grab;
+  border-style: dashed;
 }
 
 .graph-node-origin {

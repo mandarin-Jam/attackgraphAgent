@@ -34,4 +34,5 @@ export const TYPE_ICONS: Readonly<Record<NodeType, string>> = Object.freeze({
   milestone: "★",
   report: "▣",
   communication: "⇄",
+  note: "✎",
 });

@@ -155,7 +155,7 @@ describe("buildFlowGraph", () => {
   it("allows operator nodes to be dragged while agent nodes stay fixed", () => {
     const userProjection: GraphProjection = {
       ...projection,
-      nodes: [node({ id: "U1", origin: "user", title: "人工备注" })],
+      nodes: [node({ id: "U1", type: "note", title: "人工备注" })],
       edges: [],
     };
     const userLayout: LayoutResult = {

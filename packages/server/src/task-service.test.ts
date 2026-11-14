@@ -194,15 +194,13 @@ describe("TaskService graph, layout, and SVG", () => {
     await tasks.createTask(config());
 
     const created = await tasks.createUserNode("task-1", "root", {
-      type: "observation",
       title: "人工假设",
       lines: ["检查 /admin"],
     });
     expect(created.node).toMatchObject({
       id: "U1",
-      type: "observation",
+      type: "note",
       status: "ready",
-      origin: "user",
     });
     expect(created.revision).toBe(1);
 
@@ -212,18 +210,17 @@ describe("TaskService graph, layout, and SVG", () => {
     });
     expect(updated).toMatchObject({
       revision: 2,
-      node: { id: "U1", title: "已验证", status: "success", origin: "user" },
+      node: { id: "U1", type: "note", title: "已验证", status: "success" },
     });
 
     const second = await tasks.createUserNode("task-1", "root", {
-      type: "goal",
       title: "目标",
     });
     expect(second.node.id).toBe("U2");
 
     const graph = await tasks.graph("task-1", "root");
     expect(graph.nodes.map((node) => node.id)).toEqual(["U1", "U2"]);
-    expect(graph.nodes.every((node) => node.origin === "user")).toBe(true);
+    expect(graph.nodes.every((node) => node.type === "note")).toBe(true);
   });
 
   it("rejects invalid operator input and agent-owned nodes", async () => {
@@ -235,11 +232,10 @@ describe("TaskService graph, layout, and SVG", () => {
     ]);
 
     await expect(
-      tasks.createUserNode("task-1", "root", { type: "exploit", title: "越权类型" }),
+      tasks.createUserNode("task-1", "root", { title: "越权类型", type: "exploit" }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(
       tasks.createUserNode("task-1", "root", {
-        type: "observation",
         title: "越权引用",
         refs: ["other/N1"],
       }),
@@ -258,7 +254,7 @@ describe("TaskService graph, layout, and SVG", () => {
   it("persists operator drag positions and overlays them on layout", async () => {
     const tasks = service();
     await tasks.createTask(config());
-    await tasks.createUserNode("task-1", "root", { type: "observation", title: "人工备注" });
+    await tasks.createUserNode("task-1", "root", { title: "人工备注" });
     await tasks.layout("task-1", "root");
 
     const moved = await tasks.setUserNodePosition("task-1", "root", "U1", { x: 42, y: 84 });
