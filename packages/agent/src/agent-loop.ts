@@ -1,3 +1,4 @@
+import type { ReportStore } from "@attackgraph/reports";
 import { AttackgraphError, type GraphProjection, type TaskMode } from "@attackgraph/shared";
 import {
   Agent,
@@ -11,6 +12,7 @@ import type { BudgetSnapshot, BudgetTracker, TokenUsage } from "./budget.js";
 import { createGraphContextFilter } from "./checkpoints.js";
 import { createGraphTools, type GraphToolStore } from "./graph-tools.js";
 import { buildSystemPrompt } from "./prompts.js";
+import { createReportTools } from "./report-tools.js";
 
 export type AgentControlState = "running" | "pause_requested" | "cancelled";
 
@@ -434,6 +436,8 @@ export interface CreateTaskAgentOptions {
   /** Model name passed to the run port's provider. */
   model: string;
   store: GraphToolStore;
+  /** When set, the agent can archive, list, and read vulnerability reports. */
+  reports?: ReportStore;
   language?: string;
 }
 
@@ -450,6 +454,9 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
     name: options.name,
     instructions,
     model: options.model,
-    tools: createGraphTools(options.store),
+    tools: [
+      ...createGraphTools(options.store),
+      ...(options.reports === undefined ? [] : createReportTools(options.reports)),
+    ],
   });
 }

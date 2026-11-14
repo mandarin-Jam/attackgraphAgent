@@ -5,4 +5,5 @@ export * from "./graph-tools.js";
 export * from "./model.js";
 export * from "./multi-agent.js";
 export * from "./prompts.js";
+export * from "./report-tools.js";
 export * from "./sub-agent-executor.js";

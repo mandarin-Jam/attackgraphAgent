@@ -1,4 +1,5 @@
 import { EventLog, projectEvents } from "@attackgraph/core";
+import { ReportBook } from "@attackgraph/reports";
 import { describe, expect, it } from "vitest";
 import type { GraphToolStore } from "./graph-tools.js";
 import {
@@ -282,6 +283,30 @@ describe("SDK wiring", () => {
     expect(agent.name).toBe("评估任务");
     expect(agent.tools).toHaveLength(6);
     expect(agent.instructions).toContain("task-chain");
+  });
+
+  it("adds report tools when a report store is provided", () => {
+    const agent = createTaskAgent({
+      name: "评估任务",
+      chain: "task-chain",
+      targets: ["https://example.com"],
+      mode: "single",
+      model: "gpt-4.1",
+      store: new MemoryStore(),
+      reports: new ReportBook(),
+    });
+
+    expect(agent.tools.map((definition) => definition.name)).toEqual([
+      "graph_add",
+      "graph_update",
+      "graph_summary",
+      "graph_link",
+      "graph_observe",
+      "graph_status",
+      "create_vulnerability_report",
+      "list_vulnerability_reports",
+      "get_vulnerability_report",
+    ]);
   });
 
   it("normalizes non-string output from the SDK runner", async () => {
