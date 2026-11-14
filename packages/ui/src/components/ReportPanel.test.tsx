@@ -135,6 +135,15 @@ describe("ReportPanel", () => {
     expect(screen.queryByText("src/auth.ts:42")).toBeNull();
   });
 
+  it("selects the vulnerability requested by the caller", async () => {
+    render(<ReportPanel taskId="t-1" client={fakeApi()} initialVulnerabilityId="xss" />);
+
+    expect(await screen.findByRole("heading", { name: /搜索反射型 XSS/ })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /搜索反射型 XSS/ }).getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
   it("refetches when the live refresh key changes", async () => {
     const api = fakeApi();
     const { rerender } = render(<ReportPanel taskId="t-1" client={api} refreshKey={0} />);

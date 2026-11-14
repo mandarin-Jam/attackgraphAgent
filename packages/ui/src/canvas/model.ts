@@ -1,21 +1,13 @@
 import type { LayoutEdgeSection, LayoutResult } from "@attackgraph/layout";
-import type {
-  GraphEdge,
-  GraphNode,
-  GraphProjection,
-  NodeStatus,
-  NodeType,
-} from "@attackgraph/shared";
+import type { GraphEdge, GraphNode, GraphProjection, NodeType } from "@attackgraph/shared";
 
 /** UI-4: pure projection from server graph + layout into read-only flow data. */
 
 export interface CanvasFilters {
-  search: string;
-  status: NodeStatus | "all";
   type: NodeType | "all";
 }
 
-export const EMPTY_FILTERS: CanvasFilters = { search: "", status: "all", type: "all" };
+export const EMPTY_FILTERS: CanvasFilters = { type: "all" };
 
 /** Draft/inline editor state attached to a note flow node. */
 export interface NoteEditorData {
@@ -97,19 +89,11 @@ export interface FlowGraph {
 }
 
 export function filtersActive(filters: CanvasFilters): boolean {
-  return filters.search.trim() !== "" || filters.status !== "all" || filters.type !== "all";
-}
-
-function searchableText(node: GraphNode): string {
-  return [node.id, node.title, ...node.lines].join("\n").toLocaleLowerCase();
+  return filters.type !== "all";
 }
 
 export function matchesFilters(node: GraphNode, filters: CanvasFilters): boolean {
-  if (filters.status !== "all" && node.status !== filters.status) return false;
-  if (filters.type !== "all" && node.type !== filters.type) return false;
-  const query = filters.search.trim().toLocaleLowerCase();
-  if (query.length === 0) return true;
-  return searchableText(node).includes(query);
+  return filters.type === "all" || node.type === filters.type;
 }
 
 export function truncateEdgeLabel(label: string, max = 16): string {

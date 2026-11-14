@@ -1,9 +1,8 @@
 import type { LayoutResult } from "@attackgraph/layout";
-import { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "@attackgraph/layout/theme";
+import { STATUS_COLORS, TYPE_ICONS } from "@attackgraph/layout/theme";
 import {
   type GraphNode,
   type GraphProjection,
-  NODE_STATUSES,
   NODE_TYPES,
   type NodeStatus,
   type NodeType,
@@ -389,14 +388,6 @@ export function CanvasPane({
       ? !flow.nodes.some((item) => item.id === highlightNodeId)
       : false;
 
-  const updateSearch = useCallback((search: string) => {
-    setFilters((current) => ({ ...current, search }));
-  }, []);
-
-  const updateStatus = useCallback((status: NodeStatus | "all") => {
-    setFilters((current) => ({ ...current, status }));
-  }, []);
-
   const updateType = useCallback((type: NodeType | "all") => {
     setFilters((current) => ({ ...current, type }));
   }, []);
@@ -434,37 +425,6 @@ export function CanvasPane({
     <div className="canvas-pane-canvas">
       <div className="canvas-toolbar">
         <label className="canvas-control">
-          <span>搜索</span>
-          <input
-            type="search"
-            name="node-search"
-            value={filters.search}
-            placeholder="标题 / 明细 / ID"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => updateSearch(event.target.value)}
-          />
-        </label>
-        <label className="canvas-control">
-          <span>状态</span>
-          <select
-            name="node-status-filter"
-            value={filters.status}
-            onChange={(event) =>
-              updateStatus(
-                event.target.value === "all" ? "all" : (event.target.value as NodeStatus),
-              )
-            }
-          >
-            <option value="all">全部</option>
-            {NODE_STATUSES.map((status) => (
-              <option value={status} key={status}>
-                {STATUS_LABELS[status]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="canvas-control">
           <span>类型</span>
           <select
             name="node-type-filter"
@@ -497,7 +457,7 @@ export function CanvasPane({
           </button>
         )}
         {nodeApi !== undefined && (
-          <span className="canvas-hint">右键节点或选中后 Shift+F10 新增注释</span>
+          <span className="canvas-hint">右键节点或使用节点上的 ✎ 按钮新增注释</span>
         )}
       </div>
 

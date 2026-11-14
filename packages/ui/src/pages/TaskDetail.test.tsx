@@ -5,17 +5,35 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EventSourceLike, MessageEventLike } from "../api/sse.js";
 import {
-  OPEN_CHAINS_STORAGE_PREFIX,
-  readOpenChains,
+  ACTIVE_CHAIN_STORAGE_PREFIX,
+  readActiveChain,
   TaskDetail,
   type TaskDetailApi,
-  writeOpenChains,
+  writeActiveChain,
 } from "./TaskDetail.js";
 
 vi.mock("../canvas/CanvasPane.js", () => ({
-  CanvasPane: ({ chain, highlightNodeId }: { chain: string; highlightNodeId?: string }) => (
+  CanvasPane: ({
+    chain,
+    highlightNodeId,
+    onOpenRef,
+  }: {
+    chain: string;
+    highlightNodeId?: string;
+    onOpenRef?: (ref: string) => void;
+  }) => (
     <div data-testid="canvas-pane" data-highlight={highlightNodeId ?? ""}>
       {chain}
+      {onOpenRef !== undefined && (
+        <button type="button" onClick={() => onOpenRef("sub-1/N3")}>
+          ↗ sub-1/N3
+        </button>
+      )}
+      {onOpenRef !== undefined && (
+        <button type="button" onClick={() => onOpenRef("ghost/N1")}>
+          ↗ ghost/N1
+        </button>
+      )}
     </div>
   ),
 }));
@@ -132,33 +150,22 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe("open-chain persistence", () => {
-  it("reads and writes a de-duplicated chain list", () => {
-    const storage = {
-      value: null as string | null,
-      getItem: () => storage.value,
-      setItem: (_key: string, next: string) => {
-        storage.value = next;
-      },
-    };
+describe("active-chain persistence", () => {
+  it("reads, writes, and clears the persisted chain", () => {
+    expect(readActiveChain(null, TASK_ID)).toBeNull();
+    expect(readActiveChain(localStorage, TASK_ID)).toBeNull();
 
-    expect(readOpenChains(storage, TASK_ID)).toEqual([]);
-    writeOpenChains(storage, TASK_ID, ["root", "sub", "root"]);
-    expect(storage.value).toBe('["root","sub","root"]');
-    expect(readOpenChains(storage, TASK_ID)).toEqual(["root", "sub"]);
-    expect(readOpenChains(null, TASK_ID)).toEqual([]);
-  });
+    writeActiveChain(localStorage, TASK_ID, "sub-1");
+    expect(localStorage.getItem(`${ACTIVE_CHAIN_STORAGE_PREFIX}${TASK_ID}`)).toBe("sub-1");
+    expect(readActiveChain(localStorage, TASK_ID)).toBe("sub-1");
 
-  it("ignores malformed persisted values", () => {
-    localStorage.setItem(`${OPEN_CHAINS_STORAGE_PREFIX}${TASK_ID}`, "{not-json");
-    expect(readOpenChains(localStorage, TASK_ID)).toEqual([]);
-    localStorage.setItem(`${OPEN_CHAINS_STORAGE_PREFIX}${TASK_ID}`, '{"chain":"root"}');
-    expect(readOpenChains(localStorage, TASK_ID)).toEqual([]);
+    writeActiveChain(localStorage, TASK_ID, null);
+    expect(readActiveChain(localStorage, TASK_ID)).toBeNull();
   });
 });
 
 describe("TaskDetail", () => {
-  it("lists chains and opens multiple canvas panes", async () => {
+  it("shows one canvas with tabs and switches them", async () => {
     const api = fakeApi([
       chain(),
       chain({ chain: "sub-1", title: "子任务 A", agent: "sub", revision: 7, summaryCount: 0 }),
@@ -172,27 +179,38 @@ describe("TaskDetail", () => {
       />,
     );
 
-    const rootButton = await screen.findByRole("button", { name: /^主画布/ });
-    const subButton = screen.getByRole("button", { name: /^子任务 A/ });
-    expect(rootButton.getAttribute("aria-pressed")).toBe("false");
+    const rootTab = await screen.findByRole("tab", { name: /主画布/ });
+    const subTab = screen.getByRole("tab", { name: /子任务 A/ });
+    expect(rootTab.getAttribute("aria-selected")).toBe("true");
+    expect(subTab.getAttribute("aria-selected")).toBe("false");
+    expect(await screen.findAllByTestId("canvas-pane")).toHaveLength(1);
+    expect(screen.getByTestId("canvas-pane").textContent).toContain("root");
 
-    fireEvent.click(rootButton);
-    fireEvent.click(subButton);
+    fireEvent.click(subTab);
 
-    expect(screen.getByRole("button", { name: /^主画布/ }).getAttribute("aria-pressed")).toBe(
+    expect(screen.getByRole("tab", { name: /子任务 A/ }).getAttribute("aria-selected")).toBe(
       "true",
     );
-    expect(screen.getAllByRole("article")).toHaveLength(2);
-    expect((await screen.findAllByTestId("canvas-pane")).map((pane) => pane.textContent)).toEqual([
-      "root",
-      "sub-1",
-    ]);
-
-    expect(readOpenChains(localStorage, TASK_ID)).toEqual(["root", "sub-1"]);
+    expect(screen.getAllByTestId("canvas-pane")).toHaveLength(1);
+    expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-1");
+    expect(readActiveChain(localStorage, TASK_ID)).toBe("sub-1");
   });
 
-  it("restores open panes from localStorage and closes them", async () => {
-    writeOpenChains(localStorage, TASK_ID, ["root"]);
+  it("restores the persisted chain and falls back when it is gone", async () => {
+    writeActiveChain(localStorage, TASK_ID, "sub-1");
+    const first = render(
+      <TaskDetail
+        task={task()}
+        client={fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A" })])}
+        onBack={() => undefined}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+
+    expect((await screen.findByTestId("canvas-pane")).textContent).toContain("sub-1");
+    first.unmount();
+
+    writeActiveChain(localStorage, TASK_ID, "gone");
     render(
       <TaskDetail
         task={task()}
@@ -202,30 +220,39 @@ describe("TaskDetail", () => {
       />,
     );
 
-    expect(await screen.findByTestId("canvas-pane")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "关闭画布 主画布" }));
-
-    expect(screen.queryByTestId("canvas-pane")).toBeNull();
-    expect(readOpenChains(localStorage, TASK_ID)).toEqual([]);
+    expect((await screen.findByTestId("canvas-pane")).textContent).toContain("root");
+    expect(readActiveChain(localStorage, TASK_ID)).toBe("root");
   });
 
-  it("drops persisted chains that no longer exist", async () => {
-    writeOpenChains(localStorage, TASK_ID, ["root", "gone"]);
+  it("switches tabs with Alt+number and arrow keys", async () => {
     render(
       <TaskDetail
         task={task()}
-        client={fakeApi([chain()])}
+        client={fakeApi([
+          chain(),
+          chain({ chain: "sub-1", title: "子任务 A" }),
+          chain({ chain: "sub-2", title: "子任务 B" }),
+        ])}
         onBack={() => undefined}
         refreshIntervalMs={1_000_000}
       />,
     );
 
-    await screen.findAllByTestId("canvas-pane");
-    expect(readOpenChains(localStorage, TASK_ID)).toEqual(["root"]);
-    expect(screen.getAllByRole("article")).toHaveLength(1);
+    await screen.findByRole("tab", { name: /主画布/ });
+    fireEvent.keyDown(window, { key: "2", code: "Digit2", altKey: true });
+    expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-1");
+
+    fireEvent.keyDown(window, { key: "3", code: "Numpad3", altKey: true });
+    expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-2");
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: /子任务 B/ }), { key: "ArrowLeft" });
+    expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-1");
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: /子任务 A/ }), { key: "ArrowRight" });
+    expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-2");
   });
 
-  it("shows an overview and follows cross-chain refs into a highlighted pane", async () => {
+  it("follows a cross-chain ref by switching tabs and highlighting the node", async () => {
     const api = fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A", revision: 7 })], {
       root: projection("root", [graphNode({ id: "N1", title: "移交凭据", refs: ["sub-1/N3"] })]),
       "sub-1": projection("sub-1", [graphNode({ id: "N3" })]),
@@ -239,20 +266,16 @@ describe("TaskDetail", () => {
       />,
     );
 
-    await screen.findByRole("button", { name: /^主画布/ });
-    fireEvent.click(screen.getByRole("button", { name: "总览" }));
-
-    expect(await screen.findByRole("region", { name: "任务总览" })).toBeTruthy();
-    const refButton = await screen.findByRole("button", { name: "↗ sub-1/N3" });
-    expect(screen.queryByTestId("canvas-pane")).toBeNull();
-
-    fireEvent.click(refButton);
+    await screen.findByRole("tab", { name: /主画布/ });
+    fireEvent.click(screen.getByRole("button", { name: "↗ sub-1/N3" }));
 
     const pane = await screen.findByTestId("canvas-pane");
-    expect(pane.textContent).toBe("sub-1");
+    expect(pane.textContent).toContain("sub-1");
     expect(pane.getAttribute("data-highlight")).toBe("N3");
-    expect(screen.getByRole("button", { name: "画布" }).getAttribute("aria-pressed")).toBe("true");
-    expect(readOpenChains(localStorage, TASK_ID)).toEqual(["sub-1"]);
+    expect(screen.getByRole("tab", { name: /子任务 A/ }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(readActiveChain(localStorage, TASK_ID)).toBe("sub-1");
   });
 
   it("applies live status, graph revision, and artifact events with reconnect state", async () => {
@@ -272,7 +295,7 @@ describe("TaskDetail", () => {
       />,
     );
 
-    await screen.findByRole("button", { name: /^主画布/ });
+    await screen.findByRole("tab", { name: /主画布/ });
     expect(sources[0]?.url).toBe("/api/tasks/t-1/stream");
 
     act(() => {
@@ -306,9 +329,9 @@ describe("TaskDetail", () => {
     expect(await screen.findByText(/正在重连/)).toBeTruthy();
   });
 
-  it("switches to the report view", async () => {
+  it("opens the report view initially and switches back to a canvas tab", async () => {
     const api: TaskDetailApi = {
-      ...fakeApi([chain()]),
+      ...fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A" })]),
       reports: vi.fn(async () => ({ summary: "任务完成", vulnerabilities: [] })),
     };
     render(
@@ -317,18 +340,20 @@ describe("TaskDetail", () => {
         client={api}
         onBack={() => undefined}
         refreshIntervalMs={1_000_000}
+        initialView="reports"
       />,
     );
-
-    await screen.findByRole("button", { name: /^主画布/ });
-    fireEvent.click(screen.getByRole("button", { name: "报告" }));
 
     expect(await screen.findByText("任务完成")).toBeTruthy();
     expect(screen.getByRole("region", { name: "任务总结" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "报告" }).getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("tab", { name: /子任务 A/ }));
+    expect((await screen.findByTestId("canvas-pane")).textContent).toContain("sub-1");
+    expect(screen.getByRole("button", { name: "画布" }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("reports refs that point at a missing chain", async () => {
+  it("reports refs that point at a missing chain without leaving the canvas", async () => {
     const api = fakeApi([chain()], {
       root: projection("root", [graphNode({ refs: ["ghost/N1"] })]),
     });
@@ -341,12 +366,11 @@ describe("TaskDetail", () => {
       />,
     );
 
-    await screen.findByRole("button", { name: /^主画布/ });
-    fireEvent.click(screen.getByRole("button", { name: "总览" }));
+    await screen.findByRole("tab", { name: /主画布/ });
     fireEvent.click(await screen.findByRole("button", { name: "↗ ghost/N1" }));
 
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "找不到目标画布：ghost");
-    expect(screen.queryByTestId("canvas-pane")).toBeNull();
+    expect((await screen.findByTestId("canvas-pane")).textContent).toContain("root");
   });
 
   it("shows empty states and surfaces chain errors", async () => {
@@ -359,8 +383,7 @@ describe("TaskDetail", () => {
       />,
     );
 
-    expect(await screen.findByText(/尚未产生画布/)).toBeTruthy();
-    expect(screen.getByText(/选择任务画布/)).toBeTruthy();
+    expect(await screen.findByText(/尚无画布/)).toBeTruthy();
     empty.unmount();
 
     const failing: TaskDetailApi = {
@@ -391,7 +414,7 @@ describe("TaskDetail", () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText(/尚未产生画布/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/尚无画布/)).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "返回任务列表" }));
     expect(onBack).toHaveBeenCalledTimes(1);
   });

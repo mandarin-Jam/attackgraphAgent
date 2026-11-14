@@ -66,6 +66,8 @@ export interface ReportPanelProps {
   client: ReportPanelApi;
   /** Bumped by live `artifact.ready` events to refetch reports. */
   refreshKey?: number;
+  /** Opened from the cross-task vulnerability board. */
+  initialVulnerabilityId?: string;
 }
 
 interface LoadedReports {
@@ -86,9 +88,14 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-export function ReportPanel({ taskId, client, refreshKey = 0 }: ReportPanelProps) {
+export function ReportPanel({
+  taskId,
+  client,
+  refreshKey = 0,
+  initialVulnerabilityId,
+}: ReportPanelProps) {
   const [data, setData] = useState<LoadedReports | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialVulnerabilityId ?? null);
   const [severity, setSeverity] = useState<string>("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

@@ -1,15 +1,23 @@
 import type { ChainSummary } from "@attackgraph/core";
-import type { GraphNode, GraphProjection, TaskRecord, UserNodeAddInput } from "@attackgraph/shared";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import type { GraphNode, TaskRecord, UserNodeAddInput } from "@attackgraph/shared";
+import {
+  type KeyboardEvent,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
 import type { CanvasApi, CanvasNodeApi } from "../canvas/CanvasPane.js";
-import { type CrossChainRef, collectChainRefs, parseCanvasRef } from "../canvas/refs.js";
+import { parseCanvasRef } from "../canvas/refs.js";
 import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 
-/** UI-3/UI-5/UI-6/UI-7: multi-canvas panes, overview, refs, reports, and live updates. */
+/** UI-3/UI-5/UI-6/UI-7: tabbed canvases, refs, reports, and live updates. */
 
-/** React Flow dominates the bundle; load the canvas only when a pane opens. */
+/** React Flow dominates the bundle; load the canvas only when a tab is shown. */
 const CanvasPane = lazy(() =>
   import("../canvas/CanvasPane.js").then((module) => ({ default: module.CanvasPane })),
 );
@@ -37,31 +45,28 @@ const STREAM_LABELS: Record<TaskStreamState, string> = {
   stopped: "",
 };
 
-export const OPEN_CHAINS_STORAGE_PREFIX = "attackgraph:open-chains:";
+export const ACTIVE_CHAIN_STORAGE_PREFIX = "attackgraph:active-chain:";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
-export function readOpenChains(storage: StorageLike | null, taskId: string): string[] {
-  if (storage === null) return [];
+export function readActiveChain(storage: StorageLike | null, taskId: string): string | null {
+  if (storage === null) return null;
   try {
-    const raw = storage.getItem(`${OPEN_CHAINS_STORAGE_PREFIX}${taskId}`);
-    if (raw === null) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return [...new Set(parsed.filter((value): value is string => typeof value === "string"))];
+    const raw = storage.getItem(`${ACTIVE_CHAIN_STORAGE_PREFIX}${taskId}`);
+    return raw === null || raw === "" ? null : raw;
   } catch {
-    return [];
+    return null;
   }
 }
 
-export function writeOpenChains(
+export function writeActiveChain(
   storage: StorageLike | null,
   taskId: string,
-  chains: readonly string[],
+  chain: string | null,
 ): void {
   if (storage === null) return;
   try {
-    storage.setItem(`${OPEN_CHAINS_STORAGE_PREFIX}${taskId}`, JSON.stringify(chains));
+    storage.setItem(`${ACTIVE_CHAIN_STORAGE_PREFIX}${taskId}`, chain ?? "");
   } catch {
     // Storage may be disabled (private mode, quota); the UI still works in-memory.
   }
@@ -79,6 +84,8 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export type DetailView = "canvases" | "reports";
+
 export interface TaskDetailProps {
   task: TaskRecord;
   client: TaskDetailApi;
@@ -86,26 +93,29 @@ export interface TaskDetailProps {
   refreshIntervalMs?: number;
   /** Injectable EventSource factory; when omitted the browser global is used. */
   streamFactory?: EventSourceFactory;
+  /** Initial view; used when opening a task directly from the vulnerability board. */
+  initialView?: DetailView;
+  /** Selects a vulnerability when the report view mounts. */
+  initialVulnerabilityId?: string;
 }
-
-type DetailView = "canvases" | "overview" | "reports";
 
 interface LiveTaskState {
   status: TaskRecord["status"];
   pauseReason?: string;
 }
 
-interface RefReturnState {
-  view: DetailView;
-  openChains: string[];
-  highlight: Record<string, string>;
-}
-
 const VIEW_LABELS: Readonly<Record<DetailView, string>> = Object.freeze({
   canvases: "画布",
-  overview: "总览",
   reports: "报告",
 });
+
+function tabId(chain: string): string {
+  return `canvas-tab-${encodeURIComponent(chain)}`;
+}
+
+function tabPanelId(chain: string): string {
+  return `canvas-panel-${encodeURIComponent(chain)}`;
+}
 
 export function TaskDetail({
   task,
@@ -113,16 +123,15 @@ export function TaskDetail({
   onBack,
   refreshIntervalMs = 10_000,
   streamFactory,
+  initialView = "canvases",
+  initialVulnerabilityId,
 }: TaskDetailProps) {
   const [chains, setChains] = useState<ChainSummary[]>([]);
-  const [openChains, setOpenChains] = useState<string[]>(() =>
-    readOpenChains(browserStorage(), task.id),
+  const [activeChain, setActiveChain] = useState<string | null>(() =>
+    readActiveChain(browserStorage(), task.id),
   );
-  const [view, setView] = useState<DetailView>("canvases");
+  const [view, setView] = useState<DetailView>(initialView);
   const [highlight, setHighlight] = useState<Record<string, string>>({});
-  const [refStack, setRefStack] = useState<RefReturnState[]>([]);
-  const [overviewRefs, setOverviewRefs] = useState<CrossChainRef[]>([]);
-  const [overviewLoading, setOverviewLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [liveTask, setLiveTask] = useState<LiveTaskState>({
@@ -138,12 +147,12 @@ export function TaskDetail({
       const next = await client.chains(task.id);
       if (!activeRef.current) return;
       setChains(next);
+      setActiveChain((current) =>
+        current !== null && next.some((chain) => chain.chain === current)
+          ? current
+          : (next[0]?.chain ?? null),
+      );
       setError(null);
-      setOpenChains((current) => {
-        const available = new Set(next.map((chain) => chain.chain));
-        const filtered = current.filter((chain) => available.has(chain));
-        return filtered.length === current.length ? current : filtered;
-      });
     } catch (reason) {
       if (activeRef.current) setError(messageOf(reason));
     } finally {
@@ -191,52 +200,26 @@ export function TaskDetail({
   }, [client, refresh, streamFactory, task.id]);
 
   useEffect(() => {
-    writeOpenChains(browserStorage(), task.id, openChains);
-  }, [openChains, task.id]);
+    writeActiveChain(browserStorage(), task.id, activeChain);
+  }, [activeChain, task.id]);
 
+  // Alt+1…9 mirrors the numbered canvas tabs (VSCode-style page switching).
   useEffect(() => {
-    if (view !== "overview" || chains.length === 0) return;
-    let active = true;
-    setOverviewLoading(true);
-    void Promise.all(
-      chains.map(async (summary) => {
-        try {
-          return await client.graph(task.id, summary.chain);
-        } catch {
-          return null;
-        }
-      }),
-    ).then((projections) => {
-      if (!active) return;
-      setOverviewRefs(
-        collectChainRefs(projections.filter((item): item is GraphProjection => item !== null)),
-      );
-      setOverviewLoading(false);
-    });
-    return () => {
-      active = false;
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const match = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+      const raw = match?.[1] ?? (/^[1-9]$/.test(event.key) ? event.key : null);
+      if (raw === null) return;
+      const chain = chains[Number(raw) - 1];
+      if (chain === undefined) return;
+      event.preventDefault();
+      setActiveChain(chain.chain);
+      setView("canvases");
     };
-  }, [view, chains, client, task.id]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [chains]);
 
-  const toggleChain = (chain: ChainSummary): void => {
-    setOpenChains((current) =>
-      current.includes(chain.chain)
-        ? current.filter((item) => item !== chain.chain)
-        : [...current, chain.chain],
-    );
-  };
-
-  const closeChain = (chain: string): void => {
-    setOpenChains((current) => current.filter((item) => item !== chain));
-    setHighlight((current) => {
-      if (!(chain in current)) return current;
-      const next = { ...current };
-      delete next[chain];
-      return next;
-    });
-  };
-
-  /** UI-5: follow a cross-canvas ref, opening or focusing the target pane. */
   const openRef = useCallback(
     (ref: string) => {
       const parsed = parseCanvasRef(ref);
@@ -249,13 +232,7 @@ export function TaskDetail({
         return;
       }
       setError(null);
-      setRefStack((current) => [
-        ...current.slice(-9),
-        { view, openChains: [...openChains], highlight: { ...highlight } },
-      ]);
-      setOpenChains((current) =>
-        current.includes(parsed.chain) ? current : [...current, parsed.chain],
-      );
+      setActiveChain(parsed.chain);
       setHighlight((current) => {
         const next = { ...current };
         if (parsed.node === undefined) delete next[parsed.chain];
@@ -264,8 +241,27 @@ export function TaskDetail({
       });
       setView("canvases");
     },
-    [chains, view, openChains, highlight],
+    [chains],
   );
+
+  const selectChain = useCallback((chain: string) => {
+    setActiveChain(chain);
+    setView("canvases");
+  }, []);
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (chains.length === 0) return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    const nextIndex = (index + delta + chains.length) % chains.length;
+    const next = chains[nextIndex];
+    if (next === undefined) return;
+    selectChain(next.chain);
+    const tabs =
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    tabs?.[nextIndex]?.focus();
+  };
 
   const nodeApiFor = useCallback(
     (chain: string): CanvasNodeApi | undefined => {
@@ -280,22 +276,8 @@ export function TaskDetail({
     [client, task.id],
   );
 
-  const goBack = useCallback(() => {
-    const previous = refStack[refStack.length - 1];
-    if (previous === undefined) return;
-    setView(previous.view);
-    setOpenChains(previous.openChains);
-    setHighlight(previous.highlight);
-    setRefStack((current) => current.slice(0, -1));
-  }, [refStack]);
-
-  const openSummaries = openChains
-    .map((name) => chains.find((chain) => chain.chain === name))
-    .filter((chain): chain is ChainSummary => chain !== undefined);
-
+  const activeSummary = chains.find((chain) => chain.chain === activeChain) ?? null;
   const streamLabel = STREAM_LABELS[streamState];
-  const viewLabel =
-    view === "reports" ? "报告视图" : view === "overview" ? "任务总览" : "已打开的画布";
 
   return (
     <section className="task-detail" aria-labelledby="task-detail-title" aria-busy={loading}>
@@ -322,16 +304,6 @@ export function TaskDetail({
               </button>
             ))}
           </fieldset>
-          {refStack.length > 0 && (
-            <button
-              type="button"
-              className="button button-small"
-              onClick={goBack}
-              title="回到跳转前的画布视图"
-            >
-              ← 返回上一画布
-            </button>
-          )}
           {streamLabel !== "" && (
             <span className={`stream-state stream-${streamState}`} role="status">
               {streamLabel}
@@ -354,159 +326,105 @@ export function TaskDetail({
         </div>
       )}
 
-      <div className="detail-grid">
-        <aside className="chain-list" aria-label="任务画布">
-          <div className="chain-list-heading">
-            <h3>任务画布</h3>
-            <span className="chain-count">{chains.length}</span>
-          </div>
-          {loading ? (
-            <p className="empty-hint" role="status">
-              正在加载画布…
-            </p>
-          ) : chains.length === 0 ? (
-            <p className="empty-hint">该任务尚未产生画布。</p>
-          ) : (
-            <ul className="chain-items">
-              {chains.map((chain) => {
-                const open = openChains.includes(chain.chain);
+      {loading && chains.length === 0 ? (
+        <p className="empty-hint" role="status">
+          正在加载画布…
+        </p>
+      ) : chains.length === 0 ? (
+        <div className="placeholder-panel">
+          <h2>尚无画布</h2>
+          <p>该任务尚未产生攻击图画布。</p>
+        </div>
+      ) : (
+        <>
+          <div className="chain-tabs-bar">
+            <div className="chain-tabs" role="tablist" aria-label="任务画布">
+              {chains.map((chain, index) => {
+                const selected = chain.chain === activeChain;
                 return (
-                  <li key={chain.chain}>
-                    <button
-                      type="button"
-                      className={`chain-item${open ? " chain-item-active" : ""}`}
-                      aria-pressed={open}
-                      title={`${open ? "关闭" : "打开"}画布 ${chain.title || chain.chain}`}
-                      onClick={() => toggleChain(chain)}
-                    >
-                      <span className="chain-item-title">{chain.title || chain.chain}</span>
-                      <span className="chain-item-meta mono" translate="no">
-                        {chain.chain}
+                  <button
+                    type="button"
+                    role="tab"
+                    id={tabId(chain.chain)}
+                    aria-selected={selected}
+                    tabIndex={selected ? 0 : -1}
+                    className={`chain-tab${selected ? " chain-tab-active" : ""}`}
+                    key={chain.chain}
+                    title={`${chain.title || chain.chain}（Alt+${index + 1}）`}
+                    onClick={() => selectChain(chain.chain)}
+                    onKeyDown={(event) => handleTabKeyDown(event, index)}
+                  >
+                    <span className="chain-tab-title">{chain.title || chain.chain}</span>
+                    <span className="chain-tab-meta" title={`${chain.nodeCount} 个节点`}>
+                      {chain.nodeCount} 节点
+                    </span>
+                    {index < 9 && (
+                      <span className="chain-tab-shortcut" aria-hidden="true" translate="no">
+                        {index + 1}
                       </span>
-                      <span className="chain-item-meta">
-                        {chain.agent || "unknown"} · {chain.nodeCount} 节点 · {chain.edgeCount} 边 ·
-                        rev {chain.revision}
-                      </span>
-                    </button>
-                  </li>
+                    )}
+                  </button>
                 );
               })}
-            </ul>
-          )}
-        </aside>
+            </div>
+            <span className="chain-tab-count" role="status">
+              {chains.length} 个画布
+            </span>
+          </div>
 
-        <section
-          className={view === "canvases" ? "canvas-panes" : "canvas-overview"}
-          aria-label={viewLabel}
-        >
           {view === "reports" ? (
-            <ReportPanel taskId={task.id} client={client} refreshKey={reportRefreshKey} />
-          ) : view === "overview" ? (
-            overviewLoading ? (
-              <p className="empty-hint" role="status">
-                正在加载总览…
-              </p>
-            ) : chains.length === 0 ? (
-              <p className="empty-hint">该任务尚未产生画布。</p>
-            ) : (
-              <div className="overview-grid">
-                {chains.map((summary) => {
-                  const outgoing = overviewRefs.filter((ref) => ref.from === summary.chain);
-                  return (
-                    <article className="overview-card" key={summary.chain}>
-                      <header className="overview-card-header">
-                        <div>
-                          <h3 title={summary.title || summary.chain}>
-                            {summary.title || summary.chain}
-                          </h3>
-                          <p className="muted small mono" translate="no">
-                            {summary.chain}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          className="button button-small"
-                          onClick={() => toggleChain(summary)}
-                        >
-                          打开画布
-                        </button>
-                      </header>
-                      <p className="overview-meta">
-                        {summary.agent || "unknown"} · {summary.nodeCount} 节点 ·{" "}
-                        {summary.edgeCount} 边 · {summary.summaryCount} 个总结 · rev{" "}
-                        {summary.revision}
-                      </p>
-                      <div className="overview-refs">
-                        <span className="muted small">跨画布引用</span>
-                        {outgoing.length === 0 ? (
-                          <p className="muted small">无</p>
-                        ) : (
-                          outgoing.map((ref) => (
-                            <button
-                              type="button"
-                              className="ref-chip"
-                              key={`${ref.from}-${ref.ref}`}
-                              title={`来自 ${ref.sourceNode} ${ref.sourceTitle}`}
-                              onClick={() => openRef(ref.ref)}
-                            >
-                              ↗ {ref.ref}
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )
-          ) : openSummaries.length === 0 ? (
+            <div className="report-tab-content">
+              <ReportPanel
+                taskId={task.id}
+                client={client}
+                refreshKey={reportRefreshKey}
+                {...(initialVulnerabilityId === undefined ? {} : { initialVulnerabilityId })}
+              />
+            </div>
+          ) : activeSummary === null ? (
             <div className="placeholder-panel">
               <h2>选择任务画布</h2>
-              <p>点击左侧画布可并排打开多个窗格；打开状态会保存在当前浏览器。</p>
+              <p>使用顶部标签或 Alt+1…9 切换画布。</p>
             </div>
           ) : (
-            <div className={`canvas-grid canvas-grid-${Math.min(openSummaries.length, 3)}`}>
-              {openSummaries.map((chain) => (
-                <article className="canvas-pane" key={chain.chain}>
-                  <header className="canvas-pane-header">
-                    <div>
-                      <h3 title={chain.title || chain.chain}>{chain.title || chain.chain}</h3>
-                      <p className="muted small mono" translate="no">
-                        {chain.chain} · rev {chain.revision} · {chain.summaryCount} 个总结
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      className="button button-small"
-                      aria-label={`关闭画布 ${chain.title || chain.chain}`}
-                      onClick={() => closeChain(chain.chain)}
-                    >
-                      关闭
-                    </button>
-                  </header>
-                  <Suspense
-                    fallback={
-                      <p className="empty-hint canvas-message" role="status">
-                        正在加载画布模块…
-                      </p>
-                    }
-                  >
-                    <CanvasPane
-                      taskId={task.id}
-                      chain={chain.chain}
-                      revision={chain.revision}
-                      client={client}
-                      nodeApi={nodeApiFor(chain.chain)}
-                      onOpenRef={openRef}
-                      highlightNodeId={highlight[chain.chain]}
-                    />
-                  </Suspense>
-                </article>
-              ))}
-            </div>
+            <article
+              className="canvas-pane canvas-tabpanel"
+              id={tabPanelId(activeSummary.chain)}
+              role="tabpanel"
+              aria-labelledby={tabId(activeSummary.chain)}
+            >
+              <header className="canvas-pane-header">
+                <div className="canvas-pane-meta">
+                  <span className="mono" translate="no">
+                    {activeSummary.chain}
+                  </span>
+                  <span>rev {activeSummary.revision}</span>
+                  <span>{activeSummary.nodeCount} 节点</span>
+                  <span>{activeSummary.edgeCount} 边</span>
+                  <span>{activeSummary.summaryCount} 个总结</span>
+                </div>
+              </header>
+              <Suspense
+                fallback={
+                  <p className="empty-hint canvas-message" role="status">
+                    正在加载画布模块…
+                  </p>
+                }
+              >
+                <CanvasPane
+                  taskId={task.id}
+                  chain={activeSummary.chain}
+                  revision={activeSummary.revision}
+                  client={client}
+                  nodeApi={nodeApiFor(activeSummary.chain)}
+                  onOpenRef={openRef}
+                  highlightNodeId={highlight[activeSummary.chain]}
+                />
+              </Suspense>
+            </article>
           )}
-        </section>
-      </div>
+        </>
+      )}
     </section>
   );
 }

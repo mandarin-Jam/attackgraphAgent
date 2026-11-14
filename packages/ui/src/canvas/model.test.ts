@@ -78,28 +78,18 @@ const layout: LayoutResult = {
 };
 
 describe("matchesFilters", () => {
-  it("matches title, lines, and id case-insensitively", () => {
-    expect(matchesFilters(node(), { ...EMPTY_FILTERS, search: "登录" })).toBe(true);
-    expect(matchesFilters(node(), { ...EMPTY_FILTERS, search: "post /LOGIN" })).toBe(true);
-    expect(matchesFilters(node(), { ...EMPTY_FILTERS, search: "n1" })).toBe(true);
-    expect(matchesFilters(node(), { ...EMPTY_FILTERS, search: "不存在" })).toBe(false);
-  });
-
-  it("combines status and type filters", () => {
-    const target = node({ id: "N2", type: "exploit", status: "partial" });
-    expect(matchesFilters(target, { search: "", status: "partial", type: "exploit" })).toBe(true);
-    expect(matchesFilters(target, { search: "", status: "success", type: "all" })).toBe(false);
-    expect(matchesFilters(target, { search: "", status: "all", type: "report" })).toBe(false);
+  it("matches by node type only", () => {
+    const target = node({ id: "N2", type: "exploit" });
+    expect(matchesFilters(target, { type: "all" })).toBe(true);
+    expect(matchesFilters(target, { type: "exploit" })).toBe(true);
+    expect(matchesFilters(target, { type: "report" })).toBe(false);
   });
 });
 
 describe("filtersActive", () => {
-  it("treats empty search and all-status/type as inactive", () => {
+  it("is active only for a concrete type", () => {
     expect(filtersActive(EMPTY_FILTERS)).toBe(false);
-    expect(filtersActive({ ...EMPTY_FILTERS, search: "  " })).toBe(false);
-    expect(filtersActive({ ...EMPTY_FILTERS, search: "login" })).toBe(true);
-    expect(filtersActive({ ...EMPTY_FILTERS, status: "success" })).toBe(true);
-    expect(filtersActive({ ...EMPTY_FILTERS, type: "asset" })).toBe(true);
+    expect(filtersActive({ type: "asset" })).toBe(true);
   });
 });
 
@@ -133,11 +123,7 @@ describe("buildFlowGraph", () => {
   });
 
   it("keeps every node visible and dims non-matches when filters are active", () => {
-    const flow = buildFlowGraph(projection, layout, {
-      search: "",
-      status: "success",
-      type: "observation",
-    });
+    const flow = buildFlowGraph(projection, layout, { type: "observation" });
 
     expect(flow.nodes.map((item) => item.id)).toEqual(["N1", "N2", "N3"]);
     expect(flow.nodes.map((item) => item.data.dimmed)).toEqual([false, true, true]);
@@ -147,10 +133,10 @@ describe("buildFlowGraph", () => {
     expect(flow.totalEdges).toBe(2);
   });
 
-  it("dims all nodes and edges when the search has no match", () => {
+  it("dims all nodes and edges when no node has the selected type", () => {
     const flow = buildFlowGraph(projection, layout, {
       ...EMPTY_FILTERS,
-      search: "missing",
+      type: "note",
     });
     expect(flow.nodes).toHaveLength(3);
     expect(flow.nodes.every((item) => item.data.dimmed === true)).toBe(true);

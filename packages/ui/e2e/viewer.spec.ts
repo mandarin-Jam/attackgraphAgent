@@ -6,9 +6,12 @@ import { expect, type Page, test } from "@playwright/test";
 async function openDemoTask(page: Page): Promise<void> {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "任务控制台" })).toBeVisible();
-  await page.getByRole("button", { name: "演示任务" }).click();
+  await page
+    .getByRole("region", { name: "任务控制台" })
+    .getByRole("button", { name: "演示任务" })
+    .click();
   await expect(page.getByRole("heading", { name: "演示任务", level: 2 })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^主画布/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^主画布/ })).toBeVisible();
 }
 
 async function expectAccessible(page: Page, view: string): Promise<void> {
@@ -22,23 +25,33 @@ async function expectAccessible(page: Page, view: string): Promise<void> {
 test("task console passes accessibility checks", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "任务控制台" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "演示任务" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "任务控制台" }).getByRole("button", { name: "演示任务" }),
+  ).toBeVisible();
   await expectAccessible(page, "console");
 });
 
-test("task console opens the multi-canvas detail with live graph data", async ({ page }) => {
+test("vulnerability board opens the task report at the selected finding", async ({ page }) => {
+  await page.goto("/");
+  const board = page.getByRole("region", { name: "漏洞管理" });
+  await board.getByRole("button", { name: "搜索页反射型 XSS" }).click();
+
+  await expect(page.getByRole("heading", { name: "演示任务", level: 2 })).toBeVisible();
+  await expect(page.getByRole("region", { name: "任务总结" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "搜索页反射型 XSS" })).toBeVisible();
+});
+
+test("task tabs switch a single canvas with type filtering", async ({ page }) => {
   await openDemoTask(page);
 
-  await page.getByRole("button", { name: /^主画布/ }).click();
-  const pane = page.locator(".canvas-pane").filter({ hasText: "主画布" });
+  const pane = page.locator(".canvas-tabpanel");
   await expect(pane).toBeVisible();
   await expect(pane.locator(".graph-node").filter({ hasText: "发现登录接口" })).toBeVisible();
   await expect(page.locator(".canvas-count")).toContainText("3 / 3 节点");
 
-  const search = pane.getByPlaceholder("标题 / 明细 / ID");
-  await search.fill("SQL");
-  await expect(page.locator(".canvas-count")).toContainText("1 / 3 节点");
-  await pane.getByRole("button", { name: "清除筛选" }).click();
+  await pane.locator('select[name="node-type-filter"]').selectOption("observation");
+  await expect(page.locator(".canvas-count")).toContainText("高亮 1 / 3 节点");
+  await pane.locator('select[name="node-type-filter"]').selectOption("all");
   await expect(page.locator(".canvas-count")).toContainText("3 / 3 节点");
 
   await expectAccessible(page, "canvas");
@@ -50,18 +63,25 @@ test("task console opens the multi-canvas detail with live graph data", async ({
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain("发现登录接口");
+
+  await page.getByRole("tab", { name: /^子任务 A/ }).click();
+  await expect(page.getByRole("tab", { name: /^子任务 A/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.locator(".canvas-tabpanel")).toHaveCount(1);
 });
 
-test("overview follows cross-chain refs and highlights the target node", async ({ page }) => {
+test("cross-chain refs switch tabs and highlight the target node", async ({ page }) => {
   await openDemoTask(page);
-
-  await page.getByRole("button", { name: "总览" }).click();
-  await expect(page.getByRole("region", { name: "任务总览" })).toBeVisible();
-  await expectAccessible(page, "overview");
 
   await page.getByRole("button", { name: "↗ sub-1/N1" }).click();
 
-  const pane = page.locator(".canvas-pane").filter({ hasText: "子任务 A" });
+  await expect(page.getByRole("tab", { name: /^子任务 A/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const pane = page.locator(".canvas-tabpanel");
   await expect(pane).toBeVisible();
   const highlighted = pane.locator(".graph-node-highlighted");
   await expect(highlighted).toBeVisible();

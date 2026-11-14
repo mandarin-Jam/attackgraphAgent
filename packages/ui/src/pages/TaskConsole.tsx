@@ -82,13 +82,23 @@ export interface TaskConsoleProps {
   client: TaskConsoleApi;
   onSelectTask: (task: TaskRecord) => void;
   pollIntervalMs?: number;
+  /** Notifies the parent whenever the task list changes. */
+  onTasksChange?: (tasks: TaskRecord[]) => void;
+  /** Bumping this value triggers an immediate refresh (e.g. after creation). */
+  refreshKey?: number;
 }
 
 export function TaskConsole({
   client,
   onSelectTask,
   pollIntervalMs = POLL_INTERVAL_MS,
+  onTasksChange,
+  refreshKey = 0,
 }: TaskConsoleProps) {
+  const onTasksChangeRef = useRef(onTasksChange);
+  useEffect(() => {
+    onTasksChangeRef.current = onTasksChange;
+  }, [onTasksChange]);
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -102,7 +112,9 @@ export function TaskConsole({
     try {
       const next = await client.listTasks();
       if (activeRef.current) {
-        setTasks(sortTasks(next));
+        const sorted = sortTasks(next);
+        setTasks(sorted);
+        onTasksChangeRef.current?.(sorted);
         setError(null);
         setUpdatedAt(new Date());
       }
@@ -124,6 +136,12 @@ export function TaskConsole({
       clearInterval(timer);
     };
   }, [refresh, pollIntervalMs]);
+
+  useEffect(() => {
+    if (refreshKey === 0) return;
+    activeRef.current = true;
+    void refresh();
+  }, [refresh, refreshKey]);
 
   const runAction = useCallback(
     async (task: TaskRecord, action: () => Promise<unknown>) => {
@@ -227,7 +245,7 @@ export function TaskConsole({
           正在加载任务…
         </p>
       ) : tasks.length === 0 ? (
-        <p className="empty-hint">暂无任务。可使用 CLI 创建任务后在此查看。</p>
+        <p className="empty-hint">暂无任务。可在上方新建任务。</p>
       ) : visibleTasks.length === 0 ? (
         <p className="empty-hint" role="status">
           没有处于“{TASK_STATE_LABELS[stateFilter as TaskState]}”状态的任务。

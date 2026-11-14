@@ -2,15 +2,15 @@ import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AttackgraphApiClient } from "./api/client.js";
 import { StatusBadge } from "./components/StatusBadge.js";
-import { TaskConsole } from "./pages/TaskConsole.js";
+import { HomePage, type TaskOpenOptions } from "./pages/HomePage.js";
 import { TaskDetail } from "./pages/TaskDetail.js";
 
-/** Viewer shell: deep-linkable task selection, health status, and navigation. */
+/** Viewer shell: home workspace plus deep-linkable task detail. */
 
 type HealthState = "checking" | "ok" | "down";
 
 const TASK_HASH_PREFIX = "#/tasks/";
-const DEFAULT_TITLE = "AttackGraph 查看器";
+const DEFAULT_TITLE = "AttackGraph 工作台";
 
 /** Read a task id from `#/tasks/<id>`, tolerating malformed or encoded input. */
 export function parseTaskHash(hash: string): string | null {
@@ -36,6 +36,7 @@ export function App() {
   const client = useMemo(() => new AttackgraphApiClient(), []);
   const [health, setHealth] = useState<HealthState>("checking");
   const [selected, setSelected] = useState<TaskRecord | null>(null);
+  const [detailOptions, setDetailOptions] = useState<TaskOpenOptions>({});
   const [linkError, setLinkError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -60,6 +61,7 @@ export function App() {
       const taskId = parseTaskHash(window.location.hash);
       if (taskId === null) {
         setSelected(null);
+        setDetailOptions({});
         setLinkError(null);
         return;
       }
@@ -68,6 +70,7 @@ export function App() {
         .then((task) => {
           if (active) {
             setSelected(task);
+            setDetailOptions({});
             setLinkError(null);
           }
         })
@@ -93,14 +96,16 @@ export function App() {
     };
   }, [selected]);
 
-  const selectTask = useCallback((task: TaskRecord) => {
+  const selectTask = useCallback((task: TaskRecord, options: TaskOpenOptions = {}) => {
     setSelected(task);
+    setDetailOptions(options);
     setLinkError(null);
     window.history.pushState({}, "", taskHash(task.id));
   }, []);
 
-  const backToConsole = useCallback(() => {
+  const backToHome = useCallback(() => {
     setSelected(null);
+    setDetailOptions({});
     setLinkError(null);
     clearHash();
   }, []);
@@ -120,7 +125,7 @@ export function App() {
             <p className="app-eyebrow" translate="no">
               AttackGraph
             </p>
-            <h1>任务查看器</h1>
+            <h1>工作台</h1>
           </div>
         </div>
         <span className={`health health-${health}`} role="status">
@@ -136,9 +141,9 @@ export function App() {
               type="button"
               className={`nav-button${selected === null ? " nav-button-active" : ""}`}
               aria-current={selected === null ? "page" : undefined}
-              onClick={backToConsole}
+              onClick={backToHome}
             >
-              任务控制台
+              主页
             </button>
           </div>
 
@@ -171,9 +176,18 @@ export function App() {
             </div>
           )}
           {selected === null ? (
-            <TaskConsole client={client} onSelectTask={selectTask} />
+            <HomePage client={client} onSelectTask={selectTask} />
           ) : (
-            <TaskDetail task={selected} client={client} onBack={backToConsole} />
+            <TaskDetail
+              key={selected.id}
+              task={selected}
+              client={client}
+              onBack={backToHome}
+              {...(detailOptions.view === undefined ? {} : { initialView: detailOptions.view })}
+              {...(detailOptions.vulnerabilityId === undefined
+                ? {}
+                : { initialVulnerabilityId: detailOptions.vulnerabilityId })}
+            />
           )}
         </main>
       </div>
