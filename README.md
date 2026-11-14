@@ -41,6 +41,7 @@ pnpm lint:fix
 pnpm test         # vitest run
 pnpm test:coverage
 pnpm test:e2e     # 构建后运行 Playwright（含 axe 可访问性检查）
+pnpm test:docker  # 可选：本机 Docker 沙箱集成测试（需要 alpine 镜像或指定 ATTACKGRAPH_DOCKER_IMAGE）
 ```
 
 ## 状态

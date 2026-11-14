@@ -18,7 +18,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "pnpm build && playwright test",
-    "test:e2e:ui": "pnpm build && playwright test --ui"
+    "test:e2e:ui": "pnpm build && playwright test --ui",
+    "test:docker": "ATTACKGRAPH_DOCKER_TESTS=1 vitest run packages/sandbox/src/docker.integration.test.ts"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
