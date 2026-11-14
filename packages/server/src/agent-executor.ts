@@ -35,6 +35,7 @@ import {
   createDockerPort,
   type DockerPort,
   FileReader,
+  FileWriter,
   networkPolicyFor,
   type ProcessExecResult,
   type ProcessReadResult,
@@ -116,6 +117,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
   private readonly manager: SandboxManager;
   private readonly runner: ShellRunner;
   private readonly files: FileReader;
+  private readonly writer: FileWriter;
   private readonly processes: ShellProcessManager;
   private readonly audit: AuditLog | undefined;
   private containerId: string | undefined;
@@ -144,6 +146,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     });
     this.runner = new ShellRunner(options.docker);
     this.files = new FileReader(options.docker);
+    this.writer = new FileWriter(options.docker);
     this.processes = new ShellProcessManager(options.docker);
     this.audit = options.audit;
   }
@@ -194,6 +197,28 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
       ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes }),
     });
     return { path: file.path, size: file.size, truncated: file.truncated, text: file.text };
+  }
+
+  async writeFile(input: {
+    path: string;
+    content: string;
+    encoding?: "utf8" | "base64";
+    mode?: number;
+    maxBytes?: number;
+  }): Promise<{ path: string; size: number }> {
+    const containerId = await this.ensure();
+    await this.audit?.record({
+      ts: new Date().toISOString(),
+      taskId: this.options.task.id,
+      action: "file.write",
+      target: input.path,
+      outcome: "allowed",
+      detail: {
+        ...(input.encoding === undefined ? {} : { encoding: input.encoding }),
+        ...(input.mode === undefined ? {} : { mode: input.mode }),
+      },
+    });
+    return this.writer.writeFile({ containerId, ...input });
   }
 
   async start(input: ProcessStartInput): Promise<ProcessExecResult> {

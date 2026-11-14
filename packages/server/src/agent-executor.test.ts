@@ -176,6 +176,7 @@ describe("SVC-3 Agent runtime wiring", () => {
         "http_request",
         "run_command",
         "read_file",
+        "write_file",
         "exec_command",
         "write_stdin",
         "read_output",

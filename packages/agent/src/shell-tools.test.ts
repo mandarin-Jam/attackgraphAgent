@@ -1,6 +1,6 @@
 import { RunContext } from "@openai/agents";
 import { describe, expect, it } from "vitest";
-import { createShellTools, FILE_READ_TOOL, SHELL_TOOL } from "./shell-tools.js";
+import { createShellTools, FILE_READ_TOOL, FILE_WRITE_TOOL, SHELL_TOOL } from "./shell-tools.js";
 
 /** SBX-2/AGT-3: the tool layer forwards bounded inputs to the sandbox port. */
 
@@ -8,6 +8,7 @@ describe("sandbox Agent tools", () => {
   it("exposes run_command and read_file and forwards their inputs", async () => {
     const commands: unknown[] = [];
     const files: unknown[] = [];
+    const writes: unknown[] = [];
     const tools = createShellTools({
       run: async (input) => {
         commands.push(input);
@@ -23,8 +24,12 @@ describe("sandbox Agent tools", () => {
         files.push(input);
         return { path: input.path, size: 5, truncated: false, text: "hello" };
       },
+      writeFile: async (input) => {
+        writes.push(input);
+        return { path: input.path, size: input.content.length };
+      },
     });
-    expect(tools.map((entry) => entry.name)).toEqual([SHELL_TOOL, FILE_READ_TOOL]);
+    expect(tools.map((entry) => entry.name)).toEqual([SHELL_TOOL, FILE_READ_TOOL, FILE_WRITE_TOOL]);
 
     const context = new RunContext();
     const shell = await tools[0]?.invoke(
@@ -37,6 +42,13 @@ describe("sandbox Agent tools", () => {
     const file = await tools[1]?.invoke(context, JSON.stringify({ path: "/tmp/out.txt" }));
     expect(JSON.parse(String(file))).toMatchObject({ path: "/tmp/out.txt", text: "hello" });
     expect(files).toEqual([{ path: "/tmp/out.txt" }]);
+
+    const written = await tools[2]?.invoke(
+      context,
+      JSON.stringify({ path: "/tmp/exploit.py", content: "print(1)\n", mode: 493 }),
+    );
+    expect(JSON.parse(String(written))).toMatchObject({ path: "/tmp/exploit.py", size: 9 });
+    expect(writes).toEqual([{ path: "/tmp/exploit.py", content: "print(1)\n", mode: 493 }]);
   });
 
   it("omits read_file when the port cannot read files", () => {

@@ -59,6 +59,10 @@ class FakeContainer implements SandboxContainer {
   async getArchive(): Promise<NodeJS.ReadableStream> {
     throw new Error("not used");
   }
+
+  async putArchive(): Promise<unknown> {
+    throw new Error("not used");
+  }
 }
 
 class FakeDocker implements DockerPort {

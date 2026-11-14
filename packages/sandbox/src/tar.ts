@@ -105,6 +105,70 @@ export function parseTar(buffer: Buffer): TarEntry[] {
   return entries;
 }
 
+function writeString(buffer: Buffer, value: string, offset: number, length: number): void {
+  buffer.write(value, offset, Math.min(length, Buffer.byteLength(value)), "utf8");
+}
+
+function writeOctal(buffer: Buffer, value: number, offset: number, length: number): void {
+  const text = value.toString(8).padStart(length - 1, "0");
+  buffer.write(`${text}\0`, offset, length, "utf8");
+}
+
+function buildHeader(name: string, type: string, size: number, mode: number): Buffer {
+  if (Buffer.byteLength(name) > 100) {
+    throw new AttackgraphError("VALIDATION_ERROR", "沙箱文件路径过长", { path: name });
+  }
+  const header = Buffer.alloc(BLOCK, 0);
+  writeString(header, name, 0, 100);
+  writeOctal(header, mode, 100, 8);
+  writeOctal(header, 0, 108, 8);
+  writeOctal(header, 0, 116, 8);
+  writeOctal(header, size, 124, 12);
+  writeOctal(header, 0, 136, 12);
+  header.fill(0x20, 148, 156);
+  writeString(header, type, 156, 1);
+  writeString(header, "ustar", 257, 6);
+  writeString(header, "00", 263, 2);
+  let checksum = 0;
+  for (const byte of header) checksum += byte;
+  writeString(header, `${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8);
+  return header;
+}
+
+function buildEntry(name: string, type: string, data: Buffer, mode: number): Buffer {
+  const header = buildHeader(name, type, data.length, mode);
+  const padding = Buffer.alloc((BLOCK - (data.length % BLOCK)) % BLOCK, 0);
+  return Buffer.concat([header, data, padding]);
+}
+
+/**
+ * Build a Docker archive that writes one absolute path. Parent directories are
+ * emitted as explicit entries so extraction works even when they are missing.
+ */
+export function createFileArchive(
+  path: string,
+  content: Buffer,
+  mode = 0o644,
+): { archive: Buffer; path: string; size: number } {
+  const relative = path.replace(/^\/+/, "").replace(/\/+$/, "");
+  const segments = relative.split("/").filter((segment) => segment.length > 0);
+  if (segments.length === 0 || segments.some((segment) => segment === "..")) {
+    throw new AttackgraphError("VALIDATION_ERROR", "无效的沙箱写入路径", { path });
+  }
+  if (segments.some((segment) => Buffer.byteLength(segment) > 100)) {
+    throw new AttackgraphError("VALIDATION_ERROR", "沙箱文件路径层级过长", { path });
+  }
+
+  const entries: Buffer[] = [];
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    const directory = `${segments.slice(0, index + 1).join("/")}/`;
+    entries.push(buildEntry(directory, "5", Buffer.alloc(0), 0o755));
+  }
+  entries.push(buildEntry(segments.join("/"), "0", content, mode));
+  entries.push(Buffer.alloc(BLOCK * 2, 0));
+  return { archive: Buffer.concat(entries), path, size: content.length };
+}
+
 /** Pick a regular file from a single-path Docker archive. */
 export function selectArchiveFile(
   entries: readonly TarEntry[],

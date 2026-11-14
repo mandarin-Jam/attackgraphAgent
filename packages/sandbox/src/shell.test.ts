@@ -8,7 +8,7 @@ import type {
   SandboxExec,
   SandboxInspect,
 } from "./docker.js";
-import { FileReader } from "./files.js";
+import { FileReader, FileWriter } from "./files.js";
 import { ShellRunner } from "./shell.js";
 import { collectStream, demuxDockerOutput } from "./stream.js";
 import { parseTar } from "./tar.js";
@@ -107,7 +107,15 @@ class FakeContainer implements SandboxContainer {
     return Readable.from([this.archive]);
   }
 
+  async putArchive(archive: Buffer, options: { path: string }): Promise<unknown> {
+    this.writtenArchive = archive;
+    this.writtenPath = options.path;
+    return undefined;
+  }
+
   archivePath: string | undefined;
+  writtenArchive: Buffer | undefined;
+  writtenPath: string | undefined;
 }
 
 class FakeDocker implements DockerPort {
@@ -270,6 +278,65 @@ describe("ShellRunner", () => {
     await expect(
       new ShellRunner(docker).run({ containerId: "missing", command: "ls" }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("FileWriter", () => {
+  it("writes a file archive with parent directories", async () => {
+    const { docker, container } = setup();
+    const writer = new FileWriter(docker);
+
+    const result = await writer.writeFile({
+      containerId: "container-1",
+      path: "/workspace/exploit/payload.py",
+      content: "print('ok')\n",
+      mode: 0o755,
+    });
+
+    expect(result).toEqual({ path: "/workspace/exploit/payload.py", size: 12 });
+    expect(container.writtenPath).toBe("/");
+    const entries = parseTar(container.writtenArchive ?? Buffer.alloc(0));
+    expect(entries.map((entry) => entry.name)).toEqual([
+      "workspace/",
+      "workspace/exploit/",
+      "workspace/exploit/payload.py",
+    ]);
+    expect(entries[2]).toMatchObject({ type: "0", size: 12 });
+    expect(entries[2]?.data.toString()).toBe("print('ok')\n");
+  });
+
+  it("decodes base64 and enforces the size limit", async () => {
+    const { docker, container } = setup();
+    const writer = new FileWriter(docker);
+    const content = Buffer.from([0x00, 0x01, 0xff]).toString("base64");
+    await writer.writeFile({
+      containerId: "container-1",
+      path: "/tmp/raw.bin",
+      content,
+      encoding: "base64",
+    });
+    const entries = parseTar(container.writtenArchive ?? Buffer.alloc(0));
+    expect(entries.at(-1)?.data).toEqual(Buffer.from([0x00, 0x01, 0xff]));
+
+    await expect(
+      writer.writeFile({
+        containerId: "container-1",
+        path: "/tmp/big.txt",
+        content: "12345",
+        maxBytes: 4,
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("rejects relative and traversal paths", async () => {
+    const { docker } = setup();
+    const writer = new FileWriter(docker);
+    await expect(
+      writer.writeFile({ containerId: "c", path: "relative.txt", content: "x" }),
+    ).rejects.toThrow(/绝对路径/);
+    await expect(
+      writer.writeFile({ containerId: "c", path: "/tmp/../etc/passwd", content: "x" }),
+    ).rejects.toThrow(/无效/);
   });
 });
 

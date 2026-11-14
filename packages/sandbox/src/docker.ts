@@ -64,6 +64,7 @@ export interface SandboxContainer {
   inspect(): Promise<SandboxInspect>;
   exec(options: ExecCreateOptions): Promise<SandboxExec>;
   getArchive(options: { path: string }): Promise<NodeJS.ReadableStream>;
+  putArchive(archive: Buffer, options: { path: string }): Promise<unknown>;
 }
 
 /** Narrow Docker surface used by `SandboxManager`. */
