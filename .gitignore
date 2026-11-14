@@ -24,3 +24,6 @@ runs/*
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# e2e seeded runs
+packages/ui/e2e/.runs/

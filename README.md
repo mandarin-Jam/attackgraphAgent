@@ -40,8 +40,9 @@ pnpm lint         # biome check .
 pnpm lint:fix
 pnpm test         # vitest run
 pnpm test:coverage
+pnpm test:e2e     # 构建后运行 Playwright（含 axe 可访问性检查）
 ```
 
 ## 状态
 
-当前处于 M0（基础设施）：workspace、TypeScript 项目引用、Biome、Vitest、CI 骨架。
+M1–M7 已完成：核心图/布局/服务/Agent/报告/UI 全链路可用；正在推进 M8 集成与加固。
