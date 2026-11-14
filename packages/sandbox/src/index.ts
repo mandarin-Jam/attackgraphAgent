@@ -3,6 +3,7 @@ export * from "./browser.js";
 export * from "./docker.js";
 export * from "./files.js";
 export * from "./manager.js";
+export * from "./process.js";
 export * from "./quota.js";
 export * from "./resources.js";
 export * from "./scope.js";

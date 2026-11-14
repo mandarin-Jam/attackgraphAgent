@@ -27,13 +27,20 @@ export interface SandboxContainerInfo {
   Labels: Record<string, string>;
 }
 
-/** Narrow exec surface used by the shell tool. */
+/** Exec stream returns stdout/stderr; hijacked PTY streams also accept stdin. */
+export interface SandboxExecStream extends NodeJS.ReadableStream {
+  write?: (chunk: string | Uint8Array) => boolean;
+  end?: () => void;
+  destroy?: (error?: Error) => void;
+}
+
+/** Narrow exec surface used by the shell and process tools. */
 export interface SandboxExec {
   start(options?: {
     hijack?: boolean;
     stdin?: boolean;
     abortSignal?: AbortSignal;
-  }): Promise<NodeJS.ReadableStream>;
+  }): Promise<SandboxExecStream>;
   inspect(): Promise<{ ExitCode: number | null; Running: boolean }>;
 }
 

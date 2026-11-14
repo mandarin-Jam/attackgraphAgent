@@ -7,11 +7,14 @@ import {
   createCreateAgentTool,
   createHttpTools,
   createModelProvider,
+  createProcessTools,
   createShellTools,
   createTaskAgent,
   DEFAULT_RESUME_PROMPT,
   LoopSubAgentExecutor,
   MultiAgentCoordinator,
+  type ProcessStartInput,
+  type ProcessToolPort,
   parseModelRef,
   SdkAgentRunner,
   type ShellToolPort,
@@ -33,8 +36,13 @@ import {
   type DockerPort,
   FileReader,
   networkPolicyFor,
+  type ProcessExecResult,
+  type ProcessReadResult,
+  type ProcessStopResult,
+  type ProcessWriteResult,
   QuotaManager,
   SandboxManager,
+  ShellProcessManager,
   ShellRunner,
   TargetScope,
 } from "@attackgraph/sandbox";
@@ -104,10 +112,11 @@ async function loadReportBook(runDir: string): Promise<ReportBook> {
 }
 
 /** Lazily created task sandbox; Docker is contacted only on first command. */
-class TaskShellSession implements ShellToolPort {
+class TaskShellSession implements ShellToolPort, ProcessToolPort {
   private readonly manager: SandboxManager;
   private readonly runner: ShellRunner;
   private readonly files: FileReader;
+  private readonly processes: ShellProcessManager;
   private readonly audit: AuditLog | undefined;
   private containerId: string | undefined;
   private opening: Promise<string> | undefined;
@@ -135,6 +144,7 @@ class TaskShellSession implements ShellToolPort {
     });
     this.runner = new ShellRunner(options.docker);
     this.files = new FileReader(options.docker);
+    this.processes = new ShellProcessManager(options.docker);
     this.audit = options.audit;
   }
 
@@ -186,7 +196,48 @@ class TaskShellSession implements ShellToolPort {
     return { path: file.path, size: file.size, truncated: file.truncated, text: file.text };
   }
 
+  async start(input: ProcessStartInput): Promise<ProcessExecResult> {
+    const containerId = await this.ensure();
+    await this.audit?.record({
+      ts: new Date().toISOString(),
+      taskId: this.options.task.id,
+      action: "shell.exec",
+      target: input.command.slice(0, 200),
+      outcome: "allowed",
+      detail: { mode: input.wait === true ? "wait" : "background" },
+    });
+    return this.processes.start({ containerId, ...input });
+  }
+
+  async write(sessionId: string, chars: string): Promise<ProcessWriteResult> {
+    await this.audit?.record({
+      ts: new Date().toISOString(),
+      taskId: this.options.task.id,
+      action: "shell.stdin",
+      target: sessionId,
+      outcome: "allowed",
+      detail: { bytes: chars.length },
+    });
+    return this.processes.write(sessionId, chars);
+  }
+
+  async read(sessionId: string, maxBytes?: number): Promise<ProcessReadResult> {
+    return this.processes.read(sessionId, maxBytes);
+  }
+
+  async stop(sessionId: string): Promise<ProcessStopResult> {
+    await this.audit?.record({
+      ts: new Date().toISOString(),
+      taskId: this.options.task.id,
+      action: "shell.stop",
+      target: sessionId,
+      outcome: "allowed",
+    });
+    return this.processes.stop(sessionId);
+  }
+
   async close(): Promise<void> {
+    await this.processes.closeAll();
     if (this.containerId !== undefined) {
       await this.manager.destroy(this.containerId).catch(() => undefined);
       this.containerId = undefined;
@@ -265,7 +316,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     });
     const actionTools = [
       ...createHttpTools(http),
-      ...(shell === undefined ? [] : createShellTools(shell)),
+      ...(shell === undefined ? [] : [...createShellTools(shell), ...createProcessTools(shell)]),
     ];
 
     const providerBundle =
