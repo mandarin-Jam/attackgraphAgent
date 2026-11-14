@@ -1,6 +1,9 @@
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDockerPort } from "./docker.js";
-import { SandboxManager } from "./manager.js";
+import { SANDBOX_WORKSPACE_DIR, SandboxManager } from "./manager.js";
 import { ShellRunner } from "./shell.js";
 
 /**
@@ -58,5 +61,44 @@ describe.skipIf(!enabled)("SBX-6 Docker sandbox integration", () => {
       await manager.destroy(sandbox.id);
     }
     expect(manager.list()).toHaveLength(0);
+  }, 120_000);
+
+  it("bind-mounts the host workspace at /workspace", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "attackgraph-workspace-"));
+    // mkdtemp uses 0700; Docker's daemon may map container users outside that.
+    await chmod(workspace, 0o777);
+    await writeFile(join(workspace, "host.txt"), "from-host\n", { encoding: "utf8", mode: 0o644 });
+    const manager = new SandboxManager({
+      docker,
+      defaultImage: image,
+      networkPolicy: { mode: "none", allowedTargets: [] },
+      timeoutMs: 60_000,
+    });
+    await manager.ensureAvailable();
+
+    const sandbox = await manager.create({
+      taskId: `sbx-workspace-${Date.now()}`,
+      command: ["sleep", "infinity"],
+      workingDir: SANDBOX_WORKSPACE_DIR,
+      mounts: [{ source: workspace, target: SANDBOX_WORKSPACE_DIR }],
+    });
+
+    try {
+      await manager.start(sandbox.id);
+      const runner = new ShellRunner(docker);
+      const result = await runner.run({
+        containerId: sandbox.id,
+        command: "pwd && cat host.txt && echo from-container > container.txt",
+        workingDir: SANDBOX_WORKSPACE_DIR,
+        timeoutMs: 30_000,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stdout).toContain("/workspace");
+      expect(result.stdout).toContain("from-host");
+      expect(await readFile(join(workspace, "container.txt"), "utf8")).toBe("from-container\n");
+    } finally {
+      await manager.destroy(sandbox.id);
+      await rm(workspace, { recursive: true, force: true });
+    }
   }, 120_000);
 });
