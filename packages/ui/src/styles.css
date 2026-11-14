@@ -828,6 +828,10 @@ button:disabled {
   box-shadow: var(--shadow-2);
 }
 
+.modal-poc {
+  width: min(860px, 100%);
+}
+
 .modal-header {
   display: flex;
   align-items: flex-start;
@@ -1877,6 +1881,10 @@ button:disabled {
   overscroll-behavior: contain;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.modal-poc .vuln-code {
+  max-height: 360px;
 }
 
 .vuln-locations {

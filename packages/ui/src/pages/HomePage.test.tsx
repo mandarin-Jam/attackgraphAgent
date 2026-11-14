@@ -88,7 +88,7 @@ afterEach(() => {
 });
 
 describe("HomePage", () => {
-  it("aggregates cross-task vulnerabilities and opens the matching report", async () => {
+  it("aggregates cross-task vulnerabilities and opens the PoC document", async () => {
     const api = fakeApi({
       tasks: [task(), task({ id: "t-2", name: "内网评估" })],
       reports: {
@@ -110,10 +110,15 @@ describe("HomePage", () => {
     expect(screen.getByText("SQL 注入")).toBeTruthy();
 
     fireEvent.click(screen.getByText("SQL 注入"));
-    expect(onSelectTask).toHaveBeenCalledWith(expect.objectContaining({ id: "t-1" }), {
-      view: "reports",
-      vulnerabilityId: "V1",
-    });
+    const dialog = await screen.findByRole("dialog", { name: "SQL 注入" });
+    expect(within(dialog).getByText("' OR 1=1 --")).toBeTruthy();
+    expect(within(dialog).getByText("外部评估")).toBeTruthy();
+    expect(within(dialog).getByText("提交单引号")).toBeTruthy();
+    expect(onSelectTask).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByText("SQL 注入"));
   });
 
   it("switches between task and vulnerability subpages", async () => {

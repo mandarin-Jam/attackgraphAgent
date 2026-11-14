@@ -7,6 +7,7 @@ import {
 } from "@attackgraph/shared";
 import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { TaskReports } from "../api/client.js";
+import { PocDocumentModal } from "../components/PocDocumentModal.js";
 import { SEVERITY_LABELS, SEVERITY_ORDER, severityRank } from "../components/ReportPanel.js";
 import { TaskConsole, type TaskConsoleApi } from "./TaskConsole.js";
 
@@ -143,7 +144,9 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
   const [vulnReload, setVulnReload] = useState(0);
   const [view, setView] = useState<HomeView>("tasks");
   const [createOpen, setCreateOpen] = useState(false);
+  const [pocEntry, setPocEntry] = useState<AggregatedVulnerability | null>(null);
   const createTriggerRef = useRef<HTMLButtonElement>(null);
+  const pocTriggerRef = useRef<HTMLButtonElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -258,8 +261,9 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
     return counts;
   }, [vulnerabilities]);
 
-  const openVulnerability = (task: TaskRecord, vulnerabilityId: string): void => {
-    onSelectTask(task, { view: "reports", vulnerabilityId });
+  const closePoc = (): void => {
+    setPocEntry(null);
+    pocTriggerRef.current?.focus();
   };
 
   const selectView = (next: HomeView): void => {
@@ -481,6 +485,14 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
         </div>
       )}
 
+      {pocEntry !== null && (
+        <PocDocumentModal
+          taskName={pocEntry.task.name}
+          vulnerability={pocEntry.vulnerability}
+          onClose={closePoc}
+        />
+      )}
+
       <div
         className="home-view"
         id="home-panel-vulnerabilities"
@@ -492,7 +504,7 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
           <header className="home-card-header">
             <div>
               <h3 id="vuln-board-title">漏洞管理</h3>
-              <p className="section-hint">汇总所有任务的漏洞；点击条目打开对应任务的报告详情。</p>
+              <p className="section-hint">汇总所有任务的漏洞；点击漏洞标题打开 PoC 文档。</p>
             </div>
             <div className="heading-meta">
               <label className="canvas-control">
@@ -575,8 +587,12 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
                         <button
                           type="button"
                           className="link-button"
-                          title={`在任务「${task.name}」中查看漏洞 ${vulnerability.id}`}
-                          onClick={() => openVulnerability(task, vulnerability.id)}
+                          title={`打开漏洞 ${vulnerability.id} 的 PoC 文档`}
+                          aria-haspopup="dialog"
+                          onClick={(event) => {
+                            pocTriggerRef.current = event.currentTarget;
+                            setPocEntry({ task, vulnerability });
+                          }}
                         >
                           {vulnerability.title}
                         </button>
