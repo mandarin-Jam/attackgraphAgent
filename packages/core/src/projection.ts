@@ -5,6 +5,7 @@ import {
   type GraphNode,
   type GraphProjection,
 } from "@attackgraph/shared";
+import { nextMilestoneNodeId, nextNodeId } from "./ids.js";
 
 export interface ProjectOptions {
   /** Required only when the event list is empty. */
@@ -31,30 +32,6 @@ function invariant(
 ): asserts condition {
   if (!condition) {
     throw new AttackgraphError("VALIDATION_ERROR", message, details);
-  }
-}
-
-/** `N1`, `N2`, ... skipping ids that already exist. */
-function nextNodeId(used: ReadonlySet<string>): string {
-  for (let index = 1; ; index += 1) {
-    const candidate = `N${index}`;
-    if (!used.has(candidate)) return candidate;
-  }
-}
-
-/** `FLAG`, `FLAG2`, ... for flags; `MS1`, `MS2`, ... otherwise (DESIGN §9.5). */
-function nextMilestoneId(used: ReadonlySet<string>, kind: string): string {
-  if (kind === "flag") {
-    if (!used.has("FLAG")) return "FLAG";
-    for (let index = 2; ; index += 1) {
-      const candidate = `FLAG${index}`;
-      if (!used.has(candidate)) return candidate;
-    }
-  }
-
-  for (let index = 1; ; index += 1) {
-    const candidate = `MS${index}`;
-    if (!used.has(candidate)) return candidate;
   }
 }
 
@@ -150,7 +127,10 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
     }
 
     case "milestone.add": {
-      const id = nextMilestoneId(new Set(projection.nodes.keys()), event.data.significance.kind);
+      const id = nextMilestoneNodeId(
+        new Set(projection.nodes.keys()),
+        event.data.significance.kind,
+      );
       const node: GraphNode = {
         id,
         type: "milestone",

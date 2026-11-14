@@ -25,3 +25,10 @@ export const MAX_TITLE_LENGTH = 2000;
 
 /** Text scanned by significance rules is truncated to 4 KB (DESIGN §9.8). */
 export const MAX_MATCH_INPUT_LENGTH = 4096;
+
+/** Significance rule file limits (DESIGN §9.7). */
+export const MAX_RULES = 50;
+export const MAX_RULES_FILE_BYTES = 64 * 1024;
+export const MAX_RULE_MATCH_LENGTH = 512;
+export const MAX_RULE_TITLE_LENGTH = 200;
+export const MAX_RULE_DESCRIPTION_LENGTH = 500;
