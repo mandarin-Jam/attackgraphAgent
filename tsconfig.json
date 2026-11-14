@@ -1,0 +1,14 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/shared" },
+    { "path": "./packages/core" },
+    { "path": "./packages/layout" },
+    { "path": "./packages/reports" },
+    { "path": "./packages/sandbox" },
+    { "path": "./packages/agent" },
+    { "path": "./packages/server" },
+    { "path": "./packages/ui" },
+    { "path": "./packages/cli" }
+  ]
+}

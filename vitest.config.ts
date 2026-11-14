@@ -1,0 +1,30 @@
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
+
+const pkgEntry = (name: string) =>
+  fileURLToPath(new URL(`packages/${name}/src/index.ts`, import.meta.url));
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      "@attackgraph/shared": pkgEntry("shared"),
+      "@attackgraph/core": pkgEntry("core"),
+      "@attackgraph/layout": pkgEntry("layout"),
+      "@attackgraph/reports": pkgEntry("reports"),
+      "@attackgraph/sandbox": pkgEntry("sandbox"),
+      "@attackgraph/agent": pkgEntry("agent"),
+      "@attackgraph/server": pkgEntry("server"),
+      "@attackgraph/ui": pkgEntry("ui"),
+      "@attackgraph/cli": pkgEntry("cli"),
+    },
+  },
+  test: {
+    include: ["packages/*/src/**/*.test.ts"],
+    environment: "node",
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "lcov"],
+      include: ["packages/*/src/**"],
+    },
+  },
+});
