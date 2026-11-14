@@ -276,7 +276,9 @@ export class AgentTaskExecutor implements TaskExecutor {
         },
         model: modelName,
         storeFor,
-        budgetFor: () => new BudgetTracker(spec?.budget ?? DEFAULT_BUDGET),
+        // Subagents share the task budget; multi-agent runs cannot multiply
+        // the configured turn/USD ceiling.
+        budgetFor: () => budget,
         ...(resolved === undefined ? {} : { modelProvider: resolved }),
         reports,
         control,
