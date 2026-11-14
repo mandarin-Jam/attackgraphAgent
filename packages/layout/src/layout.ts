@@ -25,7 +25,9 @@ export const DEFAULT_LAYOUT_OPTIONS: Readonly<Record<string, string>> = Object.f
   "elk.algorithm": "layered",
   "elk.direction": "RIGHT",
   "elk.edgeRouting": "ORTHOGONAL",
-  "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+  // NETWORK_SIMPLEX is quadratic on dense 200-node graphs (>20 s in LAY-6
+  // benchmarks); BRANDES_KOEPF keeps the same layered result well under 1 s.
+  "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
   "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
   "elk.layered.cycleBreaking.strategy": "MODEL_ORDER",
   "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
