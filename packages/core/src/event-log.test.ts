@@ -141,7 +141,7 @@ describe("event log replay tolerance", () => {
 
   it("skips unknown ops with a warning", () => {
     const parsed = parseEventLog(
-      '{"v":1,"seq":1,"ts":"2026-11-13T02:00:00Z","chain":"a","agent":"x","op":"lane.add","client_event_id":null,"data":{}}',
+      '{"v":1,"seq":1,"ts":"2026-11-13T02:00:00Z","chain":"a","agent":"x","op":"node.remove","client_event_id":null,"data":{}}',
     );
 
     expect(parsed.events).toEqual([]);

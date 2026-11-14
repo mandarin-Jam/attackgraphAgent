@@ -14,6 +14,25 @@ export interface ProjectOptions {
   agent?: string;
 }
 
+export type ProjectionWarningCode =
+  | "unknown_node"
+  | "duplicate_node"
+  | "chain_mismatch"
+  | "apply_failed";
+
+export interface ProjectionWarning {
+  seq: number;
+  op: string;
+  code: ProjectionWarningCode;
+  message: string;
+}
+
+export interface TolerantProjectionResult {
+  projection: GraphProjection;
+  /** Events skipped during replay, in log order. */
+  warnings: ProjectionWarning[];
+}
+
 interface MutableProjection {
   chain: string;
   title: string;
@@ -159,28 +178,21 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
   }
 }
 
-/**
- * Replay events into a single-chain projection (DESIGN §7.1).
- *
- * Strict by design: structural violations (unknown node references, duplicate
- * ids, edges with missing endpoints) throw. Tolerant replay belongs to CORE-6.
- */
-export function projectEvents(
+function classifyWarning(message: string): ProjectionWarningCode {
+  if (message.startsWith("duplicate node id")) return "duplicate_node";
+  if (message.includes("references unknown")) return "unknown_node";
+  return "apply_failed";
+}
+
+function buildProjection(
   events: readonly AttackgraphEvent[],
-  options: ProjectOptions = {},
+  options: ProjectOptions,
+  onWarning?: (warning: ProjectionWarning) => void,
 ): GraphProjection {
   const first = events[0];
   const chain = options.chain ?? first?.chain;
 
   invariant(chain !== undefined, "cannot project an empty log without an explicit chain");
-
-  for (const event of events) {
-    invariant(
-      event.chain === chain,
-      `event chain mismatch: expected ${chain}, got ${event.chain}`,
-      { seq: event.seq, chain: event.chain },
-    );
-  }
 
   const projection: MutableProjection = {
     chain,
@@ -193,7 +205,29 @@ export function projectEvents(
   };
 
   for (const event of events) {
-    applyEvent(projection, event);
+    if (event.chain !== chain) {
+      const message = `event chain mismatch: expected ${chain}, got ${event.chain}`;
+      if (onWarning === undefined) {
+        invariant(false, message, { seq: event.seq, chain: event.chain });
+      }
+      onWarning({ seq: event.seq, op: event.op, code: "chain_mismatch", message });
+      continue;
+    }
+
+    try {
+      applyEvent(projection, event);
+    } catch (error) {
+      if (onWarning === undefined) throw error;
+
+      const message = error instanceof Error ? error.message : String(error);
+      onWarning({
+        seq: event.seq,
+        op: event.op,
+        code: classifyWarning(message),
+        message,
+      });
+      projection.revision = Math.max(projection.revision, event.seq);
+    }
   }
 
   return {
@@ -208,6 +242,34 @@ export function projectEvents(
     edges: projection.edges,
     revision: projection.revision,
   };
+}
+
+/**
+ * Replay events into a single-chain projection (DESIGN §7.1).
+ *
+ * Strict by design: structural violations (unknown node references, duplicate
+ * ids, edges with missing endpoints) throw. Use `projectEventsTolerant` when
+ * rehydrating a log from disk.
+ */
+export function projectEvents(
+  events: readonly AttackgraphEvent[],
+  options: ProjectOptions = {},
+): GraphProjection {
+  return buildProjection(events, options);
+}
+
+/**
+ * Tolerant replay for damaged or partially migrated logs (DESIGN §7.4):
+ * structurally invalid events are skipped and reported instead of aborting
+ * startup. Revision still advances past skipped events.
+ */
+export function projectEventsTolerant(
+  events: readonly AttackgraphEvent[],
+  options: ProjectOptions = {},
+): TolerantProjectionResult {
+  const warnings: ProjectionWarning[] = [];
+  const projection = buildProjection(events, options, (warning) => warnings.push(warning));
+  return { projection, warnings };
 }
 
 /** Convenience helper for a single chain with no events yet. */

@@ -7,11 +7,13 @@ import {
   EventSchema,
   formatZodError,
 } from "@attackgraph/shared";
+import { isLegacyOp, normalizeLegacyEvent } from "./legacy.js";
 
 export type EventLogWarningCode =
   | "corrupt_line"
   | "invalid_event"
   | "unknown_op"
+  | "legacy_op"
   | "chain_mismatch"
   | "out_of_order"
   | "duplicate_seq";
@@ -94,12 +96,16 @@ export function parseEventLog(
     }
 
     const op = value.op;
+    if (typeof op === "string" && isLegacyOp(op)) {
+      warnings.push({ line, code: "legacy_op", message: `skipped removed op: ${op}` });
+      continue;
+    }
     if (typeof op === "string" && !EVENT_OPS.includes(op as EventOp)) {
       warnings.push({ line, code: "unknown_op", message: `unsupported op: ${op}` });
       continue;
     }
 
-    const result = EventSchema.safeParse(value);
+    const result = EventSchema.safeParse(normalizeLegacyEvent(value));
     if (!result.success) {
       warnings.push({ line, code: "invalid_event", message: formatZodError(result.error) });
       continue;
