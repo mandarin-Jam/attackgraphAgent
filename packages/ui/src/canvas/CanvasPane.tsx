@@ -39,6 +39,7 @@ import {
   NODE_TYPE_LABELS,
 } from "./model.js";
 import { RoutedEdge } from "./RoutedEdge.js";
+import type { RefSource } from "./refs.js";
 
 /** UI-4: canvas with filters, operator annotations, and inline note editing. */
 
@@ -62,7 +63,7 @@ export interface CanvasPaneProps {
   revision: number;
   client: CanvasApi;
   nodeApi?: CanvasNodeApi;
-  onOpenRef?: (ref: string) => void;
+  onOpenRef?: (ref: string, source: RefSource) => void;
   highlightNodeId?: string;
 }
 
@@ -287,7 +288,11 @@ export function CanvasPane({
         position: override ?? flowNode.position,
         data: {
           ...flowNode.data,
-          ...(onOpenRef === undefined ? {} : { onOpenRef }),
+          ...(onOpenRef === undefined
+            ? {}
+            : {
+                onOpenRef: (ref: string) => onOpenRef(ref, { chain, nodeId: flowNode.id }),
+              }),
           ...(nodeApi === undefined ? {} : { onAnnotate: openCreate }),
           onFocusNode: focusNode,
           highlighted,
@@ -374,10 +379,11 @@ export function CanvasPane({
     focusNode,
     nodeApi,
     openCreate,
+    chain,
   ]);
 
   useEffect(() => {
-    if (highlightNodeId === undefined) return;
+    if (highlightNodeId === undefined || data === null) return;
     const instance = flowInstanceRef.current;
     const target = latestFlowRef.current?.nodes.find((item) => item.id === highlightNodeId);
     if (instance === null || target === undefined) return;
@@ -389,7 +395,7 @@ export function CanvasPane({
       );
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [highlightNodeId]);
+  }, [highlightNodeId, data]);
 
   // Menus are keyboard operable: focus enters on open, arrows cycle, Escape closes.
   useEffect(() => {

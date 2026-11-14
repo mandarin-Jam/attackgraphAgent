@@ -20,17 +20,22 @@ vi.mock("../canvas/CanvasPane.js", () => ({
   }: {
     chain: string;
     highlightNodeId?: string;
-    onOpenRef?: (ref: string) => void;
+    onOpenRef?: (ref: string, source: { chain: string; nodeId: string }) => void;
   }) => (
     <div data-testid="canvas-pane" data-highlight={highlightNodeId ?? ""}>
       {chain}
       {onOpenRef !== undefined && (
-        <button type="button" onClick={() => onOpenRef("sub-1/N3")}>
+        <button type="button" onClick={() => onOpenRef("sub-1/N3", { chain, nodeId: "N1" })}>
           ↗ sub-1/N3
         </button>
       )}
       {onOpenRef !== undefined && (
-        <button type="button" onClick={() => onOpenRef("ghost/N1")}>
+        <button type="button" onClick={() => onOpenRef("sub-1", { chain, nodeId: "N1" })}>
+          ↗ sub-1
+        </button>
+      )}
+      {onOpenRef !== undefined && (
+        <button type="button" onClick={() => onOpenRef("ghost/N1", { chain, nodeId: "N1" })}>
           ↗ ghost/N1
         </button>
       )}
@@ -253,6 +258,25 @@ describe("TaskDetail", () => {
       "true",
     );
     expect(readActiveChain(localStorage, TASK_ID)).toBe("sub-1");
+  });
+
+  it("focuses the counterpart communication node for chain-only refs", async () => {
+    const api = fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A", revision: 7 })], {
+      root: projection("root", [graphNode({ id: "N1", refs: ["sub-1"] })]),
+      "sub-1": projection("sub-1", [
+        graphNode({ id: "N4", refs: [] }),
+        graphNode({ id: "N5", title: "回执：root", refs: ["root"] }),
+      ]),
+    });
+    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
+
+    await screen.findByRole("tab", { name: /主画布/ });
+    fireEvent.click(screen.getByRole("button", { name: "↗ sub-1" }));
+
+    const pane = await screen.findByTestId("canvas-pane");
+    expect(pane.textContent).toContain("sub-1");
+    await waitFor(() => expect(pane.getAttribute("data-highlight")).toBe("N5"));
+    expect(api.graph).toHaveBeenCalledWith(TASK_ID, "sub-1");
   });
 
   it("applies live status, graph revision, and artifact events with reconnect state", async () => {

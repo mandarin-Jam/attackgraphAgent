@@ -11,7 +11,7 @@ import {
 } from "react";
 import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
 import type { CanvasApi, CanvasNodeApi } from "../canvas/CanvasPane.js";
-import { parseCanvasRef } from "../canvas/refs.js";
+import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
 import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 
@@ -139,6 +139,7 @@ export function TaskDetail({
   const [streamState, setStreamState] = useState<TaskStreamState>("connecting");
   const [reportRefreshKey, setReportRefreshKey] = useState(0);
   const activeRef = useRef(true);
+  const refRequestRef = useRef(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -219,7 +220,7 @@ export function TaskDetail({
   }, [chains]);
 
   const openRef = useCallback(
-    (ref: string) => {
+    (ref: string, source?: RefSource) => {
       const parsed = parseCanvasRef(ref);
       if (parsed === null) {
         setError(`无效的画布引用：${ref}`);
@@ -230,16 +231,39 @@ export function TaskDetail({
         return;
       }
       setError(null);
+      refRequestRef.current += 1;
+      const request = refRequestRef.current;
       setActiveChain(parsed.chain);
+      setView("canvases");
+
+      if (parsed.node !== undefined) {
+        const nodeId = parsed.node;
+        setHighlight((current) => ({ ...current, [parsed.chain]: nodeId }));
+        return;
+      }
+
       setHighlight((current) => {
-        const next = { ...current };
-        if (parsed.node === undefined) delete next[parsed.chain];
-        else next[parsed.chain] = parsed.node;
+        const next: Record<string, string> = { ...current };
+        delete next[parsed.chain];
         return next;
       });
-      setView("canvases");
+      if (source === undefined) return;
+
+      // A chain-only ref points at the communication node on the target
+      // canvas, not just the canvas itself; resolve and focus that node.
+      void client
+        .graph(task.id, parsed.chain)
+        .then((projection) => {
+          if (refRequestRef.current !== request) return;
+          const counterpart = findCommunicationCounterpart(projection, source);
+          if (counterpart === undefined) return;
+          setHighlight((current) => ({ ...current, [parsed.chain]: counterpart.id }));
+        })
+        .catch(() => {
+          // Tab switching still succeeds; the target canvas reports its own load errors.
+        });
     },
-    [chains],
+    [chains, client, task.id],
   );
 
   const selectChain = useCallback((chain: string) => {

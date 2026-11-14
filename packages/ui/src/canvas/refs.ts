@@ -8,9 +8,37 @@ export interface ParsedCanvasRef {
   node?: string;
 }
 
+export interface RefSource {
+  chain: string;
+  nodeId: string;
+}
+
 export function parseCanvasRef(ref: string): ParsedCanvasRef | null {
   if (!RefSchema.safeParse(ref).success) return null;
   return parseRef(ref);
+}
+
+/**
+ * Resolve the communication node on the other side of a chain-only ref.
+ * Parent nodes point at a chain, child receipts point back at the parent
+ * chain; the newest communication node that cites the source chain (or the
+ * source node) is the counterpart to focus.
+ */
+export function findCommunicationCounterpart(
+  projection: GraphProjection,
+  source: RefSource,
+): GraphNode | undefined {
+  let counterpart: GraphNode | undefined;
+  for (const node of projection.nodes) {
+    if (node.archived || node.type !== "communication") continue;
+    const citesSource = node.refs.some((ref) => {
+      const parsed = parseCanvasRef(ref);
+      if (parsed === null || parsed.chain !== source.chain) return false;
+      return parsed.node === undefined || parsed.node === source.nodeId;
+    });
+    if (citesSource) counterpart = node;
+  }
+  return counterpart;
 }
 
 export interface CrossChainRef {

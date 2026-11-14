@@ -1,6 +1,11 @@
 import type { GraphNode, GraphProjection } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
-import { collectChainRefs, nodePlainText, parseCanvasRef } from "./refs.js";
+import {
+  collectChainRefs,
+  findCommunicationCounterpart,
+  nodePlainText,
+  parseCanvasRef,
+} from "./refs.js";
 
 function node(overrides: Partial<GraphNode> = {}): GraphNode {
   return {
@@ -72,6 +77,30 @@ describe("collectChainRefs", () => {
 
   it("ignores invalid refs", () => {
     expect(collectChainRefs([projection("root", [node({ refs: ["bad ref"] })])])).toEqual([]);
+  });
+});
+
+describe("findCommunicationCounterpart", () => {
+  it("finds the communication node that cites the source chain", () => {
+    const target = projection("root", [
+      node({ id: "N1", refs: ["sub-1"] }),
+      node({ id: "N2", refs: ["sub-2"] }),
+      node({ id: "N3", refs: ["sub-1"] }),
+    ]);
+
+    expect(findCommunicationCounterpart(target, { chain: "sub-1", nodeId: "N5" })?.id).toBe("N3");
+  });
+
+  it("accepts a ref that names the source node and skips non-matches", () => {
+    const target = projection("sub-1", [
+      node({ id: "N1", refs: ["root/N2"] }),
+      node({ id: "N2", type: "observation", refs: [] }),
+      node({ id: "N3", refs: ["root/N1"] }),
+      node({ id: "N4", refs: ["root/N2"], archived: true }),
+    ]);
+
+    expect(findCommunicationCounterpart(target, { chain: "root", nodeId: "N2" })?.id).toBe("N1");
+    expect(findCommunicationCounterpart(target, { chain: "other", nodeId: "N2" })).toBeUndefined();
   });
 });
 
