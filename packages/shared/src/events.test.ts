@@ -58,7 +58,7 @@ describe("event payloads", () => {
       ...base,
       op: "node.add",
       data: {
-        type: "indicator",
+        type: "observation",
         status: "ready",
         title: "线索",
         refs: ["other-chain"],

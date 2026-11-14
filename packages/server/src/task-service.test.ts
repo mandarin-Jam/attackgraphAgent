@@ -232,7 +232,7 @@ describe("TaskService graph, layout, and SVG", () => {
     ]);
 
     await expect(
-      tasks.createUserNode("task-1", "root", { anchor: "N1", type: "exploit" }),
+      tasks.createUserNode("task-1", "root", { anchor: "N1", type: "observation" }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(
       tasks.createUserNode("task-1", "root", { anchor: "N9", lines: ["无绑定"] }),

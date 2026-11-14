@@ -8,12 +8,9 @@ import type {
 
 const TYPES: NodeType[] = [
   "observation",
-  "indicator",
   "asset",
   "action",
-  "exploit",
   "vulnerability",
-  "goal",
   "milestone",
   "report",
   "communication",

@@ -102,7 +102,7 @@ describe("operator nodes", () => {
       lines: ["检查 /admin"],
     });
     expect(UserNodeAddSchema.safeParse({ lines: ["无绑定"] }).success).toBe(false);
-    expect(UserNodeAddSchema.safeParse({ anchor: "N1", type: "exploit" }).success).toBe(false);
+    expect(UserNodeAddSchema.safeParse({ anchor: "N1", type: "observation" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", title: "多余标题" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", status: "success" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", refs: ["N2"] }).success).toBe(false);

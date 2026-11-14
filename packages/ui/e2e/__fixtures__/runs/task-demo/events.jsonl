@@ -1,6 +1,6 @@
 {"v":1,"seq":1,"ts":"2026-11-14T08:00:01.000Z","chain":"root","agent":"root","client_event_id":null,"op":"chain.create","data":{"title":"主画布","agent":"root"}}
 {"v":1,"seq":2,"ts":"2026-11-14T08:00:02.000Z","chain":"root","agent":"root","client_event_id":null,"op":"node.add","data":{"id":"N1","type":"observation","status":"success","title":"发现登录接口","lines":["POST /login 返回 200"]}}
-{"v":1,"seq":3,"ts":"2026-11-14T08:00:03.000Z","chain":"root","agent":"root","client_event_id":null,"op":"node.add","data":{"id":"N2","type":"exploit","status":"success","title":"SQL 注入利用","lines":["' OR 1=1 --","响应返回 302"]}}
+{"v":1,"seq":3,"ts":"2026-11-14T08:00:03.000Z","chain":"root","agent":"root","client_event_id":null,"op":"node.add","data":{"id":"N2","type":"action","status":"success","title":"SQL 注入利用","lines":["' OR 1=1 --","响应返回 302"]}}
 {"v":1,"seq":4,"ts":"2026-11-14T08:00:04.000Z","chain":"root","agent":"root","client_event_id":null,"op":"node.add","data":{"id":"N3","type":"communication","status":"success","title":"移交子任务","lines":["验证凭据复用"],"refs":["sub-1/N1"]}}
 {"v":1,"seq":5,"ts":"2026-11-14T08:00:05.000Z","chain":"root","agent":"root","client_event_id":null,"op":"edge.add","data":{"from":"N1","to":"N2","kind":"success","label":"发现","style":""}}
 {"v":1,"seq":6,"ts":"2026-11-14T08:00:06.000Z","chain":"root","agent":"root","client_event_id":null,"op":"edge.add","data":{"from":"N2","to":"N3","kind":"success","label":"汇总","style":""}}

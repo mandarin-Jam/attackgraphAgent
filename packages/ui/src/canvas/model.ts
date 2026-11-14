@@ -6,12 +6,9 @@ import type { GraphEdge, GraphNode, GraphProjection, NodeType } from "@attackgra
 /** Display-only Chinese labels; persisted node types stay in English. */
 export const NODE_TYPE_LABELS: Readonly<Record<NodeType, string>> = Object.freeze({
   observation: "观察",
-  indicator: "指标",
   asset: "资产",
   action: "行动",
-  exploit: "利用",
   vulnerability: "漏洞",
-  goal: "目标",
   milestone: "里程碑",
   report: "报告",
   communication: "通信",

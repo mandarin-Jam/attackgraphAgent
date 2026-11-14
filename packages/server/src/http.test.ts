@@ -235,7 +235,7 @@ describe("HTTP graph endpoints", () => {
     const bad = await call(base, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ anchor: "N1", type: "exploit" }),
+      body: JSON.stringify({ anchor: "N1", type: "observation" }),
     });
     expect(bad.status).toBe(400);
     expect(

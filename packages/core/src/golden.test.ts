@@ -38,7 +38,7 @@ describe("golden: full task lifecycle", () => {
         op: "node.add",
         data: {
           id: "N2",
-          type: "exploit",
+          type: "action",
           status: "running",
           title: "SSH exploit",
           lines: ["attempting CVE-2024-6387"],
@@ -113,7 +113,7 @@ describe("golden: full task lifecycle", () => {
       },
       {
         id: "N2",
-        type: "exploit",
+        type: "action",
         status: "success",
         title: "SSH exploit",
         lines: ["attempting CVE-2024-6387"],
@@ -325,7 +325,7 @@ describe("golden: legacy workspace log", () => {
     expect(projection.nodes).toEqual([
       {
         id: "N1",
-        type: "indicator",
+        type: "observation",
         status: "success",
         title: "legacy lead",
         lines: [],

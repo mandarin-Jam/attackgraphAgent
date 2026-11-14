@@ -3,13 +3,19 @@
  * read time only; persisted history is never rewritten.
  */
 
-/** v0.4/v0.5 node type aliases (DESIGN §4.2). */
+/**
+ * v0.4/v0.5 node type aliases (DESIGN §4.2), plus the v1 types removed from
+ * the ontology so existing run logs still replay.
+ */
 export const LEGACY_NODE_TYPES = {
   info: "observation",
-  lead: "indicator",
+  lead: "observation",
   rootcause: "vulnerability",
   comm: "communication",
   decision: "observation",
+  indicator: "observation",
+  exploit: "action",
+  goal: "milestone",
 } as const satisfies Record<string, string>;
 
 /** Removed operations are skipped during replay with a warning. */

@@ -44,7 +44,7 @@ describe("structuralFingerprint", () => {
     const base = structuralFingerprint(projection([node("N1")]));
 
     expect(structuralFingerprint(projection([node("N1"), node("N2")]))).not.toBe(base);
-    expect(structuralFingerprint(projection([node("N1", { type: "exploit" })]))).not.toBe(base);
+    expect(structuralFingerprint(projection([node("N1", { type: "action" })]))).not.toBe(base);
     expect(
       structuralFingerprint(projection([node("N1"), node("N2")], [edge("N1", "N2")])),
     ).not.toBe(base);

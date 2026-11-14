@@ -33,7 +33,7 @@ const projection: GraphProjection = {
     node(),
     node({
       id: "N2",
-      type: "exploit",
+      type: "action",
       status: "partial",
       title: "SQL 注入利用",
       lines: ["' OR 1=1", "返回 302"],
@@ -80,9 +80,9 @@ const layout: LayoutResult = {
 
 describe("matchesFilters", () => {
   it("matches by node type only", () => {
-    const target = node({ id: "N2", type: "exploit" });
+    const target = node({ id: "N2", type: "action" });
     expect(matchesFilters(target, { type: "all" })).toBe(true);
-    expect(matchesFilters(target, { type: "exploit" })).toBe(true);
+    expect(matchesFilters(target, { type: "action" })).toBe(true);
     expect(matchesFilters(target, { type: "report" })).toBe(false);
   });
 });

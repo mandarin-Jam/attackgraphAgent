@@ -53,9 +53,24 @@ describe("legacy event normalization", () => {
     }
   });
 
+  it("maps removed v1 node types during replay", () => {
+    const removed = [
+      ["indicator", "observation"],
+      ["exploit", "action"],
+      ["goal", "milestone"],
+    ] as const;
+
+    for (const [legacy, current] of removed) {
+      const { events } = parseEventLog(
+        jsonl(rawEvent(1, "node.add", { type: legacy, status: "success", title: "node" })),
+      );
+      expect(events[0]?.op === "node.add" && events[0].data.type).toBe(current);
+    }
+  });
+
   it("maps legacy types in node.update", () => {
     const { events } = parseEventLog(jsonl(rawEvent(1, "node.update", { id: "N1", type: "lead" })));
-    expect(events[0]?.op === "node.update" && events[0].data.type).toBe("indicator");
+    expect(events[0]?.op === "node.update" && events[0].data.type).toBe("observation");
   });
 
   it("drops the removed lane field from node.add", () => {
