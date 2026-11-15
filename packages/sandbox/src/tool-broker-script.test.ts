@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { beforeEach, describe, expect, it } from "vitest";
 import { TOOL_BROKER_SCRIPT } from "./tool-broker-script.js";
@@ -321,6 +322,28 @@ writeFileSync(process.argv[3], JSON.stringify({ echo: request.input }), "utf8");
       content: [{ type: "text", text: JSON.stringify({ target: "example.com" }) }],
       structuredContent: { ok: true },
     });
+  });
+
+  it("accepts the toolset image manifest shipped in the repository", async () => {
+    const manifestPath = fileURLToPath(
+      new URL("../../../docker/toolset/tools.json", import.meta.url),
+    );
+    const result = await run(["manifest"], { ATTACKGRAPH_TOOLS_MANIFEST: manifestPath });
+    expect(result.code).toBe(0);
+    const manifest = JSON.parse(result.stdout) as {
+      tools: Array<{ name: string; command: string[] }>;
+    };
+    expect(manifest.tools.map((tool) => tool.name)).toEqual([
+      "nmap_scan",
+      "ffuf_scan",
+      "nuclei_scan",
+      "encode_decode",
+      "dns_lookup",
+    ]);
+    for (const tool of manifest.tools) {
+      expect(tool.command[0]).toBe("node");
+      expect(tool.command[1]).toMatch(/^\/opt\/attackgraph\/agtools\/.+\.mjs$/);
+    }
   });
 
   it("rejects an unsupported action in a host request file", async () => {
