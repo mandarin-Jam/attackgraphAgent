@@ -35,9 +35,14 @@ function env(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   };
 }
 
-async function run(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+async function run(
+  args: string[],
+  overrides: Record<string, string> = {},
+): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
-    const result = await execFileAsync(process.execPath, [script, ...args], { env: env() });
+    const result = await execFileAsync(process.execPath, [script, ...args], {
+      env: env(overrides),
+    });
     return { code: 0, stdout: result.stdout, stderr: result.stderr };
   } catch (error) {
     const failure = error as { code?: number; stdout?: string; stderr?: string };
@@ -267,6 +272,67 @@ writeFileSync(process.argv[3], JSON.stringify({ echo: request.input }), "utf8");
     expect(result.code).toBe(1);
     expect(JSON.parse(await readFile(response, "utf8"))).toMatchObject({
       error: expect.stringContaining("timed out"),
+    });
+  });
+
+  it("dispatches a declared tool from a host request file", async () => {
+    const tool = await writeTool(`import { readFileSync, writeFileSync } from "node:fs";
+const request = JSON.parse(readFileSync(process.argv[2], "utf8"));
+writeFileSync(process.argv[3], JSON.stringify({ echo: request.input }), "utf8");
+`);
+    await writeConfig([
+      {
+        name: "echo",
+        description: "echo",
+        command: [process.execPath, tool],
+        inputSchema: { type: "object", properties: {} },
+      },
+    ]);
+    const request = join(root, "request.json");
+    const response = join(root, "response.json");
+    await writeFile(
+      request,
+      JSON.stringify({ action: "call", tool: "echo", input: { text: "hi" } }),
+    );
+
+    const result = await run([request, response]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(await readFile(response, "utf8"))).toEqual({ echo: { text: "hi" } });
+  });
+
+  it("dispatches an MCP call from a host request file", async () => {
+    const mcp = await writeMcpServer();
+    await writeConfig([], [{ name: "recon", command: [process.execPath, mcp] }]);
+    const request = join(root, "request.json");
+    const response = join(root, "response.json");
+    await writeFile(
+      request,
+      JSON.stringify({
+        action: "mcp_call",
+        server: "recon",
+        tool: "scan/target",
+        input: { target: "example.com" },
+      }),
+    );
+
+    const result = await run([request, response]);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(await readFile(response, "utf8"))).toEqual({
+      content: [{ type: "text", text: JSON.stringify({ target: "example.com" }) }],
+      structuredContent: { ok: true },
+    });
+  });
+
+  it("rejects an unsupported action in a host request file", async () => {
+    await writeConfig([]);
+    const request = join(root, "request.json");
+    const response = join(root, "response.json");
+    await writeFile(request, JSON.stringify({ action: "unknown", tool: "echo" }));
+
+    const result = await run([request, response]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(await readFile(response, "utf8"))).toMatchObject({
+      error: expect.stringContaining("unsupported broker action"),
     });
   });
 });

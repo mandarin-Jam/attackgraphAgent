@@ -12,6 +12,11 @@
  *   node tool-broker.mjs manifest
  *   node tool-broker.mjs call <tool> <request.json> <response.json>
  *   node tool-broker.mjs mcp-call <server> <tool> <request.json> <response.json>
+ *   node tool-broker.mjs <request.json> <response.json>
+ *
+ * The final form is the host's helper contract: the request's `action` field
+ * selects `call` or `mcp_call`, so no tool name needs to be interpolated into
+ * a shell command.
  *
  * `tools.json` defaults to `/opt/attackgraph/tools.json` and can be overridden
  * with `ATTACKGRAPH_TOOLS_MANIFEST` (used by tests).
@@ -594,13 +599,40 @@ function mcpCall(serverName, toolName, requestPath, responsePath) {
   );
 }
 
+function requestFileMode(requestPath, responsePath) {
+  if (!requestPath || !responsePath) {
+    fail("usage: tool-broker.mjs <request.json> <response.json>");
+  }
+  const parsed = readRequest(requestPath);
+  if (parsed.error !== undefined) {
+    writeResponse(responsePath, { error: parsed.error });
+    process.exit(1);
+  }
+  const request = parsed.request;
+  if (request.action === "call" && typeof request.tool === "string") {
+    callTool(request.tool, requestPath, responsePath);
+    return;
+  }
+  if (
+    request.action === "mcp_call" &&
+    typeof request.server === "string" &&
+    typeof request.tool === "string"
+  ) {
+    mcpCall(request.server, request.tool, requestPath, responsePath);
+    return;
+  }
+  writeResponse(responsePath, { error: "unsupported broker action: " + String(request.action) });
+  process.exit(1);
+}
+
 async function main() {
   const mode = process.argv[2];
   if (mode === "manifest") await manifest();
   else if (mode === "call") callTool(process.argv[3], process.argv[4], process.argv[5]);
   else if (mode === "mcp-call") {
     mcpCall(process.argv[3], process.argv[4], process.argv[5], process.argv[6]);
-  } else fail("usage: tool-broker.mjs <manifest|call|mcp-call> ...");
+  } else if (mode !== undefined) requestFileMode(mode, process.argv[3]);
+  else fail("usage: tool-broker.mjs <manifest|call|mcp-call|request.json> ...");
 }
 
 main().catch((error) => fail(describeError(error)));
