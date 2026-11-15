@@ -169,6 +169,21 @@ describe("active-chain persistence", () => {
 });
 
 describe("TaskDetail", () => {
+  it("pauses and resumes from the task detail header", async () => {
+    const pauseTask = vi.fn(async () => task({ status: "paused", pauseReason: "user" }));
+    const resumeTask = vi.fn(async () => task({ status: "running" }));
+    const api: TaskDetailApi = { ...fakeApi([chain()]), pauseTask, resumeTask };
+    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "暂停" }));
+    await waitFor(() => expect(pauseTask).toHaveBeenCalledWith(TASK_ID));
+
+    const resume = await screen.findByRole("button", { name: "恢复" });
+    await waitFor(() => expect((resume as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(resume);
+    await waitFor(() => expect(resumeTask).toHaveBeenCalledWith(TASK_ID));
+  });
+
   it("shows one canvas with tabs and switches them", async () => {
     const api = fakeApi([
       chain(),

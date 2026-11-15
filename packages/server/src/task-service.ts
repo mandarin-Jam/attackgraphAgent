@@ -401,7 +401,9 @@ export class TaskService {
           outcome: "error",
           ...(outcome.error === undefined ? {} : { errorSummary: outcome.error.message }),
         });
-      } else if (outcome.status === "cancelled" && record.status !== "cancelled") {
+      } else if (outcome.status === "cancelled" && record.status === "running") {
+        // A pause that lands while `start` is still booting cancels the stale
+        // loop; the task must stay paused instead of becoming cancelled.
         next = await this.registry.transition(id, "cancelled");
       } else if (outcome.status === "paused" && record.status === "running") {
         next = await this.registry.transition(id, "paused", { pauseReason: "user" });

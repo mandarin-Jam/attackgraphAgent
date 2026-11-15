@@ -111,6 +111,7 @@ describe("SingleAgentLoop", () => {
 
     const paused = await loop.start();
     expect(paused.status).toBe("paused");
+    expect(port.calls[0]?.signal.aborted).toBe(true);
 
     const resumed = await loop.resume();
 
@@ -121,6 +122,7 @@ describe("SingleAgentLoop", () => {
       serializedState: "state:第一阶段",
     });
     expect(port.calls[1]?.control.pauseRequested).toBe(false);
+    expect(port.calls[1]?.signal.aborted).toBe(false);
   });
 
   it("cancels during a run and aborts the in-flight signal", async () => {
@@ -142,6 +144,25 @@ describe("SingleAgentLoop", () => {
     const result = await running;
     expect(result.status).toBe("cancelled");
     expect(loop.snapshot().status).toBe("cancelled");
+  });
+
+  it("aborts an in-flight run on pause but reports paused", async () => {
+    const port = new FakeRunPort(async (request) => {
+      await new Promise<void>((resolve) => {
+        request.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      request.signal.throwIfAborted();
+      return success();
+    });
+    const loop = new SingleAgentLoop({ runner: port, budget: budget(), prompt: "开始" });
+
+    const running = loop.start();
+    expect(loop.requestPause()).toBe(true);
+    expect(port.calls[0]?.signal.aborted).toBe(true);
+
+    const result = await running;
+    expect(result.status).toBe("paused");
+    expect(loop.snapshot().status).toBe("paused");
   });
 
   it("maps an aborted run to cancelled", async () => {

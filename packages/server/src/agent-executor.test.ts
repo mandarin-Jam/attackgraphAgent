@@ -254,6 +254,29 @@ describe("SVC-3 Agent runtime wiring", () => {
     await waitFor(() => service?.getTask(task.id).status === "completed");
   });
 
+  it("aborts a run that never reaches a checkpoint so pause settles", async () => {
+    const executor = new AgentTaskExecutor({
+      runnerFactory: () => ({
+        run: async (request) => {
+          await new Promise<void>((resolve) => {
+            request.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          request.signal.throwIfAborted();
+          return { turns: 1, usage: { inputTokens: 1, outputTokens: 1 } };
+        },
+      }),
+    });
+    service = new TaskService({ runsRoot: root, executor });
+    await service.init();
+    const task = await service.createTask(baseConfig);
+
+    await service.resumeTask(task.id);
+    await waitFor(() => service?.isExecuting(task.id) === true);
+    expect((await service.pauseTask(task.id)).status).toBe("paused");
+    await waitFor(() => service?.isExecuting(task.id) === false);
+    expect(service.getTask(task.id).status).toBe("paused");
+  });
+
   it("cancels the loop when the task is cancelled", async () => {
     const executor = new AgentTaskExecutor({
       runnerFactory: () => ({

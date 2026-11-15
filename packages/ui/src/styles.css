@@ -870,6 +870,13 @@ button:disabled {
   gap: 5px;
 }
 
+.task-actions {
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
 .task-console-counts {
   display: flex;
   min-inline-size: 0;

@@ -18,13 +18,13 @@ import { createReportTools } from "./report-tools.js";
 export type AgentControlState = "running" | "pause_requested" | "cancelled";
 
 /**
- * AGT-5: cooperative control plane for one task loop. Pause is a checkpoint:
- * the in-flight run is asked to stop cleanly so its state can be saved.
- * Cancel is terminal and aborts the in-flight run immediately.
+ * AGT-5: control plane for one task loop. Pause aborts the in-flight model run
+ * so it cannot hang a pause forever; progress stays durable in the event log
+ * and a fresh loop resumes from the graph. Cancel is terminal.
  */
 export class AgentControl {
   private state: AgentControlState = "running";
-  private readonly controller = new AbortController();
+  private controller = new AbortController();
   private cancelReason: string | undefined;
 
   get signal(): AbortSignal {
@@ -50,6 +50,9 @@ export class AgentControl {
   requestPause(): boolean {
     if (this.state !== "running") return false;
     this.state = "pause_requested";
+    // Model/tool calls can block indefinitely; abort them instead of waiting
+    // for a checkpoint that may never arrive.
+    this.controller.abort("pause");
     return true;
   }
 
@@ -63,7 +66,10 @@ export class AgentControl {
 
   /** Clear a pending pause before resuming; cancellation is irreversible. */
   clearPause(): void {
-    if (this.state === "pause_requested") this.state = "running";
+    if (this.state !== "pause_requested") return;
+    this.state = "running";
+    // The pause aborted the previous run; resumed work needs a fresh signal.
+    this.controller = new AbortController();
   }
 
   checkpoint(): "continue" | "pause" | "cancel" {
@@ -297,7 +303,10 @@ export class SingleAgentLoop {
       this.budget.assertWithinBudget();
       return this.finish("completed");
     } catch (error) {
-      if (this.control.cancelled || isAbortError(error)) return this.finish("cancelled");
+      if (this.control.cancelled) return this.finish("cancelled");
+      // Pause aborts the run, so any error raised while pausing is expected.
+      if (this.control.pauseRequested) return this.finish("paused");
+      if (isAbortError(error)) return this.finish("cancelled");
       return this.finish("error", describeRunError(error));
     }
   }
