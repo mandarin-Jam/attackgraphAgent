@@ -468,10 +468,6 @@ export function CanvasPane({
         </div>
       </div>
 
-      {nodeApi !== undefined && (
-        <p className="canvas-hint">注:右键节点或使用节点上的 ✎ 按钮新增注释</p>
-      )}
-
       <p className="visually-hidden" role="status">
         {liveMessage}
       </p>
@@ -541,6 +537,9 @@ export function CanvasPane({
               />
             </ReactFlow>
           </div>
+          {nodeApi !== undefined && (
+            <p className="canvas-hint">注:右键节点或使用节点上的 ✎ 按钮新增注释</p>
+          )}
         </>
       )}
 
