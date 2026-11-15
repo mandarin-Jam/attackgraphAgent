@@ -20,6 +20,8 @@ export interface HomePageApi extends TaskConsoleApi {
 
 type HomeView = "tasks" | "vulnerabilities";
 
+const VULN_PAGE_SIZE = 10;
+
 const HOME_VIEW_LABELS: Readonly<Record<HomeView, string>> = Object.freeze({
   tasks: "任务管理",
   vulnerabilities: "漏洞管理",
@@ -36,6 +38,10 @@ export interface HomePageProps {
   client: HomePageApi;
   onSelectTask: (task: TaskRecord, options?: TaskOpenOptions) => void;
   taskPollIntervalMs?: number;
+  /** Which workbench view to open first; the top bar drives this. */
+  initialView?: HomeView;
+  /** Hide the legacy in-page tabs when navigation lives in the top bar. */
+  showViewTabs?: boolean;
 }
 
 interface TaskFormState {
@@ -129,7 +135,13 @@ function formatTime(value: string): string {
   return Number.isNaN(date.getTime()) ? value : DATE_FORMAT.format(date);
 }
 
-export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: HomePageProps) {
+export function HomePage({
+  client,
+  onSelectTask,
+  taskPollIntervalMs = 10_000,
+  initialView = "tasks",
+  showViewTabs = true,
+}: HomePageProps) {
   const [form, setForm] = useState<TaskFormState>(EMPTY_TASK_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [formNotice, setFormNotice] = useState<string | null>(null);
@@ -138,11 +150,11 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
   const [tasksRefreshKey, setTasksRefreshKey] = useState(0);
   const [severityFilter, setSeverityFilter] = useState("all");
   const [taskFilter, setTaskFilter] = useState("all");
+  const [vulnPage, setVulnPage] = useState(0);
   const [vulnerabilities, setVulnerabilities] = useState<AggregatedVulnerability[]>([]);
   const [vulnLoading, setVulnLoading] = useState(false);
   const [vulnError, setVulnError] = useState<string | null>(null);
-  const [vulnReload, setVulnReload] = useState(0);
-  const [view, setView] = useState<HomeView>("tasks");
+  const [view, setView] = useState<HomeView>(initialView);
   const [createOpen, setCreateOpen] = useState(false);
   const [pocEntry, setPocEntry] = useState<AggregatedVulnerability | null>(null);
   const createTriggerRef = useRef<HTMLButtonElement>(null);
@@ -241,7 +253,7 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
     return () => {
       active = false;
     };
-  }, [client, taskFingerprint, vulnReload]);
+  }, [client, taskFingerprint]);
 
   const visibleVulnerabilities = useMemo(
     () =>
@@ -251,6 +263,13 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
         return true;
       }),
     [severityFilter, taskFilter, vulnerabilities],
+  );
+
+  const vulnPageCount = Math.max(1, Math.ceil(visibleVulnerabilities.length / VULN_PAGE_SIZE));
+  const currentVulnPage = Math.min(vulnPage, vulnPageCount - 1);
+  const pagedVulnerabilities = visibleVulnerabilities.slice(
+    currentVulnPage * VULN_PAGE_SIZE,
+    (currentVulnPage + 1) * VULN_PAGE_SIZE,
   );
 
   const severityCounts = useMemo(() => {
@@ -286,24 +305,26 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
 
   return (
     <section className="home-page" aria-label="工作台">
-      <div className="home-subnav" role="tablist" aria-label="工作台视图">
-        {HOME_VIEW_ORDER.map((item, index) => (
-          <button
-            type="button"
-            role="tab"
-            id={`home-tab-${item}`}
-            aria-selected={view === item}
-            aria-controls={`home-panel-${item}`}
-            tabIndex={view === item ? 0 : -1}
-            className="home-subnav-tab"
-            key={item}
-            onClick={() => selectView(item)}
-            onKeyDown={(event) => handleViewKeyDown(event, index)}
-          >
-            {HOME_VIEW_LABELS[item]}
-          </button>
-        ))}
-      </div>
+      {showViewTabs && (
+        <div className="home-subnav" role="tablist" aria-label="工作台视图">
+          {HOME_VIEW_ORDER.map((item, index) => (
+            <button
+              type="button"
+              role="tab"
+              id={`home-tab-${item}`}
+              aria-selected={view === item}
+              aria-controls={`home-panel-${item}`}
+              tabIndex={view === item ? 0 : -1}
+              className="home-subnav-tab"
+              key={item}
+              onClick={() => selectView(item)}
+              onKeyDown={(event) => handleViewKeyDown(event, index)}
+            >
+              {HOME_VIEW_LABELS[item]}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div
         className="home-view"
@@ -512,7 +533,10 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
                 <select
                   name="vuln-severity-filter"
                   value={severityFilter}
-                  onChange={(event) => setSeverityFilter(event.target.value)}
+                  onChange={(event) => {
+                    setSeverityFilter(event.target.value);
+                    setVulnPage(0);
+                  }}
                 >
                   <option value="all">全部（{vulnerabilities.length}）</option>
                   {SEVERITY_ORDER.map((severity) => (
@@ -527,7 +551,10 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
                 <select
                   name="vuln-task-filter"
                   value={taskFilter}
-                  onChange={(event) => setTaskFilter(event.target.value)}
+                  onChange={(event) => {
+                    setTaskFilter(event.target.value);
+                    setVulnPage(0);
+                  }}
                 >
                   <option value="all">全部任务</option>
                   {tasks.map((task) => (
@@ -537,13 +564,6 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
                   ))}
                 </select>
               </label>
-              <button
-                type="button"
-                className="button button-small"
-                onClick={() => setVulnReload((value) => value + 1)}
-              >
-                刷新
-              </button>
             </div>
           </header>
 
@@ -576,7 +596,7 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleVulnerabilities.map(({ task, vulnerability }) => (
+                  {pagedVulnerabilities.map(({ task, vulnerability }) => (
                     <tr key={`${task.id}/${vulnerability.id}`}>
                       <td>
                         <span className={`severity-badge severity-${vulnerability.severity}`}>
@@ -630,9 +650,32 @@ export function HomePage({ client, onSelectTask, taskPollIntervalMs = 10_000 }: 
               </table>
             </div>
           )}
-          <p className="home-note" role="status">
-            显示 {visibleVulnerabilities.length} / {vulnerabilities.length} 条漏洞。
-          </p>
+          {visibleVulnerabilities.length > 0 && (
+            <nav className="vuln-pager" aria-label="漏洞分页">
+              <p className="home-note" role="status">
+                第 {currentVulnPage + 1} / {vulnPageCount} 页 · 本页 {pagedVulnerabilities.length}{" "}
+                条 · 共 {visibleVulnerabilities.length} 条
+              </p>
+              <div className="vuln-pager-controls">
+                <button
+                  type="button"
+                  className="button button-small"
+                  disabled={currentVulnPage === 0}
+                  onClick={() => setVulnPage(currentVulnPage - 1)}
+                >
+                  上一页
+                </button>
+                <button
+                  type="button"
+                  className="button button-small"
+                  disabled={currentVulnPage >= vulnPageCount - 1}
+                  onClick={() => setVulnPage(currentVulnPage + 1)}
+                >
+                  下一页
+                </button>
+              </div>
+            </nav>
+          )}
         </section>
       </div>
     </section>

@@ -121,6 +121,33 @@ describe("HomePage", () => {
     expect(document.activeElement).toBe(screen.getByText("SQL 注入"));
   });
 
+  it("paginates vulnerabilities ten per page", async () => {
+    const many = Array.from({ length: 12 }, (_, index) =>
+      vulnerability({ id: `V${index}`, title: `漏洞 ${index}` }),
+    );
+    const api = fakeApi({ tasks: [task()], reports: { "t-1": many } });
+    render(<HomePage client={api} onSelectTask={() => undefined} taskPollIntervalMs={1_000_000} />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "漏洞管理" }));
+    expect(await screen.findByText("漏洞 0")).toBeTruthy();
+    expect(screen.queryByText("漏洞 10")).toBeNull();
+    expect(screen.getByText(/第 1 \/ 2 页/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(screen.getByText("漏洞 10")).toBeTruthy();
+    expect(screen.queryByText("漏洞 0")).toBeNull();
+    expect(screen.getByText(/第 2 \/ 2 页/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "下一页" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "上一页" }));
+    expect(screen.getByText("漏洞 0")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "上一页" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
   it("switches between task and vulnerability subpages", async () => {
     const api = fakeApi({ tasks: [] });
     render(<HomePage client={api} onSelectTask={() => undefined} taskPollIntervalMs={1_000_000} />);

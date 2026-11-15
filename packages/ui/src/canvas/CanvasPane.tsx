@@ -59,6 +59,8 @@ export interface CanvasNodeApi {
 export interface CanvasPaneProps {
   taskId: string;
   chain: string;
+  /** Agent/canvas title, surfaced in the toolbar while fullscreen hides the tabs. */
+  title?: string;
   revision: number;
   client: CanvasApi;
   nodeApi?: CanvasNodeApi;
@@ -117,6 +119,7 @@ function clampMenu(x: number, y: number): { x: number; y: number } {
 export function CanvasPane({
   taskId,
   chain,
+  title,
   revision,
   client,
   nodeApi,
@@ -408,6 +411,11 @@ export function CanvasPane({
   return (
     <div className="canvas-pane-canvas" ref={containerRef}>
       <div className="canvas-toolbar">
+        {fullscreen && title !== undefined && title !== "" && (
+          <span className="canvas-fullscreen-title" title={title}>
+            {title}
+          </span>
+        )}
         <label className="canvas-control">
           <span>类型</span>
           <select

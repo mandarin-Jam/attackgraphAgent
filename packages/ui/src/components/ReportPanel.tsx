@@ -1,12 +1,25 @@
 import type { Vulnerability } from "@attackgraph/reports";
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
-import type { ArtifactEntry, TaskReports } from "../api/client.js";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
+import type { TaskReports } from "../api/client.js";
 
-/** UI-6: task summary, vulnerability list/detail, and artifact index viewer. */
+/** Markdown pulls in remark; only report readers need it. */
+const Markdown = lazy(() =>
+  import("./Markdown.js").then((module) => ({ default: module.Markdown })),
+);
+
+/** UI-6: task summary and vulnerability list/detail. */
 
 export interface ReportPanelApi {
   reports(taskId: string): Promise<TaskReports>;
-  artifacts(taskId: string): Promise<{ taskId: string; artifacts: ArtifactEntry[] }>;
 }
 
 export const SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"] as const;
@@ -49,13 +62,6 @@ export function sortVulnerabilities(items: readonly Vulnerability[]): Vulnerabil
   });
 }
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function formatTimestamp(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : DATE_FORMAT.format(date);
@@ -64,15 +70,10 @@ function formatTimestamp(value: string): string {
 export interface ReportPanelProps {
   taskId: string;
   client: ReportPanelApi;
-  /** Bumped by live `artifact.ready` events to refetch reports. */
+  /** Bumped by live artifact events to refetch the summary. */
   refreshKey?: number;
   /** Opened from the cross-task vulnerability board. */
   initialVulnerabilityId?: string;
-}
-
-interface LoadedReports {
-  reports: TaskReports;
-  artifacts: ArtifactEntry[];
 }
 
 function messageOf(error: unknown): string {
@@ -94,7 +95,7 @@ export function ReportPanel({
   refreshKey = 0,
   initialVulnerabilityId,
 }: ReportPanelProps) {
-  const [data, setData] = useState<LoadedReports | null>(null);
+  const [data, setData] = useState<TaskReports | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(initialVulnerabilityId ?? null);
   const [severity, setSeverity] = useState<string>("all");
   const [loading, setLoading] = useState(true);
@@ -108,10 +109,11 @@ export function ReportPanel({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void Promise.all([client.reports(taskId), client.artifacts(taskId)])
-      .then(([reports, artifacts]) => {
+    void client
+      .reports(taskId)
+      .then((reports) => {
         if (!active) return;
-        setData({ reports, artifacts: artifacts.artifacts });
+        setData(reports);
         setError(null);
       })
       .catch((reason: unknown) => {
@@ -126,7 +128,7 @@ export function ReportPanel({
   }, [client, taskId, refreshKey, reloadKey]);
 
   const vulnerabilities = useMemo(
-    () => (data === null ? [] : sortVulnerabilities(data.reports.vulnerabilities)),
+    () => (data === null ? [] : sortVulnerabilities(data.vulnerabilities)),
     [data],
   );
 
@@ -182,8 +184,7 @@ export function ReportPanel({
     );
   }
 
-  const summary = data?.reports.summary ?? null;
-  const artifacts = data?.artifacts ?? [];
+  const summary = data?.summary ?? null;
 
   return (
     <div className="report-panel">
@@ -192,7 +193,9 @@ export function ReportPanel({
         {summary === null || summary.trim() === "" ? (
           <p className="empty-hint">尚无任务总结。</p>
         ) : (
-          <pre className="report-summary">{summary}</pre>
+          <Suspense fallback={<pre className="report-summary">{summary}</pre>}>
+            <Markdown className="report-summary">{summary}</Markdown>
+          </Suspense>
         )}
       </section>
 
@@ -349,47 +352,6 @@ export function ReportPanel({
               </article>
             )}
           </div>
-        )}
-      </section>
-
-      <section className="report-artifacts" aria-label="产出物">
-        <h3>
-          产出物
-          <span className="report-heading-count" aria-hidden="true">
-            {NUMBER_FORMAT.format(artifacts.length)}
-          </span>
-          <span className="visually-hidden">，共 {artifacts.length} 个文件</span>
-        </h3>
-        {artifacts.length === 0 ? (
-          <p className="empty-hint">尚无产出物。</p>
-        ) : (
-          <table className="artifact-table">
-            <caption className="visually-hidden">产出物文件列表</caption>
-            <thead>
-              <tr>
-                <th scope="col">类型</th>
-                <th scope="col">文件</th>
-                <th scope="col">大小</th>
-                <th scope="col">更新时间</th>
-              </tr>
-            </thead>
-            <tbody>
-              {artifacts.map((artifact) => (
-                <tr key={`${artifact.kind}/${artifact.name}`}>
-                  <td>{artifact.kind}</td>
-                  <td className="mono" translate="no">
-                    {artifact.name}
-                  </td>
-                  <td>{formatBytes(artifact.bytes)}</td>
-                  <td>
-                    <time className="mono" dateTime={artifact.modifiedAt}>
-                      {formatTimestamp(artifact.modifiedAt)}
-                    </time>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         )}
       </section>
     </div>

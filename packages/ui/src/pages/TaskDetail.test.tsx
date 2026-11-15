@@ -141,7 +141,6 @@ function fakeApi(
       edges: [],
     })),
     reports: vi.fn(async () => ({ summary: null, vulnerabilities: [] })),
-    artifacts: vi.fn(async (taskId: string) => ({ taskId, artifacts: [] })),
   };
 }
 
@@ -329,7 +328,7 @@ describe("TaskDetail", () => {
     expect(await screen.findByText(/正在重连/)).toBeTruthy();
   });
 
-  it("opens the report view initially and switches back to a canvas tab", async () => {
+  it("hides canvas tabs in the report view and switches back to a canvas", async () => {
     const api: TaskDetailApi = {
       ...fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A" })]),
       reports: vi.fn(async () => ({ summary: "任务完成", vulnerabilities: [] })),
@@ -341,8 +340,10 @@ describe("TaskDetail", () => {
     expect(await screen.findByText("任务完成")).toBeTruthy();
     expect(screen.getByRole("region", { name: "任务总结" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "报告" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("tab", { name: /子任务 A/ })).toBeNull();
 
-    fireEvent.click(screen.getByRole("tab", { name: /子任务 A/ }));
+    fireEvent.click(screen.getByRole("button", { name: "画布" }));
+    fireEvent.click(await screen.findByRole("tab", { name: /子任务 A/ }));
     expect((await screen.findByTestId("canvas-pane")).textContent).toContain("sub-1");
     expect(screen.getByRole("button", { name: "画布" }).getAttribute("aria-pressed")).toBe("true");
   });

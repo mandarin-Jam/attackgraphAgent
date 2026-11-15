@@ -352,6 +352,15 @@ export function TaskDetail({
           <h2>尚无画布</h2>
           <p>该任务尚未产生攻击图画布。</p>
         </div>
+      ) : view === "reports" ? (
+        <div className="report-tab-content">
+          <ReportPanel
+            taskId={task.id}
+            client={client}
+            refreshKey={reportRefreshKey}
+            {...(initialVulnerabilityId === undefined ? {} : { initialVulnerabilityId })}
+          />
+        </div>
       ) : (
         <>
           <div className="chain-tabs-bar">
@@ -389,16 +398,7 @@ export function TaskDetail({
             </span>
           </div>
 
-          {view === "reports" ? (
-            <div className="report-tab-content">
-              <ReportPanel
-                taskId={task.id}
-                client={client}
-                refreshKey={reportRefreshKey}
-                {...(initialVulnerabilityId === undefined ? {} : { initialVulnerabilityId })}
-              />
-            </div>
-          ) : activeSummary === null ? (
+          {activeSummary === null ? (
             <div className="placeholder-panel">
               <h2>选择任务画布</h2>
               <p>使用顶部标签或 Alt+1…9 切换画布。</p>
@@ -431,6 +431,7 @@ export function TaskDetail({
                 <CanvasPane
                   taskId={task.id}
                   chain={activeSummary.chain}
+                  title={activeSummary.title || activeSummary.chain}
                   revision={activeSummary.revision}
                   client={client}
                   nodeApi={nodeApiFor(activeSummary.chain)}

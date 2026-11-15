@@ -3,7 +3,6 @@ import type { Vulnerability } from "@attackgraph/reports";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  formatBytes,
   ReportPanel,
   type ReportPanelApi,
   severityRank,
@@ -65,23 +64,6 @@ function fakeApi(overrides: Partial<ReportPanelApi> = {}): ReportPanelApi {
         }),
       ],
     })),
-    artifacts: vi.fn(async (taskId: string) => ({
-      taskId,
-      artifacts: [
-        {
-          kind: "summary",
-          name: "task_summary.md",
-          bytes: 2048,
-          modifiedAt: "2026-11-14T00:00:00.000Z",
-        },
-        {
-          kind: "report",
-          name: "vulnerabilities.csv",
-          bytes: 128,
-          modifiedAt: "2026-11-14T00:00:00.000Z",
-        },
-      ],
-    })),
     ...overrides,
   };
 }
@@ -104,23 +86,15 @@ describe("report helpers", () => {
     ]);
     expect(sorted.map((item) => item.id)).toEqual(["crit-high", "crit-low", "low"]);
   });
-
-  it("formats byte counts", () => {
-    expect(formatBytes(512)).toBe("512 B");
-    expect(formatBytes(2048)).toBe("2.0 KB");
-    expect(formatBytes(5 * 1024 * 1024)).toBe("5.0 MB");
-  });
 });
 
 describe("ReportPanel", () => {
-  it("renders the task summary, vulnerabilities, and artifacts", async () => {
+  it("renders the task summary and vulnerabilities", async () => {
     render(<ReportPanel taskId="t-1" client={fakeApi()} />);
 
     expect(await screen.findByText(/发现一个严重漏洞/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: /登录接口 SQL 注入/ })).toBeTruthy();
     expect(screen.getByText("src/auth.ts:42")).toBeTruthy();
-    expect(screen.getByText("task_summary.md")).toBeTruthy();
-    expect(screen.getByText("2.0 KB")).toBeTruthy();
 
     const items = screen
       .getAllByRole("button")
@@ -171,14 +145,12 @@ describe("ReportPanel", () => {
         taskId="t-1"
         client={fakeApi({
           reports: vi.fn(async () => ({ summary: null, vulnerabilities: [] })),
-          artifacts: vi.fn(async (taskId: string) => ({ taskId, artifacts: [] })),
         })}
       />,
     );
 
     expect(await screen.findByText("尚无任务总结。")).toBeTruthy();
     expect(screen.getByText("尚未产生漏洞报告。")).toBeTruthy();
-    expect(screen.getByText("尚无产出物。")).toBeTruthy();
   });
 
   it("surfaces load errors and retries", async () => {
