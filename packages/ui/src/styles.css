@@ -1520,6 +1520,9 @@ button:disabled {
 /* Sits just below the graph, aligned with its left edge. */
 .canvas-hint {
   margin: 8px 2px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.4;
