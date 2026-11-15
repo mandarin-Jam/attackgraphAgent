@@ -442,32 +442,35 @@ export function CanvasPane({
             清除筛选
           </button>
         )}
-        {nodeApi !== undefined && (
-          <span className="canvas-hint">右键节点或使用节点上的 ✎ 按钮新增注释</span>
-        )}
-        <button
-          type="button"
-          className="button button-small"
-          aria-pressed={!showNotes}
-          title={showNotes ? "隐藏全部注释节点" : "显示全部注释节点"}
-          onClick={() => {
-            updateNotesVisible(!showNotes);
-            setLiveMessage(showNotes ? "已隐藏注释节点。" : "已显示注释节点。");
-          }}
-        >
-          <span aria-hidden="true">{showNotes ? "◉" : "○"}</span>{" "}
-          {showNotes ? "隐藏注释" : "显示注释"}
-        </button>
-        <button
-          type="button"
-          className="button button-small canvas-fullscreen-toggle"
-          aria-keyshortcuts="Alt+F"
-          title={fullscreen ? "退出全屏（Alt+F）" : "全屏画布（Alt+F）"}
-          onClick={toggleFullscreen}
-        >
-          <span aria-hidden="true">⛶</span> {fullscreen ? "退出全屏" : "全屏"}
-        </button>
+        <div className="canvas-toolbar-actions">
+          <button
+            type="button"
+            className="button button-small"
+            aria-pressed={!showNotes}
+            title={showNotes ? "隐藏全部注释节点" : "显示全部注释节点"}
+            onClick={() => {
+              updateNotesVisible(!showNotes);
+              setLiveMessage(showNotes ? "已隐藏注释节点。" : "已显示注释节点。");
+            }}
+          >
+            <span aria-hidden="true">{showNotes ? "◉" : "○"}</span>{" "}
+            {showNotes ? "隐藏注释" : "显示注释"}
+          </button>
+          <button
+            type="button"
+            className="button button-small canvas-fullscreen-toggle"
+            aria-keyshortcuts="Alt+F"
+            title={fullscreen ? "退出全屏（Alt+F）" : "全屏画布（Alt+F）"}
+            onClick={toggleFullscreen}
+          >
+            <span aria-hidden="true">⛶</span> {fullscreen ? "退出全屏" : "全屏"}
+          </button>
+        </div>
       </div>
+
+      {nodeApi !== undefined && (
+        <p className="canvas-hint">注:右键节点或使用节点上的 ✎ 按钮新增注释</p>
+      )}
 
       <p className="visually-hidden" role="status">
         {liveMessage}

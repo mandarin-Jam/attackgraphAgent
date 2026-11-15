@@ -1437,6 +1437,7 @@ button:disabled {
 }
 
 .canvas-pane-canvas {
+  position: relative;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -1508,14 +1509,32 @@ button:disabled {
   background-color: var(--bg);
 }
 
-.canvas-hint {
+.canvas-toolbar-actions {
+  display: flex;
   align-self: center;
-  color: var(--muted);
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* Sits inside the graph at its lower-left, clear of the zoom controls. */
+.canvas-hint {
+  position: absolute;
+  bottom: 15px;
+  left: 56px;
+  z-index: 4;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--canvas-line);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--canvas-panel) 88%, transparent);
+  color: var(--canvas-text);
   font-size: 11px;
+  line-height: 1.4;
+  pointer-events: none;
 }
 
 .canvas-fullscreen-toggle {
-  margin-left: auto;
   align-self: center;
 }
 
