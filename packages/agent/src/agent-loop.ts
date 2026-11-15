@@ -14,6 +14,7 @@ import { createGraphContextFilter } from "./checkpoints.js";
 import { createGraphTools, type GraphToolStore } from "./graph-tools.js";
 import { buildSystemPrompt } from "./prompts.js";
 import { createReportTools } from "./report-tools.js";
+import type { AgentSkill, SkillSummary } from "./skills.js";
 
 export type AgentControlState = "running" | "pause_requested" | "cancelled";
 
@@ -449,6 +450,10 @@ export interface CreateTaskAgentOptions {
   store: GraphToolStore;
   /** Parent chain for subagents; adds the mandatory cross-chain receipt rule. */
   parentChain?: string;
+  /** Root-only skill catalog rendered into the system prompt. */
+  skillCatalog?: readonly SkillSummary[];
+  /** Subagent skill body injected verbatim into the system prompt. */
+  skill?: AgentSkill;
   /** When set, the agent can archive, list, and read vulnerability reports. */
   reports?: ReportStore;
   language?: string;
@@ -464,6 +469,8 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
     mode: options.mode,
     chain: options.chain,
     ...(options.parentChain === undefined ? {} : { parentChain: options.parentChain }),
+    ...(options.skillCatalog === undefined ? {} : { skillCatalog: options.skillCatalog }),
+    ...(options.skill === undefined ? {} : { skill: options.skill }),
     ...(options.language === undefined ? {} : { language: options.language }),
   });
   return new Agent({

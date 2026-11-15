@@ -41,6 +41,11 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
 
   async run(context: SubAgentExecutionContext): Promise<SubAgentOutcome> {
     const store = this.options.storeFor(context);
+    const allowed = context.skill?.tools;
+    const extraTools =
+      allowed === undefined
+        ? this.options.extraTools
+        : (this.options.extraTools ?? []).filter((entry) => allowed.includes(entry.name));
     const agent = createTaskAgent({
       name: context.agent,
       chain: context.chain,
@@ -49,9 +54,10 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
       model: context.model ?? this.options.model,
       store,
       parentChain: context.parent.chain,
+      ...(context.skill === undefined ? {} : { skill: context.skill }),
       ...(this.options.reports === undefined ? {} : { reports: this.options.reports }),
       ...(this.options.task.language === undefined ? {} : { language: this.options.task.language }),
-      ...(this.options.extraTools === undefined ? {} : { extraTools: this.options.extraTools }),
+      ...(extraTools === undefined ? {} : { extraTools }),
     });
     const runner = new SdkAgentRunner(agent, {
       ...(this.options.modelProvider === undefined

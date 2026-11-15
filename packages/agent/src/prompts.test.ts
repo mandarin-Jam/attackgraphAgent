@@ -60,6 +60,41 @@ describe("buildSystemPrompt", () => {
     expect(subagent).not.toContain("你负责协调");
   });
 
+  it("shows the root skill catalog without the skill body", () => {
+    const prompt = buildSystemPrompt({
+      ...base,
+      mode: "multi",
+      skillCatalog: [{ name: "web-recon", description: "侦察" }],
+    });
+    expect(prompt).toContain("可用技能");
+    expect(prompt).toContain("`web-recon`");
+    expect(prompt).toContain("必须指定 skill");
+    expect(prompt).not.toContain("## 技能：web-recon");
+  });
+
+  it("injects the skill body only for subagents", () => {
+    const skill = {
+      name: "web-recon",
+      description: "侦察",
+      body: "先读取首页。",
+      tools: ["http_request"],
+    };
+    const root = buildSystemPrompt({ ...base, mode: "multi", skillCatalog: [skill] });
+    expect(root).not.toContain("先读取首页。");
+
+    const subagent = buildSystemPrompt({
+      ...base,
+      mode: "multi",
+      chain: "root.recon",
+      parentChain: "root",
+      skill,
+    });
+    expect(subagent).toContain("## 技能：web-recon");
+    expect(subagent).toContain("先读取首页。");
+    expect(subagent).toContain("没有 create_agent");
+    expect(subagent).not.toContain("可用技能（只能通过 create_agent 装配）");
+  });
+
   it("follows the user's language by default and supports an explicit language", () => {
     expect(buildSystemPrompt(base)).toContain("跟随用户当前使用的语言");
     expect(buildSystemPrompt({ ...base, language: "简体中文" })).toContain("使用简体中文");

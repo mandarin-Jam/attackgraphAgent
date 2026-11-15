@@ -2,6 +2,7 @@ import { AttackgraphError, ChainNameSchema, DEFAULT_CONCURRENCY } from "@attackg
 import { type FunctionTool, type ToolInputParameters, tool } from "@openai/agents";
 import { z } from "zod";
 import { GraphToolService, type GraphToolStore } from "./graph-tools.js";
+import type { AgentSkill, SkillCatalog } from "./skills.js";
 
 export const CREATE_AGENT_TOOL = "create_agent";
 const MAX_CHAIN_LENGTH = 64;
@@ -11,6 +12,8 @@ export type SubAgentStatus = "running" | "completed" | "paused" | "cancelled" | 
 export interface SubAgentRequest {
   name: string;
   task: string;
+  /** Skill pack loaded by the coordinator and injected into the subagent prompt. */
+  skill?: string;
   chain?: string;
   model?: string;
 }
@@ -20,6 +23,7 @@ export interface SubAgentExecutionContext {
   chain: string;
   agent: string;
   task: string;
+  skill?: AgentSkill;
   model?: string;
   signal?: AbortSignal;
   parent: { chain: string; agent: string };
@@ -54,6 +58,8 @@ export interface SubAgentRecord {
 export interface MultiAgentCoordinatorOptions {
   parentStore: GraphToolStore;
   executor: SubAgentExecutor;
+  /** When provided, `create_agent` requires a known skill name. */
+  skills?: SkillCatalog;
   /** Maximum concurrently running subagents (task `concurrency.max_agents`). */
   maxAgents?: number;
   signal?: AbortSignal;
@@ -93,6 +99,7 @@ function nodeStatusFor(
 export class MultiAgentCoordinator {
   readonly parentStore: GraphToolStore;
   private readonly executor: SubAgentExecutor;
+  private readonly skills: SkillCatalog | undefined;
   private readonly maxAgents: number;
   private readonly signal: AbortSignal | undefined;
   private readonly now: () => Date;
@@ -104,6 +111,7 @@ export class MultiAgentCoordinator {
   constructor(options: MultiAgentCoordinatorOptions) {
     this.parentStore = options.parentStore;
     this.executor = options.executor;
+    this.skills = options.skills;
     this.maxAgents = options.maxAgents ?? DEFAULT_CONCURRENCY.max_agents;
     this.signal = options.signal;
     this.now = options.now ?? (() => new Date());
@@ -129,6 +137,15 @@ export class MultiAgentCoordinator {
     if (request.task.trim().length === 0) {
       throw new AttackgraphError("VALIDATION_ERROR", "subagent 任务不能为空");
     }
+    if (this.skills !== undefined) {
+      if (request.skill === undefined || request.skill.trim().length === 0) {
+        throw new AttackgraphError("VALIDATION_ERROR", "创建 subagent 必须指定 skill", {
+          available: this.skills.list().map((skill) => skill.name),
+        });
+      }
+    }
+    const skill =
+      request.skill === undefined ? undefined : this.skills?.require(request.skill.trim());
     if (this.signal?.aborted === true) {
       throw new AttackgraphError("AGENT_ERROR", "父任务已取消，不能创建 subagent");
     }
@@ -158,6 +175,7 @@ export class MultiAgentCoordinator {
         chain,
         agent: record.name,
         task: request.task,
+        ...(skill === undefined ? {} : { skill }),
         ...(request.model === undefined ? {} : { model: request.model }),
         ...(this.signal === undefined ? {} : { signal: this.signal }),
         parent: { chain: this.parentStore.chain, agent: this.parentStore.agent },
@@ -207,6 +225,7 @@ export class MultiAgentCoordinator {
     const schema = z.strictObject({
       name: z.string().min(1).max(64).describe("subagent 名称，用于节点标题与 chain 派生"),
       task: z.string().min(1).max(8000).describe("交给 subagent 的完整任务说明"),
+      skill: z.string().min(1).max(64).describe("必填：从系统提示词的技能目录中选择技能名"),
       chain: ChainNameSchema.optional().describe("可选：显式指定独立 chain 名"),
       model: z.string().min(1).max(200).optional().describe("可选：覆盖 subagent 模型"),
     });
@@ -214,7 +233,7 @@ export class MultiAgentCoordinator {
     return tool({
       name: CREATE_AGENT_TOOL,
       description:
-        "创建一个独立 subagent 执行子任务。subagent 拥有自己的 chain；完成后父 chain 会收到一个带 refs 的 communication 节点，子 chain 也会创建回指父 chain 的 communication 回执，从而支持双向跳转。",
+        "创建一个独立 subagent 执行子任务，并将指定 skill 的正文注入其系统提示词。subagent 拥有自己的 chain；完成后父 chain 会收到一个带 refs 的 communication 节点，子 chain 也会创建回指父 chain 的 communication 回执，从而支持双向跳转。",
       parameters: schema,
       execute: async (input) => JSON.stringify(await this.create(input)),
     });

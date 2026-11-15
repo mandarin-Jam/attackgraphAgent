@@ -183,6 +183,42 @@ describe("MultiAgentCoordinator", () => {
     await expect(coordinator.create({ name: "x", task: " " })).rejects.toThrow(/任务/);
   });
 
+  it("requires a known skill when a catalog is configured", async () => {
+    const store = new MemoryStore();
+    const executor = new FakeExecutor(async (context) => ({
+      status: "completed",
+      refs: [`${context.chain}/N1`],
+    }));
+    const skills = {
+      list: () => [{ name: "web-recon", description: "侦察" }],
+      get: (name: string) =>
+        name === "web-recon"
+          ? { name, description: "侦察", body: "先看首页", tools: ["http_request"] }
+          : undefined,
+      require: (name: string) => {
+        if (name !== "web-recon") throw new Error(`unknown ${name}`);
+        return { name, description: "侦察", body: "先看首页", tools: ["http_request"] };
+      },
+    };
+    const coordinator = new MultiAgentCoordinator({ parentStore: store, executor, skills });
+
+    await expect(coordinator.create({ name: "recon", task: "扫描" })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: expect.stringContaining("skill"),
+    });
+
+    const record = await coordinator.create({
+      name: "recon",
+      task: "扫描",
+      skill: "web-recon",
+    });
+    expect(record.status).toBe("completed");
+    expect(executor.contexts[0]?.skill).toMatchObject({
+      name: "web-recon",
+      body: "先看首页",
+    });
+  });
+
   it("exposes a create_agent tool", () => {
     const { coordinator } = setup(async () => ({ status: "completed" }));
     const definition = coordinator.tool();

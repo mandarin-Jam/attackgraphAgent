@@ -25,6 +25,8 @@ import {
   SdkAgentRunner,
   type ShellToolPort,
   SingleAgentLoop,
+  type SkillCatalog,
+  SkillRegistry,
   type SubAgentExecutor,
   type TcpRequestResult,
 } from "@attackgraph/agent";
@@ -113,6 +115,8 @@ export interface AgentTaskExecutorOptions {
    * all action tools run in the container instead of the host process.
    */
   toolsetImage?: string;
+  /** Repo skill catalog; defaults to `packages/agent/skills`. */
+  skills?: SkillCatalog;
 }
 
 const HTTP_CLIENT_CONTAINER_PATH = "/opt/attackgraph-http-client.mjs";
@@ -725,9 +729,11 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
 
 export class AgentTaskExecutor implements TaskExecutor {
   private readonly quota: QuotaManager | undefined;
+  private readonly skills: SkillCatalog;
 
   constructor(private readonly options: AgentTaskExecutorOptions = {}) {
     this.quota = options.limits === undefined ? undefined : new QuotaManager(options.limits);
+    this.skills = options.skills ?? new SkillRegistry();
   }
 
   async start(request: TaskExecutionRequest): Promise<TaskExecutionControl> {
@@ -846,6 +852,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       coordinator = new MultiAgentCoordinator({
         parentStore: rootStore,
         executor: this.withAgentQuota(subagents, task.id, spec),
+        skills: this.skills,
         maxAgents: spec?.concurrency?.max_agents ?? DEFAULT_CONCURRENCY.max_agents,
         signal: control.signal,
         now,
@@ -864,6 +871,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       model: modelName,
       store: rootStore,
       reports,
+      ...(task.mode === "multi" ? { skillCatalog: this.skills.list() } : {}),
       ...(this.options.language === undefined ? {} : { language: this.options.language }),
       ...(extraTools.length === 0 ? {} : { extraTools }),
     });
