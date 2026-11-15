@@ -1,4 +1,3 @@
-import type { Vulnerability } from "@attackgraph/reports";
 import {
   DEFAULT_BUDGET,
   DEFAULT_CONCURRENCY,
@@ -6,21 +5,34 @@ import {
   type TaskRecord,
 } from "@attackgraph/shared";
 import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
-import type { TaskReports } from "../api/client.js";
+import type { IndexedVulnerability, VulnListResult, VulnStats } from "../api/client.js";
 import { PocDocumentModal } from "../components/PocDocumentModal.js";
-import { SEVERITY_LABELS, SEVERITY_ORDER, severityRank } from "../components/ReportPanel.js";
+import { SEVERITY_LABELS, SEVERITY_ORDER } from "../components/ReportPanel.js";
 import { TaskConsole, type TaskConsoleApi } from "./TaskConsole.js";
 
 /** Home workspace: task creation, cross-task vulnerabilities, tasks. */
 
 export interface HomePageApi extends TaskConsoleApi {
   createTask(config: TaskConfigFile): Promise<TaskRecord>;
-  reports(taskId: string): Promise<TaskReports>;
+  listVulnerabilities(query?: {
+    q?: string;
+    severity?: string;
+    runDir?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<VulnListResult>;
+  vulnerabilityStats(): Promise<VulnStats>;
 }
 
 type HomeView = "tasks" | "vulnerabilities";
 
 const VULN_PAGE_SIZE = 10;
+
+const EMPTY_VULN_STATS: VulnStats = {
+  total: 0,
+  bySeverity: {},
+  tasks: [],
+};
 
 const HOME_VIEW_LABELS: Readonly<Record<HomeView, string>> = Object.freeze({
   tasks: "任务管理",
@@ -54,11 +66,6 @@ interface TaskFormState {
   maxTurns: string;
   maxAgents: string;
   maxSandboxes: string;
-}
-
-interface AggregatedVulnerability {
-  task: TaskRecord;
-  vulnerability: Vulnerability;
 }
 
 const EMPTY_TASK_FORM: TaskFormState = {
@@ -150,13 +157,17 @@ export function HomePage({
   const [tasksRefreshKey, setTasksRefreshKey] = useState(0);
   const [severityFilter, setSeverityFilter] = useState("all");
   const [taskFilter, setTaskFilter] = useState("all");
+  const [vulnQueryInput, setVulnQueryInput] = useState("");
+  const [vulnQuery, setVulnQuery] = useState("");
   const [vulnPage, setVulnPage] = useState(0);
-  const [vulnerabilities, setVulnerabilities] = useState<AggregatedVulnerability[]>([]);
+  const [vulnerabilities, setVulnerabilities] = useState<IndexedVulnerability[]>([]);
+  const [vulnTotal, setVulnTotal] = useState(0);
+  const [vulnStats, setVulnStats] = useState<VulnStats>(EMPTY_VULN_STATS);
   const [vulnLoading, setVulnLoading] = useState(false);
   const [vulnError, setVulnError] = useState<string | null>(null);
   const [view, setView] = useState<HomeView>(initialView);
   const [createOpen, setCreateOpen] = useState(false);
-  const [pocEntry, setPocEntry] = useState<AggregatedVulnerability | null>(null);
+  const [pocEntry, setPocEntry] = useState<IndexedVulnerability | null>(null);
   const createTriggerRef = useRef<HTMLButtonElement>(null);
   const pocTriggerRef = useRef<HTMLButtonElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -207,78 +218,51 @@ export function HomePage({
     [tasks],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: taskFingerprint intentionally drives report refreshes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: taskFingerprint intentionally refreshes the board when tasks change
   useEffect(() => {
-    if (tasks.length === 0) {
-      setVulnerabilities([]);
-      setVulnError(null);
-      setVulnLoading(false);
-      return;
-    }
     let active = true;
     setVulnLoading(true);
-    void Promise.all(
-      tasks.map(async (task) => {
-        try {
-          const reports = await client.reports(task.id);
-          return { ok: true as const, task, reports };
-        } catch (reason) {
-          return { ok: false as const, task, message: messageOf(reason) };
-        }
+    void Promise.all([
+      client.listVulnerabilities({
+        ...(severityFilter === "all" ? {} : { severity: severityFilter }),
+        ...(taskFilter === "all" ? {} : { runDir: taskFilter }),
+        ...(vulnQuery === "" ? {} : { q: vulnQuery }),
+        limit: VULN_PAGE_SIZE,
+        offset: vulnPage * VULN_PAGE_SIZE,
       }),
-    ).then((groups) => {
-      if (!active) return;
-      const entries = groups.flatMap((group) =>
-        group.ok
-          ? group.reports.vulnerabilities.map((vulnerability) => ({
-              task: group.task,
-              vulnerability,
-            }))
-          : [],
-      );
-      entries.sort((left, right) => {
-        const bySeverity =
-          severityRank(left.vulnerability.severity) - severityRank(right.vulnerability.severity);
-        if (bySeverity !== 0) return bySeverity;
-        return (right.vulnerability.cvss_score ?? 0) - (left.vulnerability.cvss_score ?? 0);
+      client.vulnerabilityStats(),
+    ])
+      .then(([list, stats]) => {
+        if (!active) return;
+        setVulnerabilities(list.items);
+        setVulnTotal(list.total);
+        setVulnStats(stats);
+        setVulnError(null);
+        setVulnLoading(false);
+        const pageCount = Math.max(1, Math.ceil(list.total / VULN_PAGE_SIZE));
+        if (vulnPage > pageCount - 1) setVulnPage(pageCount - 1);
+      })
+      .catch((reason) => {
+        if (!active) return;
+        setVulnError(`漏洞数据加载失败：${messageOf(reason)}`);
+        setVulnLoading(false);
       });
-      setVulnerabilities(entries);
-      setVulnError(
-        groups.length > 0 && groups.every((group) => !group.ok)
-          ? `漏洞数据加载失败：${groups[0]?.ok === false ? groups[0].message : "未知错误"}`
-          : null,
-      );
-      setVulnLoading(false);
-    });
     return () => {
       active = false;
     };
-  }, [client, taskFingerprint]);
+  }, [client, severityFilter, taskFilter, vulnQuery, taskFingerprint, vulnPage]);
 
-  const visibleVulnerabilities = useMemo(
-    () =>
-      vulnerabilities.filter(({ task, vulnerability }) => {
-        if (severityFilter !== "all" && vulnerability.severity !== severityFilter) return false;
-        if (taskFilter !== "all" && task.id !== taskFilter) return false;
-        return true;
-      }),
-    [severityFilter, taskFilter, vulnerabilities],
-  );
-
-  const vulnPageCount = Math.max(1, Math.ceil(visibleVulnerabilities.length / VULN_PAGE_SIZE));
-  const currentVulnPage = Math.min(vulnPage, vulnPageCount - 1);
-  const pagedVulnerabilities = visibleVulnerabilities.slice(
-    currentVulnPage * VULN_PAGE_SIZE,
-    (currentVulnPage + 1) * VULN_PAGE_SIZE,
-  );
-
+  const vulnPageCount = Math.max(1, Math.ceil(vulnTotal / VULN_PAGE_SIZE));
   const severityCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const { vulnerability } of vulnerabilities) {
-      counts.set(vulnerability.severity, (counts.get(vulnerability.severity) ?? 0) + 1);
+    for (const [severity, count] of Object.entries(vulnStats.bySeverity)) {
+      counts.set(severity, count);
     }
     return counts;
-  }, [vulnerabilities]);
+  }, [vulnStats]);
+
+  const localTaskFor = (entry: IndexedVulnerability): TaskRecord | undefined =>
+    tasks.find((task) => task.runDir === entry.runDir);
 
   const closePoc = (): void => {
     setPocEntry(null);
@@ -508,7 +492,7 @@ export function HomePage({
 
       {pocEntry !== null && (
         <PocDocumentModal
-          taskName={pocEntry.task.name}
+          taskName={pocEntry.taskName}
           vulnerability={pocEntry.vulnerability}
           onClose={closePoc}
         />
@@ -525,9 +509,30 @@ export function HomePage({
           <header className="home-card-header">
             <div>
               <h3 id="vuln-board-title">漏洞管理</h3>
-              <p className="section-hint">汇总所有任务的漏洞；点击漏洞标题打开 PoC 文档。</p>
+              <p className="section-hint">
+                汇总所有工作目录中已索引的漏洞；点击漏洞标题打开 PoC 文档。
+              </p>
             </div>
             <div className="heading-meta">
+              <form
+                className="canvas-control"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setVulnQuery(vulnQueryInput.trim());
+                  setVulnPage(0);
+                }}
+              >
+                <span>搜索</span>
+                <input
+                  name="vuln-query"
+                  value={vulnQueryInput}
+                  placeholder="标题 / 目标 / CVE"
+                  onChange={(event) => setVulnQueryInput(event.target.value)}
+                />
+                <button type="submit" className="button button-small">
+                  搜索
+                </button>
+              </form>
               <label className="canvas-control">
                 <span>严重度</span>
                 <select
@@ -538,7 +543,7 @@ export function HomePage({
                     setVulnPage(0);
                   }}
                 >
-                  <option value="all">全部（{vulnerabilities.length}）</option>
+                  <option value="all">全部（{vulnStats.total}）</option>
                   {SEVERITY_ORDER.map((severity) => (
                     <option value={severity} key={severity}>
                       {SEVERITY_LABELS[severity]}（{severityCounts.get(severity) ?? 0}）
@@ -557,9 +562,9 @@ export function HomePage({
                   }}
                 >
                   <option value="all">全部任务</option>
-                  {tasks.map((task) => (
-                    <option value={task.id} key={task.id}>
-                      {task.name}
+                  {vulnStats.tasks.map((task) => (
+                    <option value={task.runDir} key={task.runDir}>
+                      {task.taskName}（{task.vulnerabilityCount}）
                     </option>
                   ))}
                 </select>
@@ -575,11 +580,11 @@ export function HomePage({
 
           {vulnLoading && vulnerabilities.length === 0 ? (
             <p className="empty-hint" role="status">
-              正在汇总漏洞…
+              正在查询漏洞库…
             </p>
-          ) : vulnerabilities.length === 0 ? (
+          ) : vulnStats.total === 0 ? (
             <p className="empty-hint">尚无漏洞记录。</p>
-          ) : visibleVulnerabilities.length === 0 ? (
+          ) : vulnTotal === 0 ? (
             <p className="empty-hint">没有匹配当前筛选的漏洞。</p>
           ) : (
             <div className="table-scroll">
@@ -596,80 +601,90 @@ export function HomePage({
                   </tr>
                 </thead>
                 <tbody>
-                  {pagedVulnerabilities.map(({ task, vulnerability }) => (
-                    <tr key={`${task.id}/${vulnerability.id}`}>
-                      <td>
-                        <span className={`severity-badge severity-${vulnerability.severity}`}>
-                          {SEVERITY_LABELS[vulnerability.severity] ?? vulnerability.severity}
-                        </span>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="link-button"
-                          title={`打开漏洞 ${vulnerability.id} 的 PoC 文档`}
-                          aria-haspopup="dialog"
-                          onClick={(event) => {
-                            pocTriggerRef.current = event.currentTarget;
-                            setPocEntry({ task, vulnerability });
-                          }}
-                        >
-                          {vulnerability.title}
-                        </button>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="link-button"
-                          title={`打开任务 ${task.name}`}
-                          onClick={() => onSelectTask(task, { view: "reports" })}
-                        >
-                          {task.name}
-                        </button>
-                        <span className="task-id mono" title={task.id} translate="no">
-                          {task.id}
-                        </span>
-                      </td>
-                      <td className="targets" title={vulnerability.target}>
-                        {vulnerability.target}
-                      </td>
-                      <td className="mono" translate="no">
-                        {vulnerability.cvss_score === undefined
-                          ? "—"
-                          : `CVSS ${vulnerability.cvss_score}`}
-                        {vulnerability.cve === undefined ? "" : ` · ${vulnerability.cve}`}
-                      </td>
-                      <td>
-                        <time className="task-time" dateTime={vulnerability.created_at}>
-                          {formatTime(vulnerability.created_at)}
-                        </time>
-                      </td>
-                    </tr>
-                  ))}
+                  {vulnerabilities.map((entry) => {
+                    const vulnerability = entry.vulnerability;
+                    const localTask = localTaskFor(entry);
+                    return (
+                      <tr key={entry.uid}>
+                        <td>
+                          <span className={`severity-badge severity-${vulnerability.severity}`}>
+                            {SEVERITY_LABELS[vulnerability.severity] ?? vulnerability.severity}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="link-button"
+                            title={`打开漏洞 ${vulnerability.id} 的 PoC 文档`}
+                            aria-haspopup="dialog"
+                            onClick={(event) => {
+                              pocTriggerRef.current = event.currentTarget;
+                              setPocEntry(entry);
+                            }}
+                          >
+                            {vulnerability.title}
+                          </button>
+                        </td>
+                        <td>
+                          {localTask === undefined ? (
+                            <span title="该任务不在当前工作目录，仅展示已索引的漏洞">
+                              {entry.taskName}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="link-button"
+                              title={`打开任务 ${entry.taskName}`}
+                              onClick={() => onSelectTask(localTask, { view: "reports" })}
+                            >
+                              {entry.taskName}
+                            </button>
+                          )}
+                          <span className="task-id mono" title={entry.taskId} translate="no">
+                            {entry.taskId}
+                          </span>
+                        </td>
+                        <td className="targets" title={vulnerability.target}>
+                          {vulnerability.target}
+                        </td>
+                        <td className="mono" translate="no">
+                          {vulnerability.cvss_score === undefined
+                            ? "—"
+                            : `CVSS ${vulnerability.cvss_score}`}
+                          {vulnerability.cve === undefined ? "" : ` · ${vulnerability.cve}`}
+                        </td>
+                        <td>
+                          <time className="task-time" dateTime={vulnerability.created_at}>
+                            {formatTime(vulnerability.created_at)}
+                          </time>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
-          {visibleVulnerabilities.length > 0 && (
+          {vulnTotal > 0 && (
             <nav className="vuln-pager" aria-label="漏洞分页">
               <p className="home-note" role="status">
-                第 {currentVulnPage + 1} / {vulnPageCount} 页 · 本页 {pagedVulnerabilities.length}{" "}
-                条 · 共 {visibleVulnerabilities.length} 条
+                第 {vulnPage + 1} / {vulnPageCount} 页 · 本页 {vulnerabilities.length} 条 · 共{" "}
+                {vulnTotal} 条
               </p>
               <div className="vuln-pager-controls">
                 <button
                   type="button"
                   className="button button-small"
-                  disabled={currentVulnPage === 0}
-                  onClick={() => setVulnPage(currentVulnPage - 1)}
+                  disabled={vulnPage === 0}
+                  onClick={() => setVulnPage(vulnPage - 1)}
                 >
                   上一页
                 </button>
                 <button
                   type="button"
                   className="button button-small"
-                  disabled={currentVulnPage >= vulnPageCount - 1}
-                  onClick={() => setVulnPage(currentVulnPage + 1)}
+                  disabled={vulnPage >= vulnPageCount - 1}
+                  onClick={() => setVulnPage(vulnPage + 1)}
                 >
                   下一页
                 </button>

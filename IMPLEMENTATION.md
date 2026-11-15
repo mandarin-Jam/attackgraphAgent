@@ -33,7 +33,7 @@
     reports/                   # 任务总结、漏洞报告、CSV/JSON/SARIF、coverage
     sandbox/                   # Docker、shell、浏览器、范围校验
     agent/                     # @openai/agents 运行时、单/多 Agent、工具、提示词
-    server/                    # 任务管理、HTTP/SSE、本地控制面
+    server/                    # 任务管理、HTTP/SSE、本地后端、漏洞索引
     ui/                        # React + React Flow + 任务控制台
     cli/                       # serve / task create
   runs/                        # 运行期产出（gitignore）
@@ -58,7 +58,7 @@ shared ← ui (仅共享契约类型 + HTTP/SSE；不 import server 实现)
 - `layout` 不依赖 Agent/UI；
 - `agent` 不依赖 `server`（由 `server` 调用 Agent）；
 - `ui` 不直接读磁盘/事件日志，只经本地 API；
-- `cli` 只是服务控制面与任务创建客户端，不直接写 run 目录。
+- `cli` 只是本地后端与任务创建客户端，不直接写 run 目录。
 
 ## 2. 契约与数据模型
 
@@ -181,6 +181,12 @@ runs/<task-id>/
   report.sarif
 ```
 
+三类存储目标：
+
+- `runs/<task-id>/`（当前工作目录）：任务快照与唯一真相，删除任务时整目录删除；
+- `$XDG_DATA_HOME/attackgraph/attackgraph.db`：派生漏洞索引，支持跨任务/跨工作目录检索，可由 run 目录重建；
+- `~/.config/attackgraph/config.yaml`：profile 与全局 limits。
+
 ## 3. 接口契约
 
 ### 3.1 本地 HTTP API（仅 loopback）
@@ -194,7 +200,7 @@ runs/<task-id>/
 | POST   | `/api/tasks/:id/pause`                  | 暂停（`pause_reason=user`）        |
 | POST   | `/api/tasks/:id/resume`                 | 恢复                               |
 | POST   | `/api/tasks/:id/cancel`                 | 取消                               |
-| DELETE | `/api/tasks/:id?deleteRun=false`        | 删除任务；默认保留 run 目录        |
+| DELETE | `/api/tasks/:id`                        | 删除任务、run 目录与索引条目       |
 | GET    | `/api/tasks/:id/chains`                 | 画布列表                           |
 | GET    | `/api/tasks/:id/chains/:chain/graph`    | 当前投影                           |
 | GET    | `/api/tasks/:id/chains/:chain/layout`   | `layout.json`                      |
@@ -202,6 +208,9 @@ runs/<task-id>/
 | GET    | `/api/tasks/:id/artifacts`              | 产出物索引                         |
 | GET    | `/api/tasks/:id/reports`                | 任务总结 + 漏洞列表                |
 | GET    | `/api/tasks/:id/stream`                 | SSE：任务状态/图 revision/产出物   |
+| GET    | `/api/vulnerabilities`                  | 全局漏洞检索（q/severity/taskId/runDir/limit/offset） |
+| GET    | `/api/vulnerabilities/stats`            | 全局漏洞统计与任务归属             |
+| GET    | `/api/vulnerabilities/:uid`             | 单条全局漏洞详情                   |
 
 ### 3.2 SSE 事件
 
@@ -214,12 +223,14 @@ event: artifact.ready   data: { kind, path }
 ### 3.3 CLI
 
 ```bash
-attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml]
+attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml] [--db <path>]
 attackgraph task create [--config ./attackgraph-task.yaml]
+attackgraph index scan [--runs-dir ./runs] [--db <path>]
 ```
 
 - `task create` 只做交互式配置确认，不提供其他任务管理命令；
-- 服务未启动时给出明确提示；
+- `index scan` 把一个工作目录的 run 快照导入全局漏洞索引；
+- 后端未启动时给出明确提示；
 - 交互值覆盖 YAML；最终展示完整配置摘要后确认并提交。
 
 ### 3.4 Agent 内部工具（非 MCP）
@@ -278,7 +289,7 @@ attackgraph task create [--config ./attackgraph-task.yaml]
 | SVC-3 | 本地 HTTP API（§3.1）                        | API       | SVC-1, LAY-4, RPT-1 |
 | SVC-4 | 启动/停止/重启恢复（running→paused/restart） | 生命周期  | SVC-1..3            |
 | SVC-5 | 并发上限/预算/资源配额执行                   | 准入控制  | SVC-1, AGT-1        |
-| SVC-6 | 删除任务（保留/删除 run）与产出物索引        | 任务管理  | SVC-3               |
+| SVC-6 | 删除任务（run 目录 + 索引条目）与产出物索引  | 任务管理  | SVC-3               |
 | SVC-7 | 契约测试（HTTP/SSE/错误码）                  | 测试      | SVC-3               |
 
 ### 4.5 Agent 运行时（AGT）
@@ -411,5 +422,5 @@ attackgraph task create [--config ./attackgraph-task.yaml]
 - ELK 的具体 node placement / edge routing 选项与确定性验证；
 - Docker 镜像基线、网络策略与浏览器工具的引入时机；
 - 任务总结/漏洞报告的最终模板与必填字段校验强度；
-- UI 任务删除的交互确认文案与默认值（当前默认保留 run 目录）；
+- ~~UI 任务删除的交互确认文案与默认值~~（已定：删除任务即删除 run 目录与索引条目）；
 - refs 暂定只解析**同一 Task 内**的 chain/node；跨 Task 引用不在 v1.0 范围。

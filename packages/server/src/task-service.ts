@@ -29,7 +29,7 @@ import {
 } from "@attackgraph/shared";
 import { assertTaskCapacity } from "./admission.js";
 import { TaskEventStore } from "./event-store.js";
-import { RUN_DIRS, RUN_FILES } from "./run-dir.js";
+import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
 import { SseHub } from "./sse.js";
 import {
   createEventGraphToolStore,
@@ -38,6 +38,13 @@ import {
   type TaskExecutor,
 } from "./task-executor.js";
 import { TaskRegistry } from "./task-registry.js";
+import type {
+  IndexedVulnerability,
+  VulnIndex,
+  VulnListResult,
+  VulnQuery,
+  VulnStats,
+} from "./vuln-index.js";
 
 const TASK_SPEC_FILE = "task-spec.json";
 
@@ -58,6 +65,8 @@ export interface TaskServiceOptions {
   limits?: GlobalLimits;
   /** SVC-3 / AGT-5: starts the Agent runtime on resume. */
   executor?: TaskExecutor;
+  /** Global cross-task vulnerability index; optional in focused unit tests. */
+  vulnIndex?: VulnIndex;
 }
 
 interface TaskRuntime {
@@ -119,6 +128,8 @@ export class TaskService {
   readonly hub: SseHub;
 
   private readonly registry: TaskRegistry;
+  private readonly runsRoot: string;
+  private readonly vulnIndex: VulnIndex | undefined;
   private readonly runtimes = new Map<string, TaskRuntime>();
   private readonly runtimePromises = new Map<string, Promise<TaskRuntime>>();
   private readonly executions = new Map<string, ActiveExecution>();
@@ -129,6 +140,8 @@ export class TaskService {
   private shuttingDown = false;
 
   constructor(options: TaskServiceOptions) {
+    this.runsRoot = options.runsRoot;
+    this.vulnIndex = options.vulnIndex;
     this.registry = new TaskRegistry({
       runsRoot: options.runsRoot,
       ...(options.now === undefined ? {} : { now: options.now }),
@@ -149,8 +162,15 @@ export class TaskService {
     await this.registry.recoverAfterRestart();
     const records = this.registry.list();
     await Promise.all(records.map((record) => this.runtimeFor(record)));
+    await this.reindexVulnerabilities();
     this.initialized = true;
     return records;
+  }
+
+  /** Rebuild this working directory's slice of the global vulnerability index. */
+  private async reindexVulnerabilities(): Promise<void> {
+    if (this.vulnIndex === undefined) return;
+    await this.vulnIndex.reindexRunsRoot(this.runsRoot, (runDir) => readTaskRecord(runDir));
   }
 
   /**
@@ -238,18 +258,49 @@ export class TaskService {
     return record;
   }
 
-  async deleteTask(id: string, options: { deleteRun?: boolean } = {}): Promise<void> {
+  /**
+   * Delete a task, its run directory, and every indexed vulnerability that
+   * belongs to it. There is no partial delete: a kept snapshot would come back
+   * on the next startup scan.
+   */
+  async deleteTask(id: string): Promise<void> {
     this.getTask(id);
     const execution = this.executions.get(id);
     if (execution !== undefined) {
       execution.control.cancel("delete");
       await execution.settled;
     }
-    await this.registry.delete(id, options);
+    const record = await this.registry.delete(id);
+    this.vulnIndex?.deleteRunDir(record.runDir);
     this.runtimes.delete(id);
     this.runtimePromises.delete(id);
     this.specs.delete(id);
     this.executions.delete(id);
+  }
+
+  /** Cross-task vulnerability search over the global index. */
+  listVulnerabilities(query: VulnQuery = {}): VulnListResult {
+    if (this.vulnIndex === undefined) return { total: 0, items: [] };
+    return this.vulnIndex.list(query);
+  }
+
+  getVulnerability(uid: string): IndexedVulnerability {
+    const item = this.vulnIndex?.get(uid);
+    if (item === undefined) {
+      throw new AttackgraphError("NOT_FOUND", "vulnerability not found", { uid });
+    }
+    return item;
+  }
+
+  vulnerabilityStats(): VulnStats {
+    if (this.vulnIndex === undefined) {
+      return {
+        total: 0,
+        bySeverity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+        tasks: [],
+      };
+    }
+    return this.vulnIndex.stats();
   }
 
   /** True while an executor loop is attached to the task. */
@@ -331,8 +382,21 @@ export class TaskService {
         next = await this.registry.transition(id, "paused", { pauseReason: "user" });
       }
       if (next !== undefined) this.publishTaskStatus(next);
+      await this.syncTaskVulnerabilities(id);
     } catch {
       // A concurrent explicit transition already persisted the terminal state.
+    }
+  }
+
+  /** Best-effort index refresh after the executor writes report artifacts. */
+  private async syncTaskVulnerabilities(id: string): Promise<void> {
+    if (this.vulnIndex === undefined) return;
+    const record = this.registry.get(id);
+    if (record === undefined) return;
+    try {
+      await this.vulnIndex.syncTask(record, this.runsRoot);
+    } catch {
+      // The run directory remains authoritative; the next startup reindex retries.
     }
   }
 

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { defaultVulnDbPath, readTaskRecord, VulnIndex } from "@attackgraph/server";
 import { DEFAULT_SERVER_URL } from "./client.js";
 import { defaultGlobalConfigPath } from "./config.js";
 import { defaultServeIo, runServe, type ServeIo } from "./serve.js";
@@ -7,12 +8,19 @@ import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
 export const HELP = `AttackGraph CLI
 
 用法:
-  attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml] [--runs-dir ./runs]
+  attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml] [--runs-dir ./runs] [--db <path>]
   attackgraph task create [--config ./attackgraph-task.yaml] [--server http://127.0.0.1:8787] [--yes]
+  attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
 命令:
-  serve          启动本地控制面服务（任务、Agent 运行时、图/布局、UI 推送）
-  task create    交互式确认初始任务配置并提交给本地服务
+  serve          启动 AttackGraph 本地后端（浏览器作为客户端连接）
+  task create    交互式确认初始任务配置并提交给本地后端
+  index scan     把一个工作目录的任务快照导入全局漏洞索引
+
+数据位置:
+  runs/<task-id>/                     当前工作目录下的任务快照
+  <XDG_DATA_HOME>/attackgraph/*.db    跨工作目录的全局漏洞索引
+  ~/.config/attackgraph/config.yaml   可复用的 profile 与全局配置
 
 配置优先级（高 → 低）: CLI 交互值 > 任务 YAML > profile > 默认值
 `;
@@ -109,7 +117,7 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
 
   try {
     if (command === "serve") {
-      const parsed = parseOptions(rest, ["port", "config", "runs-dir"]);
+      const parsed = parseOptions(rest, ["port", "config", "runs-dir", "db"]);
       if (parsed.positionals.length > 0) {
         throw new UsageError(`serve 不接受位置参数: ${parsed.positionals.join(" ")}`);
       }
@@ -129,10 +137,40 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
             parsed.values.get("config") === undefined
               ? defaultGlobalConfigPath()
               : resolve(cwd, parsed.values.get("config") as string),
+          ...(parsed.values.get("db") === undefined
+            ? {}
+            : { vulnDbPath: resolve(cwd, parsed.values.get("db") as string) }),
           cwd,
         },
         io,
       );
+    }
+
+    if (command === "index") {
+      const [subcommand, ...indexArgs] = rest;
+      if (subcommand !== "scan") {
+        throw new UsageError("用法: attackgraph index scan [--runs-dir ./runs] [--db <path>]");
+      }
+      const parsed = parseOptions(indexArgs, ["runs-dir", "db"]);
+      if (parsed.positionals.length > 0) {
+        throw new UsageError(`index scan 不接受位置参数: ${parsed.positionals.join(" ")}`);
+      }
+      const runsDir = resolve(
+        cwd,
+        parsed.values.get("runs-dir") ?? process.env.ATTACKGRAPH_RUNS_DIR ?? "runs",
+      );
+      const dbPath =
+        parsed.values.get("db") === undefined
+          ? defaultVulnDbPath()
+          : resolve(cwd, parsed.values.get("db") as string);
+      const index = new VulnIndex({ dbPath });
+      try {
+        const count = await index.reindexRunsRoot(runsDir, (runDir) => readTaskRecord(runDir));
+        out(`已索引 ${runsDir}：${count} 条漏洞（数据库 ${dbPath}）`);
+        return 0;
+      } finally {
+        index.close();
+      }
     }
 
     if (command === "task") {

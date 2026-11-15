@@ -47,8 +47,44 @@ export interface TaskReports {
   vulnerabilities: Vulnerability[];
 }
 
-export interface DeleteTaskOptions {
-  deleteRun?: boolean;
+export interface IndexedVulnerability {
+  uid: string;
+  taskId: string;
+  taskName: string;
+  targets: string[];
+  runsRoot: string;
+  runDir: string;
+  vulnerability: Vulnerability;
+  indexedAt: string;
+}
+
+export interface VulnListResult {
+  total: number;
+  items: IndexedVulnerability[];
+}
+
+export interface IndexedTaskSummary {
+  taskId: string;
+  taskName: string;
+  targets: string[];
+  runsRoot: string;
+  runDir: string;
+  vulnerabilityCount: number;
+}
+
+export interface VulnStats {
+  total: number;
+  bySeverity: Record<string, number>;
+  tasks: IndexedTaskSummary[];
+}
+
+export interface VulnQuery {
+  q?: string;
+  severity?: string;
+  taskId?: string;
+  runDir?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface UserNodeResult {
@@ -124,11 +160,26 @@ export class AttackgraphApiClient {
     });
   }
 
-  deleteTask(taskId: string, options: DeleteTaskOptions = {}): Promise<void> {
-    const query = options.deleteRun === true ? "?deleteRun=true" : "";
-    return this.request<void>(`/api/tasks/${encodeURIComponent(taskId)}${query}`, {
+  deleteTask(taskId: string): Promise<void> {
+    return this.request<void>(`/api/tasks/${encodeURIComponent(taskId)}`, {
       method: "DELETE",
     });
+  }
+
+  listVulnerabilities(query: VulnQuery = {}): Promise<VulnListResult> {
+    const params = new URLSearchParams();
+    if (query.q !== undefined && query.q !== "") params.set("q", query.q);
+    if (query.severity !== undefined) params.set("severity", query.severity);
+    if (query.taskId !== undefined) params.set("taskId", query.taskId);
+    if (query.runDir !== undefined) params.set("runDir", query.runDir);
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    if (query.offset !== undefined) params.set("offset", String(query.offset));
+    const suffix = params.size === 0 ? "" : `?${params.toString()}`;
+    return this.request<VulnListResult>(`/api/vulnerabilities${suffix}`);
+  }
+
+  vulnerabilityStats(): Promise<VulnStats> {
+    return this.request<VulnStats>("/api/vulnerabilities/stats");
   }
 
   pauseTask(taskId: string): Promise<TaskRecord> {

@@ -1,10 +1,12 @@
 import { join, resolve } from "node:path";
 import {
   AgentTaskExecutor,
+  defaultVulnDbPath,
   type StartedHttpServer,
   startHttpServer,
   type TaskExecutor,
   TaskService,
+  VulnIndex,
 } from "@attackgraph/server";
 import { ApiClient, DEFAULT_SERVER_URL } from "./client.js";
 import { defaultGlobalConfigPath, loadGlobalConfig } from "./config.js";
@@ -14,6 +16,8 @@ export interface ServeOptions {
   host?: string;
   runsDir: string;
   globalConfigPath?: string;
+  /** Fixed global database; defaults to the per-user data directory. */
+  vulnDbPath?: string;
   cwd?: string;
   /** Test seam; defaults to the real Agent runtime. */
   executor?: TaskExecutor | null;
@@ -24,6 +28,7 @@ export interface RunningServe {
   http: StartedHttpServer;
   url: string;
   runsDir: string;
+  vulnDbPath: string;
   close: () => Promise<void>;
 }
 
@@ -40,12 +45,20 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
     options.executor === null
       ? undefined
       : (options.executor ?? new AgentTaskExecutor({ limits: global.limits }));
+  const vulnDbPath = options.vulnDbPath ?? defaultVulnDbPath();
+  const vulnIndex = new VulnIndex({ dbPath: vulnDbPath });
   const service = new TaskService({
     runsRoot: options.runsDir,
     limits: global.limits,
+    vulnIndex,
     ...(executor === undefined ? {} : { executor }),
   });
-  await service.init();
+  try {
+    await service.init();
+  } catch (error) {
+    vulnIndex.close();
+    throw error;
+  }
 
   let http: StartedHttpServer;
   try {
@@ -55,6 +68,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
     });
   } catch (error) {
     await service.stop();
+    vulnIndex.close();
     throw error;
   }
 
@@ -63,6 +77,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
   } catch (error) {
     await http.close();
     await service.stop();
+    vulnIndex.close();
     throw error;
   }
 
@@ -71,11 +86,13 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
     http,
     url: http.url,
     runsDir: options.runsDir,
+    vulnDbPath,
     close: async () => {
       await service.stop();
       const closed = http.close();
       http.server.closeAllConnections();
       await closed;
+      vulnIndex.close();
     },
   };
 }
@@ -122,6 +139,7 @@ export interface RunServeOptions {
   host?: string;
   runsDir: string;
   globalConfigPath?: string;
+  vulnDbPath?: string;
   cwd?: string;
 }
 
@@ -131,7 +149,7 @@ export async function runServe(
   io: ServeIo = defaultServeIo(),
 ): Promise<number> {
   const host = options.host ?? new URL(DEFAULT_SERVER_URL).hostname;
-  io.out(`正在启动 AttackGraph 服务（${host}:${options.port}）...`);
+  io.out(`正在启动 AttackGraph 本地后端（${host}:${options.port}）...`);
 
   let running: RunningServe;
   try {
@@ -141,14 +159,15 @@ export async function runServe(
     return 1;
   }
 
-  io.out(`服务已就绪: ${running.url}`);
-  io.out(`运行目录: ${running.runsDir}`);
+  io.out(`AttackGraph 已就绪: ${running.url}`);
+  io.out(`任务目录: ${running.runsDir}`);
+  io.out(`漏洞库: ${running.vulnDbPath}`);
   io.out("按 Ctrl+C 停止服务。");
 
   const signal = await io.waitForSignal();
-  io.out(`收到 ${signal}，正在停止服务...`);
+  io.out(`收到 ${signal}，正在停止 AttackGraph...`);
   await running.close();
-  io.out("服务已停止。");
+  io.out("AttackGraph 已停止。");
   return 0;
 }
 

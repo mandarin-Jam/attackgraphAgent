@@ -96,10 +96,8 @@ describe("AttackgraphApiClient", () => {
       fetch: fetchImpl as unknown as typeof fetch,
     });
 
-    await expect(client.deleteTask("t 1", { deleteRun: true })).resolves.toBeUndefined();
-    expect(fetchImpl.mock.calls[0]?.[0]).toBe(
-      "http://localhost:8787/api/tasks/t%201?deleteRun=true",
-    );
+    await expect(client.deleteTask("t 1")).resolves.toBeUndefined();
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe("http://localhost:8787/api/tasks/t%201");
     expect(client.svgUrl("t-1", "chain/a", 7)).toBe(
       "http://localhost:8787/api/tasks/t-1/chains/chain%2Fa/svg?rev=7",
     );

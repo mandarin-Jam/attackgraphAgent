@@ -107,7 +107,7 @@ describe("TaskConsole", () => {
 
     await waitFor(() => expect(client.pauseTask).toHaveBeenCalledWith("t-1"));
     expect(client.listTasks).toHaveBeenCalledTimes(2);
-    expect(screen.getByText("服务操作完成")).toBeTruthy();
+    expect(screen.getByText("操作完成")).toBeTruthy();
   });
 
   it("deletes a task after confirmation and removes the row", async () => {
@@ -142,14 +142,14 @@ describe("TaskConsole", () => {
     const failing: TaskConsoleApi = {
       ...fakeApi([]),
       listTasks: vi.fn(async () => {
-        throw new Error("服务不可达");
+        throw new Error("后端不可达");
       }),
     };
     const { unmount } = render(
       <TaskConsole client={failing} onSelectTask={() => undefined} pollIntervalMs={1_000_000} />,
     );
 
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "服务不可达");
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "后端不可达");
     unmount();
 
     render(

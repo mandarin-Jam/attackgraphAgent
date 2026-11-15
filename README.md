@@ -19,7 +19,7 @@
 
 ```mermaid
 flowchart TB
-  subgraph HOST["宿主控制面（Host，仅 loopback）"]
+  subgraph HOST["宿主本地后端（Host，仅 loopback；浏览器是客户端）"]
     direction TB
     UI["Web UI / CLI"]
     API["HTTP API + SSE<br/>TaskService / TaskRegistry"]
@@ -96,7 +96,7 @@ Tool Broker 与 MCP 的配置属于信任边界：`tools.json` 只能来自镜�
 | `@attackgraph/reports` | 任务总结、漏洞报告、CSV/JSON/SARIF、coverage   |
 | `@attackgraph/sandbox` | Docker、shell、文件/进程、范围校验、工作区挂载 |
 | `@attackgraph/agent`   | Agent 运行时、单/多 Agent、工具、提示词        |
-| `@attackgraph/server`  | 任务管理、HTTP/SSE、本地控制面                 |
+| `@attackgraph/server`  | 任务管理、HTTP/SSE、本地后端与漏洞索引         |
 | `@attackgraph/ui`      | React + React Flow + 任务控制台                |
 | `@attackgraph/cli`     | `serve` / `task create`                        |
 
@@ -132,7 +132,7 @@ task:
       memory: 1g
 ```
 
-启动本地控制面并提交任务：
+启动本地后端并提交任务：
 
 ```bash
 node packages/cli/dist/main.js serve --port 8787 --runs-dir ./runs
@@ -212,7 +212,7 @@ limits:
 
 ## HTTP API
 
-服务仅监听 loopback 地址（`127.0.0.1`、`localhost`、`::1`），拒绝 `0.0.0.0` 等对外接口。
+AttackGraph 是本地应用，浏览器是它的客户端；后端仅监听 loopback 地址（`127.0.0.1`、`localhost`、`::1`），拒绝 `0.0.0.0` 等对外接口。
 
 | 方法     | 路径                                                  | 说明                         |
 | -------- | ----------------------------------------------------- | ---------------------------- |
@@ -220,7 +220,7 @@ limits:
 | `GET`    | `/api/tasks`                                          | 任务列表                     |
 | `POST`   | `/api/tasks`                                          | 创建任务（任务配置 JSON）    |
 | `GET`    | `/api/tasks/:id`                                      | 任务详情                     |
-| `DELETE` | `/api/tasks/:id?deleteRun=true`                       | 删除任务（可选删除 run）     |
+| `DELETE` | `/api/tasks/:id`                                      | 删除任务、run 目录与索引条目 |
 | `POST`   | `/api/tasks/:id/pause`                                | 暂停                         |
 | `POST`   | `/api/tasks/:id/resume`                               | 恢复                         |
 | `POST`   | `/api/tasks/:id/cancel`                               | 取消                         |
@@ -233,6 +233,9 @@ limits:
 | `PUT`    | `/api/tasks/:id/chains/:chain/nodes/:nodeId/position` | 保存节点拖拽位置             |
 | `GET`    | `/api/tasks/:id/artifacts`                            | 产出物索引                   |
 | `GET`    | `/api/tasks/:id/reports`                              | 任务总结与漏洞列表           |
+| `GET`    | `/api/vulnerabilities`                                | 全局漏洞检索（跨任务/工作目录） |
+| `GET`    | `/api/vulnerabilities/stats`                          | 全局漏洞统计                 |
+| `GET`    | `/api/vulnerabilities/:uid`                           | 全局漏洞详情                 |
 
 用户注释节点由操作者创建，统一使用独立的 `note` 类型：在画布中右键任意节点即可新增，创建时绑定被右键的节点（`anchor`），注释卡片落在绑定节点右侧并以实线相连，可拖拽调整位置。注释没有标题、状态和引用，创建时在卡片内编辑内容并显式保存，保存后内容不可再修改；保存后该注释及其绑定节点会在下一轮模型调用时注入当前画布的推理上下文，绑定节点已归档时整条注释跳过。Agent 既不能创建 `note` 或 `U*` 编号，也不能修改这些节点。注释参与自动布局：绑定关系会作为布局边参与 ELK 分层，新注释自动落在绑定节点右侧，避免与已有节点重叠。节点拖拽位置持久化在 `layout/<chain>.user.json`，并在布局响应中覆盖 ELK 坐标，重新布局不会丢失。
 
@@ -240,7 +243,7 @@ limits:
 
 ## 安全边界
 
-- 控制面只绑定 loopback；SSE 与 JSON 响应均为 `no-store`。
+- 本地后端只绑定 loopback；SSE 与 JSON 响应均为 `no-store`。
 - 任务目标范围（allowlist）同时用于工具调用校验与沙箱网络策略；范围外目标直接拒绝。
 - 沙箱默认丢弃全部 capabilities、启用 `no-new-privileges`，并拒绝 `host` / `container:` 网络模式。
 - 每个任务的工作区位于 `runs/<task-id>/workspace`，以可写 bind mount 固定挂载到容器 `/workspace`；容器内的默认工作目录始终为 `/workspace`。
@@ -263,6 +266,12 @@ pnpm test:docker  # 可选：本机 Docker 沙箱集成测试（需要 alpine �
 
 ## 运行期目录
 
+三类存储目标互相独立：
+
+- **任务快照**：当前工作目录下的 `runs/<task-id>/`，是任务数据的唯一真相，删除任务时整目录删除；
+- **全局漏洞索引**：`$XDG_DATA_HOME/attackgraph/attackgraph.db`（默认 `~/.local/share/attackgraph/attackgraph.db`，可用 `ATTACKGRAPH_DB_PATH` 或 `--db` 覆盖），只保存可重建的派生数据，用于跨任务/跨工作目录的漏洞检索与统计；
+- **全局配置**：`~/.config/attackgraph/config.yaml`，保存可复用的 profile 与全局 limits。
+
 ```text
 runs/<task-id>/
   run.json                 # 任务记录与状态
@@ -281,4 +290,4 @@ runs/<task-id>/
 
 ## 状态
 
-M1–M9 已完成：核心图、布局、服务、单/多 Agent、报告、UI、集成与安全加固均已落地。服务端 `TaskService` 通过 `TaskExecutor` 直接驱动 Agent 运行时（暂停/恢复/取消、预算、沙箱命令与报告落盘），`pnpm test`、`pnpm test:e2e` 与可选的 Docker 集成测试共同作为发布门禁。
+M1–M9 已完成：核心图、布局、本地后端、单/多 Agent、报告、UI、集成与安全加固均已落地。`TaskService` 通过 `TaskExecutor` 直接驱动 Agent 运行时（暂停/恢复/取消、预算、沙箱命令与报告落盘），并通过全局 SQLite 索引提供跨工作目录的漏洞检索；`pnpm test`、`pnpm test:e2e` 与可选的 Docker 集成测试共同作为发布门禁。

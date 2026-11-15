@@ -86,6 +86,7 @@ async function startTestServer(): Promise<RunningServe> {
     port: 0,
     runsDir: join(dir, "runs"),
     globalConfigPath: join(dir, "missing-config.yaml"),
+    vulnDbPath: join(dir, "attackgraph.db"),
   });
   servers.push(server);
   return server;

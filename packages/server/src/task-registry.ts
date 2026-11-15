@@ -139,15 +139,15 @@ export class TaskRegistry {
   }
 
   /**
-   * Remove a task from the index. The run directory is kept by default;
-   * `deleteRun` removes it.
+   * Remove a task and its run directory. Deletion is always complete: the
+   * snapshot is the only copy of task artifacts, so leaving it behind would
+   * resurrect the task on the next startup scan.
    */
-  async delete(id: string, options: { deleteRun?: boolean } = {}): Promise<void> {
+  async delete(id: string): Promise<TaskRecord> {
     const record = this.tasks.get(id) ?? (await this.load(id));
     this.tasks.delete(record.id);
-    if (options.deleteRun === true) {
-      await rm(taskRunDir(this.runsRoot, id), { recursive: true, force: true });
-    }
+    await rm(taskRunDir(this.runsRoot, id), { recursive: true, force: true });
+    return record;
   }
 
   /**

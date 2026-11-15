@@ -128,18 +128,15 @@ describe("HTTP task API", () => {
     });
   });
 
-  it("deletes tasks and honours deleteRun", async () => {
+  it("deletes tasks and their run directories", async () => {
     const first = await createTask();
     const second = await createTask();
 
-    const keep = await call(`/api/tasks/${first}`, { method: "DELETE" });
-    expect(keep.status).toBe(204);
-    expect(await readdir(join(root, first))).toContain("run.json");
+    expect((await call(`/api/tasks/${first}`, { method: "DELETE" })).status).toBe(204);
+    await expect(readdir(join(root, first))).rejects.toMatchObject({ code: "ENOENT" });
     expect((await call(`/api/tasks/${first}`)).status).toBe(404);
 
-    expect((await call(`/api/tasks/${second}?deleteRun=true`, { method: "DELETE" })).status).toBe(
-      204,
-    );
+    expect((await call(`/api/tasks/${second}`, { method: "DELETE" })).status).toBe(204);
     await expect(readdir(join(root, second))).rejects.toMatchObject({ code: "ENOENT" });
   });
 

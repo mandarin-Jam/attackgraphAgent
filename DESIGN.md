@@ -1411,7 +1411,7 @@ attackgraph task create      # CLI 交互式确认初始任务配置（目标、
 - **Task = 一次渗透任务**：保存配置快照、运行状态、run 目录、图事件日志与产出物；
 - CLI 只做两件事：启动/维护服务；在任务启动时通过交互式流程确定初始配置（后续仅保留这一种模式）；
 - 任务创建后，**所有任务管理由 UI 完成**（不再要求 CLI 操作任务）；
-- UI 的“任务管理”是控制面，与“图只读交互”是两回事：图不允许编辑，但任务可以暂停/恢复/取消；
+- UI 的“任务管理”是应用的管理面，与“图只读交互”是两回事：图不允许编辑，但任务可以暂停/恢复/取消；
 - 服务可同时承载多个任务；每个任务独立画布、独立 Agent 状态、独立事件序列；
 - **图的 chain 仍不引入 owner/parent/closed/活动时间等元数据**；任务状态属于服务层 Task 对象，不写进图模型；
 - **服务重启**：运行中的任务标记为 `paused`，`pause_reason = restart`（不自动续跑）；已完成任务只读保留；
@@ -1421,8 +1421,8 @@ attackgraph task create      # CLI 交互式确认初始任务配置（目标、
   - `cancelled.reason`：用户取消原因；
 - **初始任务配置文件**：YAML，放在**工作目录**（例如 `./attackgraph-task.yaml`）；CLI 交互值优先级高于配置文件；
 - **profile 不允许内联在任务文件**：profile 定义在全局配置目录，任务文件只用 `profile: <name>` 引用；
-- **UI 任务管理**：支持用已有配置文件/已有任务配置新建任务；支持删除任务，并提供“保留 run 目录 / 删除 run 目录”选项（默认保留）；
-- 本地服务仅监听 loopback；UI 与 CLI 都通过本地控制面访问。
+- **UI 任务管理**：支持用已有配置文件/已有任务配置新建任务；删除任务时**同时删除 run 目录与全局漏洞索引中该任务的条目**（不存在“保留快照”的删除语义，避免重启扫描后任务复活）；
+- **定位**：AttackGraph 是一个本地应用，浏览器是它的客户端，不是对外服务；本地后端仅监听 loopback，Web 客户端与 CLI 都通过它访问。
 
 任务配置（工作目录，示意）：
 
@@ -1466,7 +1466,7 @@ limits: # 全局总上限（跨任务）
 - 需要“任务列表/控制台”视图：状态、目标、模式、预算、开始/结束时间、暂停原因/完成结果、产出物入口；
 - 任务是画布的上层分组；打开任务 → 查看其画布/多画布；
 - 任务运行中实时更新画布；任务结束后保留只读结果；
-- UI 负责新建（从已有配置）、暂停/恢复/取消、删除（选择是否删除 run 目录）；图本身仍只读。
+- UI 负责新建（从已有配置）、暂停/恢复/取消、删除（连同 run 目录与索引条目）；图本身仍只读。
 
 #### F.2.4 任务产出物与报告（参考 Strix，独立实现）
 
@@ -1487,6 +1487,18 @@ runs/<task-id>/
   coverage.json            # 测试面覆盖与 needs_follow_up（可选）
   report.sarif             # 可选：SARIF 输出
 ```
+
+**数据存储职责（三类目标，不要混用）**：
+
+| 目标 | 位置 | 角色 | 生命周期 |
+|---|---|---|---|
+| 任务快照 | 当前工作目录 `<cwd>/runs/<task-id>/` | 唯一真相：事件、产出物、workspace、报告文件；Docker bind mount 来源；可整目录导出 | 随任务创建；删除任务时整目录删除 |
+| 全局漏洞索引 | `$XDG_DATA_HOME/attackgraph/attackgraph.db`（默认 `~/.local/share/attackgraph/`，可用 `ATTACKGRAPH_DB_PATH`/`--db` 覆盖） | 派生读模型：跨任务、跨工作目录的漏洞检索/筛选/统计；**不是唯一真相** | 可随时从 run 目录重建；删除库文件不丢任务数据 |
+| 全局配置 | `~/.config/attackgraph/config.yaml` | 可复用的 profile、全局 limits 与默认值 | 用户维护，与任务数据无关 |
+
+- 任务列表仍只展示**当前工作目录**的 `runs/`；漏洞管理直接查询全局索引，因此能看到其他工作目录里已索引的漏洞。
+- 索引写入：任务完成后从 `vulnerabilities.json` 同步；后端启动时重扫当前工作目录并清理已不存在的 run 目录；`attackgraph index scan` 可手动导入其他工作目录。
+- SQLite 使用 WAL，允许不同工作目录的多个后端实例共享同一个全局索引。
 
 **任务总结**（参考 Strix `finish_scan` 的四段式，独立撰写）：
 
@@ -1727,7 +1739,7 @@ attackgraph/
     agent/      # Agent 运行时：单/多 Agent、工具、系统提示词、记录检查点
     sandbox/    # Docker/进程隔离、shell、浏览器等动作工具
     reports/    # 任务总结、漏洞报告、CSV/JSON 索引、SARIF（参考 Strix 结构）
-    server/     # 本地 HTTP + SSE + 任务控制面（只服务 UI/CLI，不是 MCP）
+    server/     # 本地 HTTP + SSE + 任务管理 + 全局漏洞索引（只服务 Web 客户端/CLI，不是 MCP）
     ui/         # React + React Flow + 任务控制台 + 只读交互
     cli/        # serve / task create / 初始配置文件读取
     shared/     # zod schema / TS 类型 / 常量
@@ -1792,7 +1804,7 @@ Agent 运行时候选：
 1. **设计冻结**：F.8 已完成决策汇总；
 2. **TypeScript core**：参考 Python 版行为与设计稿，实现 `@attackgraph/core`（事件/投影/本体/refs/规则/summary），TS 自建黄金测试；不保留 Python 运行时；
 3. **布局包**：`@attackgraph/layout` 封装固定版本 elkjs（Node worker）、旧坐标 hints、`layout.json` 缓存；
-4. **服务与任务骨架**：`serve` 常驻服务、Task registry、CLI `task create`（交互式 + 初始配置文件）、本地控制面；
+4. **后端与任务骨架**：`serve` 启动本地后端、Task registry、CLI `task create`（交互式 + 初始配置文件）、Web 客户端接口；
 5. **单 Agent 运行时**：`@openai/agents`（TS）参考 Strix 实现；默认单 Agent；软记录检查点；系统提示词内置绘图纪律；任务总结软提示；
 6. **自研沙箱**：Docker（dockerode）+ shell/浏览器工具；与 Agent 运行时解耦；
 7. **多 Agent（可选）**：CLI 任务配置中显式开启；root/worker 任务画布；communication refs；汇总结算；
@@ -1813,7 +1825,7 @@ Agent 运行时候选：
 - 运行形态：**CLI 启动/维护常驻服务；任务管理全部由 UI 接管**；CLI 只在任务启动时用交互式流程确定初始配置；
 - 配置文件：**YAML**，放在**工作目录**；优先级 **CLI 交互值 > 任务 YAML > profile > 全局默认**；
 - **profile 不允许内联在任务文件**；profile 定义在全局配置 `~/.config/attackgraph/config.yaml`；
-- UI 任务管理：支持从已有配置/已有任务配置新建；支持删除任务，并提供“保留 / 删除 run 目录”选项，**默认保留**；
+- UI 任务管理：支持从已有配置/已有任务配置新建；支持删除任务，删除时同时移除 run 目录与全局漏洞索引条目；
 - 运行模式：**默认单 Agent；多 Agent 在任务配置中显式开启**；
 - 任务状态：**`pending / running / paused / completed / cancelled`**；删除 `interrupted` 与 `failed`：
   - 重启中断 → `paused` + `pause_reason=restart`；
@@ -1837,7 +1849,7 @@ Agent 运行时候选：
 
 1. 任务 YAML 默认文件名：工作目录下 `attackgraph-task.yaml`（可被 CLI 参数覆盖）；
 2. 全局配置/profile：`~/.config/attackgraph/config.yaml`；
-3. 删除任务默认保留 run 目录；UI 删除对话框提供删除选项。
+3. 删除任务即删除 run 目录与索引条目；不提供“保留快照”的部分删除。
 
 > 设计决策已冻结，可进入实现拆分。
 

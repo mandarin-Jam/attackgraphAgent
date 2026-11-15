@@ -149,7 +149,7 @@ export function TaskConsole({
       try {
         await action();
         await refresh();
-        if (activeRef.current) setNotice("服务操作完成");
+        if (activeRef.current) setNotice("操作完成");
       } catch (reason) {
         if (activeRef.current) setError(messageOf(reason));
       } finally {
@@ -161,7 +161,7 @@ export function TaskConsole({
 
   const handleDelete = (task: TaskRecord): void => {
     const confirmed = globalThis.confirm?.(
-      `删除任务「${task.name}」？未删除的运行目录仍保留在磁盘上。`,
+      `删除任务「${task.name}」？任务快照与已索引的漏洞都会被永久删除。`,
     );
     if (confirmed !== true) return;
     void runAction(task, () => client.deleteTask(task.id));

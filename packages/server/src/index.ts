@@ -9,3 +9,4 @@ export * from "./task-executor.js";
 export * from "./task-registry.js";
 export * from "./task-service.js";
 export * from "./task-state.js";
+export * from "./vuln-index.js";

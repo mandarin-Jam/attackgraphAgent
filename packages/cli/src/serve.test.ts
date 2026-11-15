@@ -23,6 +23,7 @@ function serveOptions() {
     port: 0,
     runsDir: join(dir, "runs"),
     globalConfigPath: join(dir, "missing-config.yaml"),
+    vulnDbPath: join(dir, "attackgraph.db"),
   };
 }
 
@@ -80,7 +81,7 @@ describe("runServe", () => {
 
     const code = await runServe(serveOptions(), io);
     expect(code).toBe(0);
-    expect(lines.some((line) => line.includes("服务已就绪"))).toBe(true);
-    expect(lines.some((line) => line.includes("服务已停止"))).toBe(true);
+    expect(lines.some((line) => line.includes("AttackGraph 已就绪"))).toBe(true);
+    expect(lines.some((line) => line.includes("AttackGraph 已停止"))).toBe(true);
   });
 });

@@ -113,16 +113,16 @@ describe("TaskService tasks", () => {
     });
   });
 
-  it("deletes tasks while keeping or removing the run directory", async () => {
+  it("deletes tasks and their run directories", async () => {
     const tasks = service();
     await tasks.createTask(config());
     await tasks.createTask(config());
 
     await tasks.deleteTask("task-1");
     expect(tasks.listTasks().map((record) => record.id)).toEqual(["task-2"]);
-    expect(await readdir(join(root, "task-1"))).toContain("run.json");
+    await expect(readdir(join(root, "task-1"))).rejects.toMatchObject({ code: "ENOENT" });
 
-    await tasks.deleteTask("task-2", { deleteRun: true });
+    await tasks.deleteTask("task-2");
     await expect(readdir(join(root, "task-2"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

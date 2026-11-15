@@ -209,7 +209,7 @@ export function App() {
           </nav>
           <div className="app-header-meta">
             <span className={`health health-${health}`} role="status">
-              {health === "checking" ? "连接中…" : health === "ok" ? "服务在线" : "服务不可达"}
+              {health === "checking" ? "连接中…" : health === "ok" ? "后端在线" : "后端不可达"}
             </span>
           </div>
         </div>

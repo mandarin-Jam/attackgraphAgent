@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { SeveritySchema } from "@attackgraph/reports";
 import {
   AttackgraphError,
   formatZodError,
@@ -101,11 +102,14 @@ function parseRevision(value: string | null): number | undefined {
   return Number(value);
 }
 
-function parseDeleteRun(value: string | null): boolean {
-  if (value === null) return false;
-  if (value === "true") return true;
-  if (value === "false") return false;
-  throw new AttackgraphError("VALIDATION_ERROR", "deleteRun must be true or false", { value });
+function parseOptionalInt(value: string | null, name: string): number | undefined {
+  if (value === null || value === "") return undefined;
+  if (!/^\d+$/.test(value)) {
+    throw new AttackgraphError("VALIDATION_ERROR", `${name} must be a non-negative integer`, {
+      value,
+    });
+  }
+  return Number(value);
 }
 
 function openSse(
@@ -159,6 +163,51 @@ async function route(
     return;
   }
 
+  if (parts[0] === "api" && parts[1] === "vulnerabilities") {
+    if (method !== "GET") {
+      throw new AttackgraphError("NOT_FOUND", "method not allowed", { method });
+    }
+    if (parts.length === 2) {
+      const severityRaw = url.searchParams.get("severity");
+      const severity =
+        severityRaw === null || severityRaw === ""
+          ? undefined
+          : SeveritySchema.safeParse(severityRaw);
+      if (severity !== undefined && !severity.success) {
+        throw new AttackgraphError("VALIDATION_ERROR", "invalid severity", { value: severityRaw });
+      }
+      const q = url.searchParams.get("q") ?? undefined;
+      const taskId = url.searchParams.get("taskId") ?? undefined;
+      const runDir = url.searchParams.get("runDir") ?? undefined;
+      const runsRoot = url.searchParams.get("runsRoot") ?? undefined;
+      const limit = parseOptionalInt(url.searchParams.get("limit"), "limit");
+      const offset = parseOptionalInt(url.searchParams.get("offset"), "offset");
+      sendJson(
+        res,
+        200,
+        service.listVulnerabilities({
+          ...(q === undefined ? {} : { q }),
+          ...(severity === undefined ? {} : { severity: severity.data }),
+          ...(taskId === undefined ? {} : { taskId }),
+          ...(runDir === undefined ? {} : { runDir }),
+          ...(runsRoot === undefined ? {} : { runsRoot }),
+          ...(limit === undefined ? {} : { limit }),
+          ...(offset === undefined ? {} : { offset }),
+        }),
+      );
+      return;
+    }
+    if (parts.length === 3 && parts[2] === "stats") {
+      sendJson(res, 200, service.vulnerabilityStats());
+      return;
+    }
+    if (parts.length === 3 && parts[2] !== undefined) {
+      sendJson(res, 200, service.getVulnerability(parts[2]));
+      return;
+    }
+    throw new AttackgraphError("NOT_FOUND", "route not found", { path: url.pathname });
+  }
+
   if (parts[0] !== "api" || parts[1] !== "tasks") {
     throw new AttackgraphError("NOT_FOUND", "route not found", { path: url.pathname });
   }
@@ -191,9 +240,7 @@ async function route(
       return;
     }
     if (method === "DELETE") {
-      await service.deleteTask(taskId, {
-        deleteRun: parseDeleteRun(url.searchParams.get("deleteRun")),
-      });
+      await service.deleteTask(taskId);
       res.writeHead(204);
       res.end();
       return;

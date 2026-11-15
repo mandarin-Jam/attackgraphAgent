@@ -63,17 +63,60 @@ function fakeApi(options: {
   tasks?: TaskRecord[];
   reports?: Record<string, Vulnerability[]>;
 }): FakeApi {
+  const tasks = options.tasks ?? [task()];
+  const entries = tasks.flatMap((record) =>
+    (options.reports?.[record.id] ?? []).map((report) => ({
+      uid: `${record.runDir}/${report.id}`,
+      taskId: record.id,
+      taskName: record.name,
+      targets: record.targets,
+      runsRoot: "/runs",
+      runDir: record.runDir,
+      vulnerability: report,
+      indexedAt: "2026-11-14T00:00:00.000Z",
+    })),
+  );
   return {
-    listTasks: vi.fn(async () => options.tasks ?? [task()]),
+    listTasks: vi.fn(async () => tasks),
     createTask: vi.fn(async (file) => task({ id: "t-new", name: file.task.name })),
     pauseTask: vi.fn(async () => task({ status: "paused" })),
     resumeTask: vi.fn(async () => task({ status: "running" })),
     cancelTask: vi.fn(async () => task({ status: "cancelled" })),
     deleteTask: vi.fn(async () => undefined),
-    reports: vi.fn(async (taskId: string) => ({
-      summary: null,
-      vulnerabilities: options.reports?.[taskId] ?? [],
-    })),
+    listVulnerabilities: vi.fn(async (query = {}) => {
+      const filtered = entries.filter(
+        (entry) =>
+          (query.severity === undefined || entry.vulnerability.severity === query.severity) &&
+          (query.runDir === undefined || entry.runDir === query.runDir) &&
+          (query.q === undefined ||
+            entry.vulnerability.title.toLowerCase().includes(query.q.toLowerCase())),
+      );
+      const offset = query.offset ?? 0;
+      const limit = query.limit ?? filtered.length;
+      return { total: filtered.length, items: filtered.slice(offset, offset + limit) };
+    }),
+    vulnerabilityStats: vi.fn(async () => {
+      const bySeverity: Record<string, number> = {};
+      const indexedTasks = new Map<string, (typeof entries)[number] & { count: number }>();
+      for (const entry of entries) {
+        bySeverity[entry.vulnerability.severity] =
+          (bySeverity[entry.vulnerability.severity] ?? 0) + 1;
+        const existing = indexedTasks.get(entry.runDir);
+        indexedTasks.set(entry.runDir, { ...entry, count: (existing?.count ?? 0) + 1 });
+      }
+      return {
+        total: entries.length,
+        bySeverity,
+        tasks: [...indexedTasks.values()].map((entry) => ({
+          taskId: entry.taskId,
+          taskName: entry.taskName,
+          targets: entry.targets,
+          runsRoot: entry.runsRoot,
+          runDir: entry.runDir,
+          vulnerabilityCount: entry.count,
+        })),
+      };
+    }),
   } as FakeApi;
 }
 
@@ -102,11 +145,10 @@ describe("HomePage", () => {
     fireEvent.click(screen.getByRole("tab", { name: "漏洞管理" }));
     expect(await screen.findByText("SQL 注入")).toBeTruthy();
     expect(await screen.findByText("弱口令")).toBeTruthy();
-    expect(api.reports).toHaveBeenCalledWith("t-1");
-    expect(api.reports).toHaveBeenCalledWith("t-2");
+    expect(api.listVulnerabilities).toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("严重度"), { target: { value: "high" } });
-    expect(screen.queryByText("弱口令")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("弱口令")).toBeNull());
     expect(screen.getByText("SQL 注入")).toBeTruthy();
 
     fireEvent.click(screen.getByText("SQL 注入"));
@@ -134,7 +176,7 @@ describe("HomePage", () => {
     expect(screen.getByText(/第 1 \/ 2 页/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-    expect(screen.getByText("漏洞 10")).toBeTruthy();
+    expect(await screen.findByText("漏洞 10")).toBeTruthy();
     expect(screen.queryByText("漏洞 0")).toBeNull();
     expect(screen.getByText(/第 2 \/ 2 页/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "下一页" }) as HTMLButtonElement).disabled).toBe(
@@ -142,7 +184,7 @@ describe("HomePage", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "上一页" }));
-    expect(screen.getByText("漏洞 0")).toBeTruthy();
+    expect(await screen.findByText("漏洞 0")).toBeTruthy();
     expect((screen.getByRole("button", { name: "上一页" }) as HTMLButtonElement).disabled).toBe(
       true,
     );

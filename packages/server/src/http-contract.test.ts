@@ -110,7 +110,7 @@ describe("HTTP status contract", () => {
     });
     const task = (await created.json()) as { id: string };
 
-    const deleted = await call(`/api/tasks/${task.id}?deleteRun=true`, { method: "DELETE" });
+    const deleted = await call(`/api/tasks/${task.id}`, { method: "DELETE" });
     expect(deleted.status).toBe(204);
     expect(await deleted.text()).toBe("");
 
