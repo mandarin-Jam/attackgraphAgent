@@ -419,7 +419,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
 - `@openai/agents` 的 TS 版本与 provider 适配（OpenAI-compatible / 其他）；
 - ELK 的具体 node placement / edge routing 选项与确定性验证；
-- Docker 镜像基线、网络策略与浏览器工具的引入时机；
+- ~~Docker 镜像基线~~（已提供基于 `ghcr.io/usestrix/strix-sandbox:1.3.0` 的 `attackgraph-toolset:dev` 薄封装，含构建与离线冒烟脚本）；网络策略已定为每任务独立非 internal bridge；浏览器工具的引入时机仍待确认；
 - 任务总结/漏洞报告的最终模板与必填字段校验强度；
 - ~~UI 任务删除的交互确认文案与默认值~~（已定：删除任务即删除 run 目录与索引条目）；
 - refs 暂定只解析**同一 Task 内**的 chain/node；跨 Task 引用不在 v1.0 范围。

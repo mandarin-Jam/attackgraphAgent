@@ -105,6 +105,7 @@ Tool Broker 与 MCP 的配置属于信任边界：`tools.json` 只能来自镜�
 ```bash
 pnpm install
 pnpm build
+pnpm build:toolset # 可选：构建默认沙箱工具集镜像 attackgraph-toolset:dev
 ```
 
 创建 `attackgraph-task.yaml`：
@@ -124,7 +125,7 @@ task:
     max_agents: 4
     max_sandboxes: 2
   sandbox:
-    image: ghcr.io/usestrix/strix-sandbox:1.3.0
+    image: attackgraph-toolset:dev
 ```
 
 启动本地后端并提交任务：
@@ -155,7 +156,7 @@ cp .env.example .env
     {
       "name": "nmap_scan",
       "description": "在容器内执行 nmap 并返回 JSON",
-      "command": ["node", "/opt/attackgraph/tools/nmap-scan.mjs"],
+      "command": ["node", "/opt/attackgraph/agtools/nmap-scan.mjs"],
       "inputSchema": {
         "type": "object",
         "properties": { "target": { "type": "string" } },
@@ -188,6 +189,21 @@ cp .env.example .env
 ```
 
 MCP 服务器必须随镜像提供，broker 不会在运行期下载依赖；其网络出口与其他容器内进程一致，直接从容器出网。
+
+### 工具集镜像
+
+`docker/toolset/` 构建默认工具集镜像 `attackgraph-toolset:dev`：
+
+- 基于固定版本 `ghcr.io/usestrix/strix-sandbox:1.3.0` 的薄层，不重复安装基座已有工具；清空基座 entrypoint，不启动 Caido，也不注入代理环境变量。
+- 通过 `/opt/attackgraph/tools.json` 内置 5 个 broker typed 工具：`nmap_scan`、`ffuf_scan`、`nuclei_scan`、`encode_decode`、`dns_lookup`；其余 CLI 工具仍可通过 `run_command` 使用。
+- 构建期按 `NUCLEI_TEMPLATES_VERSION` 下载并固化 nuclei 模板，运行期扫描不需要访问 GitHub。
+- 内置字典位于 `/opt/attackgraph/wordlists/`；镜像只提供容器工具，不包含 AttackGraph 应用，CLI 与 `serve` 仍在宿主运行。
+- 镜像默认用户为 uid 1000 的 `pentester`；若宿主进程不是 uid 1000，bind mount 的 `/workspace` 可能不可写。
+
+```bash
+pnpm build:toolset # 构建 attackgraph-toolset:dev
+pnpm test:toolset  # --network none 下运行镜像内自检
+```
 
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
 
@@ -258,6 +274,8 @@ pnpm test         # vitest run
 pnpm test:coverage
 pnpm test:e2e     # 构建后运行 Playwright（含 axe 可访问性检查）
 pnpm test:docker  # 可选：本机 Docker 沙箱集成测试（需要 alpine 镜像或指定 ATTACKGRAPH_DOCKER_IMAGE）
+pnpm build:toolset # 构建默认工具集镜像 attackgraph-toolset:dev（可用参数覆盖 tag）
+pnpm test:toolset  # 在 --network none 容器内运行工具集自检
 ```
 
 ## 运行期目录
