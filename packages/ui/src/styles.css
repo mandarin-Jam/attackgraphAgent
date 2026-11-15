@@ -1481,6 +1481,17 @@ button:disabled {
   text-transform: uppercase;
 }
 
+.vuln-search-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.vuln-search-row input {
+  flex: 1;
+  min-width: 0;
+}
+
 .canvas-control input,
 .canvas-control select {
   min-width: 132px;

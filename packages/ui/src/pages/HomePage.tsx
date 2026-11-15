@@ -511,13 +511,10 @@ export function HomePage({
           <header className="home-card-header">
             <div>
               <h3 id="vuln-board-title">漏洞管理</h3>
-              <p className="section-hint">
-                仅显示当前工作目录中已索引的漏洞；点击漏洞标题打开 PoC 文档。
-              </p>
             </div>
             <div className="heading-meta">
               <form
-                className="canvas-control"
+                className="canvas-control vuln-search"
                 onSubmit={(event) => {
                   event.preventDefault();
                   setVulnQuery(vulnQueryInput.trim());
@@ -525,15 +522,17 @@ export function HomePage({
                 }}
               >
                 <span>搜索</span>
-                <input
-                  name="vuln-query"
-                  value={vulnQueryInput}
-                  placeholder="标题 / 目标 / CVE"
-                  onChange={(event) => setVulnQueryInput(event.target.value)}
-                />
-                <button type="submit" className="button button-small">
-                  搜索
-                </button>
+                <div className="vuln-search-row">
+                  <input
+                    name="vuln-query"
+                    value={vulnQueryInput}
+                    placeholder="标题 / 目标 / CVE"
+                    onChange={(event) => setVulnQueryInput(event.target.value)}
+                  />
+                  <button type="submit" className="button button-small">
+                    搜索
+                  </button>
+                </div>
               </form>
               <label className="canvas-control">
                 <span>严重度</span>
