@@ -2,6 +2,7 @@ export * from "./agent-loop.js";
 export * from "./broker-tools.js";
 export * from "./budget.js";
 export * from "./checkpoints.js";
+export * from "./communication.js";
 export * from "./graph-tools.js";
 export * from "./http-tools.js";
 export * from "./model.js";

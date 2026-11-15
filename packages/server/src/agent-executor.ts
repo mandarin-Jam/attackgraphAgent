@@ -2,14 +2,19 @@ import { randomBytes } from "node:crypto";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  AGENT_MESSAGE_LOG,
   AgentControl,
+  AgentMessageBus,
+  AgentPresence,
   type AgentRunPort,
   BudgetTracker,
   buildTaskResumePrompt,
   buildTaskStartPrompt,
   createBrokerTools,
+  createCommunicationTool,
   createCreateAgentTool,
   createHttpTools,
+  createMessageDeliveryFilter,
   createModelProvider,
   createNetworkTools,
   createProcessTools,
@@ -810,6 +815,7 @@ export class AgentTaskExecutor implements TaskExecutor {
                 "list_vulnerability_reports",
                 "get_vulnerability_report",
                 "create_agent",
+                "communicate",
               ],
             }),
           ];
@@ -828,6 +834,25 @@ export class AgentTaskExecutor implements TaskExecutor {
         ? store
         : createEventGraphToolStore(events, task.chains[0] ?? "root", store.agent);
     const runtimeTools = actionTools;
+
+    // Durable mailbox shared with the user-proxy service through the run dir.
+    const messageBus = new AgentMessageBus({
+      path: join(runDir, AGENT_MESSAGE_LOG),
+      now,
+    });
+    const presence = new AgentPresence();
+    presence.register({
+      id: "root",
+      name: "root",
+      chain: rootStore.chain,
+      role: "root",
+    });
+    const communication = createCommunicationTool({
+      bus: messageBus,
+      presence,
+      sender: { id: "root", name: "root", chain: rootStore.chain, role: "root" },
+      store: rootStore,
+    });
 
     let coordinator: MultiAgentCoordinator | undefined;
     if (task.mode === "multi") {
@@ -848,6 +873,8 @@ export class AgentTaskExecutor implements TaskExecutor {
         reports,
         control,
         extraTools: runtimeTools,
+        bus: messageBus,
+        presence,
       });
       coordinator = new MultiAgentCoordinator({
         parentStore: rootStore,
@@ -862,6 +889,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     const extraTools = [
       ...runtimeTools,
       ...(coordinator === undefined ? [] : [createCreateAgentTool(coordinator)]),
+      communication,
     ];
     const agent = createTaskAgent({
       name: task.name,
@@ -887,6 +915,14 @@ export class AgentTaskExecutor implements TaskExecutor {
           : buildTaskStartPrompt(taskPromptOptions(task, shell, spec?.description)),
       control,
       projection: () => rootStore.projection(),
+      inputFilter: createMessageDeliveryFilter({
+        bus: messageBus,
+        agentId: "root",
+        chain: rootStore.chain,
+        store: rootStore,
+        includeOrphans: true,
+        activeChain: (chain) => presence.activeChains().has(chain),
+      }),
     });
 
     const result = this.execute(request, loop, reports, shell, http, now);

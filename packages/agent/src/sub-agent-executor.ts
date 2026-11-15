@@ -8,6 +8,12 @@ import {
   SingleAgentLoop,
 } from "./agent-loop.js";
 import type { BudgetTracker } from "./budget.js";
+import {
+  type AgentMessageBus,
+  type AgentPresence,
+  createCommunicationTool,
+  createMessageDeliveryFilter,
+} from "./communication.js";
 import type { GraphToolStore } from "./graph-tools.js";
 import type { SubAgentExecutionContext, SubAgentExecutor, SubAgentOutcome } from "./multi-agent.js";
 
@@ -30,6 +36,9 @@ export interface LoopSubAgentExecutorOptions {
   control?: AgentControl;
   /** Action tools shared with subagents (shell). */
   extraTools?: readonly FunctionTool[];
+  /** Per-task communication bus; when set, subagents get `communicate`. */
+  bus?: AgentMessageBus;
+  presence?: AgentPresence;
 }
 
 /**
@@ -41,43 +50,83 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
 
   async run(context: SubAgentExecutionContext): Promise<SubAgentOutcome> {
     const store = this.options.storeFor(context);
-    const allowed = context.skill?.tools;
-    const extraTools =
-      allowed === undefined
-        ? this.options.extraTools
-        : (this.options.extraTools ?? []).filter((entry) => allowed.includes(entry.name));
-    const agent = createTaskAgent({
+    const unregister = this.options.presence?.register({
+      id: context.id,
       name: context.agent,
       chain: context.chain,
-      targets: this.options.task.targets,
-      mode: this.options.task.mode,
-      model: context.model ?? this.options.model,
-      store,
-      parentChain: context.parent.chain,
-      ...(context.skill === undefined ? {} : { skill: context.skill }),
-      ...(this.options.reports === undefined ? {} : { reports: this.options.reports }),
-      ...(this.options.task.language === undefined ? {} : { language: this.options.task.language }),
-      ...(extraTools === undefined ? {} : { extraTools }),
+      role: "subagent",
     });
-    const runner = new SdkAgentRunner(agent, {
-      ...(this.options.modelProvider === undefined
-        ? {}
-        : { modelProvider: this.options.modelProvider }),
-    });
-    const loop = new SingleAgentLoop({
-      runner,
-      budget: this.options.budgetFor(context),
-      prompt: context.task,
-      projection: () => store.projection(),
-      ...(this.options.control === undefined ? {} : { control: this.options.control }),
-    });
+    try {
+      const allowed = context.skill?.tools;
+      const actionTools =
+        allowed === undefined
+          ? (this.options.extraTools ?? [])
+          : (this.options.extraTools ?? []).filter((entry) => allowed.includes(entry.name));
+      const communication =
+        this.options.bus === undefined || this.options.presence === undefined
+          ? undefined
+          : createCommunicationTool({
+              bus: this.options.bus,
+              presence: this.options.presence,
+              sender: {
+                id: context.id,
+                name: context.agent,
+                chain: context.chain,
+                role: "subagent",
+              },
+              store,
+            });
+      const extraTools =
+        communication === undefined ? actionTools : [...actionTools, communication];
+      const agent = createTaskAgent({
+        name: context.agent,
+        chain: context.chain,
+        targets: this.options.task.targets,
+        mode: this.options.task.mode,
+        model: context.model ?? this.options.model,
+        store,
+        parentChain: context.parent.chain,
+        ...(context.skill === undefined ? {} : { skill: context.skill }),
+        ...(this.options.reports === undefined ? {} : { reports: this.options.reports }),
+        ...(this.options.task.language === undefined
+          ? {}
+          : { language: this.options.task.language }),
+        ...(extraTools.length === 0 ? {} : { extraTools }),
+      });
+      const runner = new SdkAgentRunner(agent, {
+        ...(this.options.modelProvider === undefined
+          ? {}
+          : { modelProvider: this.options.modelProvider }),
+      });
+      const loop = new SingleAgentLoop({
+        runner,
+        budget: this.options.budgetFor(context),
+        prompt: context.task,
+        projection: () => store.projection(),
+        ...(this.options.control === undefined ? {} : { control: this.options.control }),
+        ...(this.options.bus === undefined
+          ? {}
+          : {
+              inputFilter: createMessageDeliveryFilter({
+                bus: this.options.bus,
+                agentId: context.id,
+                chain: context.chain,
+                store,
+              }),
+            }),
+      });
 
-    const result = await loop.start();
-    return {
-      status: result.status,
-      ...(result.output === undefined ? {} : { output: result.output }),
-      ...(result.error === undefined ? {} : { error: result.error.message }),
-      ...(result.serializedState === undefined ? {} : { serializedState: result.serializedState }),
-    };
+      const result = await loop.start();
+      return {
+        status: result.status,
+        ...(result.output === undefined ? {} : { output: result.output }),
+        ...(result.error === undefined ? {} : { error: result.error.message }),
+        ...(result.serializedState === undefined
+          ? {}
+          : { serializedState: result.serializedState }),
+      };
+    } finally {
+      unregister?.();
+    }
   }
 }

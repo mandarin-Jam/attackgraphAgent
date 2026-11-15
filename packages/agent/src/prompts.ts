@@ -136,6 +136,8 @@ ${RECORDING_RULES}
 - graph_link：创建 communication 节点并写跨 chain refs。
 - graph_observe：记录低层观察摘要，供显著性规则匹配。
 - graph_status：决策前读取 running、孤立节点、已有总结、refs 与 hints。
+- communicate：向 root 或另一个运行中的 agent 传递信息/委托任务；目标用 id、名称或 chain。普通通信会写入发送节点，接收方创建回执。
+- 收到待处理通信时按其 intent 处理：delegate 视为任务要求，inform 作为上下文；用户代理转交不创建回执。
 - 沙箱工具用于实际执行；工具失败也要判断是否有记录价值。
 
 ${SUMMARY_RULES}

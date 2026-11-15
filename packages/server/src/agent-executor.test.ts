@@ -336,6 +336,7 @@ describe("SVC-3 Agent runtime wiring", () => {
     expect(toolNames).toEqual(
       expect.arrayContaining([
         "create_agent",
+        "communicate",
         "http_request",
         "port_scan",
         "tcp_request",
