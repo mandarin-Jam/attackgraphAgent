@@ -33,8 +33,12 @@ export type NoteDiscussionMessageInput = z.infer<typeof NoteDiscussionMessageInp
 export interface NoteDiscussionStartResult {
   sessionId: string;
   message: string;
+  /** True when the user proxy forwarded this turn to the task agent. */
+  forwarded?: boolean;
 }
 
 export interface NoteDiscussionReplyResult {
   message: string;
+  /** True when the user proxy forwarded this turn to the task agent. */
+  forwarded?: boolean;
 }

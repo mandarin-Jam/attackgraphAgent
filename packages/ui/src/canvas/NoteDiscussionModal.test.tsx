@@ -42,7 +42,7 @@ describe("NoteDiscussionModal", () => {
 
     expect(screen.getByRole("dialog", { name: "Agent 对注释的响应" })).toBeTruthy();
     expect(screen.getByText("关注 JWT 处理")).toBeTruthy();
-    expect(screen.getByText(/只读对话，不会写入画布/)).toBeTruthy();
+    expect(screen.getByText(/回答只读；转交由目标 Agent 记录通信节点/)).toBeTruthy();
     expect(await screen.findByText(/优先检查 JWT 校验/)).toBeTruthy();
     expect(client.startNoteDiscussion).toHaveBeenCalledWith(
       "task-1",
@@ -66,6 +66,19 @@ describe("NoteDiscussionModal", () => {
     );
     expect(await screen.findByText(/验证 token 过期策略/)).toBeTruthy();
     expect(screen.getByText("下一步呢？")).toBeTruthy();
+  });
+
+  it("shows when the proxy forwarded the turn to the task agent", async () => {
+    const client = api({
+      startNoteDiscussion: vi.fn(async () => ({
+        sessionId: "session-1",
+        message: "已转交给 root。",
+        forwarded: true,
+      })),
+    });
+    renderModal(client);
+
+    expect(await screen.findByText(/已转交给任务 Agent/)).toBeTruthy();
   });
 
   it("keeps shift+enter as a newline instead of sending", async () => {

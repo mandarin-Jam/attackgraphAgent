@@ -28,7 +28,7 @@ export interface NoteDiscussionModalProps {
 
 type PendingState = "opening" | "replying" | null;
 
-type TranscriptMessage = NoteDiscussionMessage & { key: number };
+type TranscriptMessage = NoteDiscussionMessage & { key: number; forwarded?: boolean };
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -74,7 +74,14 @@ export function NoteDiscussionModal({
         if (!mountedRef.current || controller.signal.aborted) return;
         sessionIdRef.current = result.sessionId;
         setSessionId(result.sessionId);
-        setMessages([{ key: allocateKey(), role: "assistant", content: result.message }]);
+        setMessages([
+          {
+            key: allocateKey(),
+            role: "assistant",
+            content: result.message,
+            ...(result.forwarded === true ? { forwarded: true } : {}),
+          },
+        ]);
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted || !mountedRef.current) return;
@@ -137,7 +144,12 @@ export function NoteDiscussionModal({
         if (!mountedRef.current || controller.signal.aborted) return;
         setMessages((current) => [
           ...current,
-          { key: allocateKey(), role: "assistant", content: result.message },
+          {
+            key: allocateKey(),
+            role: "assistant",
+            content: result.message,
+            ...(result.forwarded === true ? { forwarded: true } : {}),
+          },
         ]);
       })
       .catch((reason: unknown) => {
@@ -169,7 +181,7 @@ export function NoteDiscussionModal({
         <div>
           <h3 id={titleId}>Agent 对注释的响应</h3>
           <p className="section-hint">
-            注释 <span className="mono">{noteId}</span> · 只读对话，不会写入画布
+            注释 <span className="mono">{noteId}</span> · 回答只读；转交由目标 Agent 记录通信节点
           </p>
         </div>
         <button
@@ -201,7 +213,14 @@ export function NoteDiscussionModal({
           <article key={message.key} className={`note-discussion-message is-${message.role}`}>
             <header>{message.role === "assistant" ? "Agent" : "你"}</header>
             {message.role === "assistant" ? (
-              <Markdown>{message.content}</Markdown>
+              <>
+                <Markdown>{message.content}</Markdown>
+                {message.forwarded === true && (
+                  <p className="section-hint" role="status">
+                    已转交给任务 Agent，通信节点将由目标 Agent 记录。
+                  </p>
+                )}
+              </>
             ) : (
               <p>{message.content}</p>
             )}

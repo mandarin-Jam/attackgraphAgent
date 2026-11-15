@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { NoteDiscussant } from "@attackgraph/agent";
 import { type ChainSummary, nextUserNodeId, summarizeChains } from "@attackgraph/core";
 import {
   applyPositionOverrides,
@@ -34,7 +33,7 @@ import {
 } from "@attackgraph/shared";
 import { assertTaskCapacity } from "./admission.js";
 import { TaskEventStore } from "./event-store.js";
-import { NoteDiscussionService } from "./note-discussion.js";
+import { type NoteDiscussantFactory, NoteDiscussionService } from "./note-discussion.js";
 import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
 import { SseHub } from "./sse.js";
 import {
@@ -76,8 +75,8 @@ export interface TaskServiceOptions {
   executor?: TaskExecutor;
   /** Global cross-task vulnerability index; optional in focused unit tests. */
   vulnIndex?: VulnIndex;
-  /** Model-backed read-only discussion for operator annotations. */
-  noteDiscussantFactory?: (task: TaskRecord) => NoteDiscussant;
+  /** User-proxy communication agent for operator annotations. */
+  noteDiscussantFactory?: NoteDiscussantFactory;
 }
 
 interface TaskRuntime {

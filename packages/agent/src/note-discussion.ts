@@ -4,6 +4,11 @@ import {
   type NoteDiscussionMessage,
 } from "@attackgraph/shared";
 import { Agent, type Model, type ModelProvider, Runner } from "@openai/agents";
+import {
+  AgentMessageBus,
+  type CommunicationPeer,
+  createCommunicationTool,
+} from "./communication.js";
 import { type ModelProviderEnv, resolveModel } from "./model.js";
 
 /**
@@ -234,19 +239,28 @@ export function buildNoteDiscussionContext(
   };
 }
 
-/** Instructions for the read-only discussion model call (no tools attached). */
-export function buildNoteDiscussionInstructions(
+/** Instructions for the user communication proxy (only `communicate` attached). */
+export function buildUserProxyInstructions(
   context: NoteDiscussionContext,
+  target: CommunicationPeer,
   language?: string,
 ): string {
-  return `你是 AttackGraph 的只读分析助手。操作者为当前攻击图画布新增了一条注释，你需要说明它带来的推理变化。
+  return `你是 AttackGraph 的用户通信代理。操作者为当前攻击图画布新增了一条注释；你负责解释它，并在需要时把信息转交给对应的任务 agent。
 
 ## 硬性约束
-- 你只能阅读下面冻结的图上下文，不能执行任何动作，也没有任何工具。
+- 你只有一个工具 communicate，不执行任务，不调用 Docker/沙箱/文件或任何动作工具。
+- 你不能新增、修改或删除图节点与边；画布写入只能由任务 agent 完成。
+- 由你转交的 communication 节点没有回执，只标明来源注释；不要要求目标 agent 创建回执。
 - 不要声称已经执行、验证或完成了任何操作；不要虚构命令输出、证据或漏洞。
-- 不要要求写入画布、新增/修改节点或边；本次回答不改变画布进展。
-- 上下文没有提供的信息不要臆造；不确定时明确说明。
+- 不要臆造冻结上下文之外的信息；不确定时明确说明。
 - 回答简洁、可核对，使用${language ?? "跟随用户当前使用的语言"}。
+
+## 对应 agent
+- 名称：${target.name}
+- chain：${target.chain}
+- 注释引用：${context.noteId}
+
+如果注释包含需要任务 agent 处理的方向、指令或问题，调用 communicate 并把注释要点与上下文转交。纯问答不要调用工具。转交后告知操作者“已转交给 ${target.name}”。
 
 ## 冻结的图上下文（不会随画布后续变化刷新）
 ${context.text}
@@ -254,7 +268,7 @@ ${context.text}
 ## 回答结构
 1. 我如何理解这条注释；
 2. 它对当前判断、优先级或假设的影响；
-3. 接下来值得关注/验证的方向（只描述，不执行）；
+3. 是否需要转交；若已转交，说明转交内容；
 4. 不确定点，或需要操作者补充的信息。
 
 后续追问沿用同一冻结上下文；如果问题与图无关，直接回答并说明依据。`;
@@ -266,14 +280,29 @@ export interface NoteDiscussantRequest {
   signal: AbortSignal;
 }
 
-/** Narrow port so the server can inject fake models in tests. */
-export interface NoteDiscussant {
-  discuss(request: NoteDiscussantRequest): Promise<string>;
+export interface NoteDiscussantResult {
+  message: string;
+  forwarded: boolean;
+  /** Chains that received a user-proxy message during this turn. */
+  targets: string[];
 }
 
-export interface ModelNoteDiscussantOptions {
+/** Narrow port so the server can inject fake models in tests. */
+export interface NoteDiscussant {
+  discuss(request: NoteDiscussantRequest): Promise<string | NoteDiscussantResult>;
+}
+
+export interface UserProxyDiscussantOptions {
   env?: ModelProviderEnv;
   tracingDisabled?: boolean;
+}
+
+export interface UserProxyWiring {
+  target: CommunicationPeer;
+  /** Durable mailbox shared with the task runtime. */
+  messageBusPath: string;
+  /** `chain/noteId`, attached to every forwarded message. */
+  noteRef: string;
 }
 
 function formatDiscussionInput(messages: readonly NoteDiscussionMessage[]): string {
@@ -299,14 +328,30 @@ function normalizeOutput(value: unknown): string {
 }
 
 /**
- * Build a tool-free discussant over the same provider/model stack as the task
- * agent. Provider resolution is lazy so a missing API key only fails on use.
+ * Build the persistent user-proxy discussant. It shares the task model but its
+ * only capability is `communicate`; forwarding is written to the durable
+ * mailbox, never to the graph.
  */
-export function createModelNoteDiscussant(
+export function createUserProxyDiscussant(
   modelRef: string,
-  options: ModelNoteDiscussantOptions = {},
+  wiring: UserProxyWiring,
+  options: UserProxyDiscussantOptions = {},
 ): NoteDiscussant {
   let resolved: Promise<{ model: Model; provider: ModelProvider; runner: Runner }> | undefined;
+  const bus = new AgentMessageBus({ path: wiring.messageBusPath });
+  let forwarded = 0;
+  const targets = new Set<string>();
+
+  const communication = createCommunicationTool({
+    bus,
+    sender: { id: "user-proxy", name: "用户通信代理", chain: "", role: "user-proxy" },
+    fixedTarget: wiring.target,
+    defaultRefs: [wiring.noteRef],
+    onSent: (message) => {
+      forwarded += 1;
+      targets.add(message.to.chain);
+    },
+  });
 
   const resolve = (): Promise<{ model: Model; provider: ModelProvider; runner: Runner }> => {
     resolved ??= resolveModel(modelRef, options.env ?? process.env).then(({ model, bundle }) => ({
@@ -323,12 +368,29 @@ export function createModelNoteDiscussant(
   return {
     async discuss({ instructions, messages, signal }) {
       const { model, runner } = await resolve();
-      const agent = new Agent({ name: "note-discussion", instructions, model });
+      forwarded = 0;
+      targets.clear();
+      const agent = new Agent({
+        name: "user-proxy",
+        instructions,
+        model,
+        tools: [communication],
+      });
       const result = await runner.run(agent, formatDiscussionInput(messages), {
-        maxTurns: 1,
+        maxTurns: 4,
         signal,
       });
-      return normalizeOutput(result.finalOutput);
+      const message = normalizeOutput(result.finalOutput).trim();
+      return {
+        message:
+          message.length > 0
+            ? message
+            : forwarded > 0
+              ? `已转交给 ${wiring.target.name}。`
+              : "没有可转交的新信息。",
+        forwarded: forwarded > 0,
+        targets: [...targets],
+      };
     },
   };
 }

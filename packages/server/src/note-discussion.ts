@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import {
+  AGENT_MESSAGE_LOG,
   buildNoteDiscussionContext,
-  buildNoteDiscussionInstructions,
-  createModelNoteDiscussant,
+  buildUserProxyInstructions,
+  createUserProxyDiscussant,
   NOTE_DISCUSSION_OPENING_PROMPT,
   type NoteDiscussant,
+  type NoteDiscussantResult,
+  type UserProxyWiring,
 } from "@attackgraph/agent";
 import {
   AttackgraphError,
@@ -20,9 +24,12 @@ import {
 
 /** Sessions are ephemeral: memory only, never written to the event log. */
 
-/** Default runtime wiring: one lazy, tool-free discussant per task model. */
-export function createModelNoteDiscussantFactory(): (task: TaskRecord) => NoteDiscussant {
-  return (task) => createModelNoteDiscussant(task.model);
+/** Factory receives the wiring needed to forward to the corresponding agent. */
+export type NoteDiscussantFactory = (task: TaskRecord, wiring: UserProxyWiring) => NoteDiscussant;
+
+/** Default runtime wiring: one user-proxy discussant bound to the task model. */
+export function createModelNoteDiscussantFactory(): NoteDiscussantFactory {
+  return (task, wiring) => createUserProxyDiscussant(task.model, wiring);
 }
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
@@ -35,6 +42,7 @@ interface DiscussionSession {
   chain: string;
   noteId: string;
   instructions: string;
+  discussant: NoteDiscussant;
   history: NoteDiscussionMessage[];
   busy: boolean;
   controller: AbortController | undefined;
@@ -42,8 +50,8 @@ interface DiscussionSession {
 }
 
 export interface NoteDiscussionServiceOptions {
-  /** Built per task so each session uses the task's configured model. */
-  discussantFactory: (task: TaskRecord) => NoteDiscussant;
+  /** Built per session so each proxy keeps its identity across turns. */
+  discussantFactory: NoteDiscussantFactory;
   taskFor: (taskId: string) => TaskRecord;
   projectionFor: (taskId: string, chain: string) => Promise<GraphProjection>;
   now?: () => number;
@@ -106,6 +114,16 @@ export class NoteDiscussionService {
     const task = this.options.taskFor(taskId);
     const projection = await this.options.projectionFor(taskId, chain);
     const context = buildNoteDiscussionContext(projection, input.noteId);
+    const rootChain = task.chains[0] ?? chain;
+    const target =
+      chain === rootChain
+        ? { id: "root", name: "root", chain: rootChain }
+        : { id: chain, name: chain, chain };
+    const wiring: UserProxyWiring = {
+      target,
+      messageBusPath: join(task.runDir, AGENT_MESSAGE_LOG),
+      noteRef: `${chain}/${context.noteId}`,
+    };
 
     this.sweepExpired();
     this.evictForTask(taskId);
@@ -115,7 +133,8 @@ export class NoteDiscussionService {
       taskId,
       chain,
       noteId: input.noteId,
-      instructions: buildNoteDiscussionInstructions(context),
+      instructions: buildUserProxyInstructions(context, target),
+      discussant: this.options.discussantFactory(task, wiring),
       history: [{ role: "user", content: NOTE_DISCUSSION_OPENING_PROMPT }],
       busy: false,
       controller: undefined,
@@ -124,8 +143,12 @@ export class NoteDiscussionService {
     this.sessions.set(session.id, session);
 
     try {
-      const message = await this.generate(session, this.options.discussantFactory(task), signal);
-      return { sessionId: session.id, message };
+      const result = await this.generate(session, signal);
+      return {
+        sessionId: session.id,
+        message: result.message,
+        ...(result.forwarded ? { forwarded: true } : {}),
+      };
     } catch (error) {
       this.sessions.delete(session.id);
       throw error;
@@ -155,9 +178,11 @@ export class NoteDiscussionService {
 
     session.history.push({ role: "user", content: input.content });
     try {
-      const task = this.options.taskFor(taskId);
-      const message = await this.generate(session, this.options.discussantFactory(task), signal);
-      return { message };
+      const result = await this.generate(session, signal);
+      return {
+        message: result.message,
+        ...(result.forwarded ? { forwarded: true } : {}),
+      };
     } catch (error) {
       // Keep the transcript retryable: drop the failed user turn.
       const index = session.history.findLastIndex(
@@ -237,21 +262,21 @@ export class NoteDiscussionService {
 
   private async generate(
     session: DiscussionSession,
-    discussant: NoteDiscussant,
     externalSignal: AbortSignal,
-  ): Promise<string> {
+  ): Promise<NoteDiscussantResult> {
     session.busy = true;
     session.controller = new AbortController();
     const signal = AbortSignal.any([externalSignal, session.controller.signal]);
     try {
       if (signal.aborted) throw abortError();
-      const message = (
-        await discussant.discuss({
-          instructions: session.instructions,
-          messages: [...session.history],
-          signal,
-        })
-      ).trim();
+      const raw = await session.discussant.discuss({
+        instructions: session.instructions,
+        messages: [...session.history],
+        signal,
+      });
+      const result: NoteDiscussantResult =
+        typeof raw === "string" ? { message: raw, forwarded: false, targets: [] } : raw;
+      const message = result.message.trim();
       if (message.length === 0) {
         throw new AttackgraphError("AGENT_ERROR", "模型未返回讨论内容", {
           session: session.id,
@@ -259,7 +284,7 @@ export class NoteDiscussionService {
       }
       session.history.push({ role: "assistant", content: message });
       session.updatedAt = this.now();
-      return message;
+      return { ...result, message };
     } finally {
       session.busy = false;
       session.controller = undefined;

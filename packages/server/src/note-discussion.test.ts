@@ -1,4 +1,4 @@
-import type { NoteDiscussant, NoteDiscussantRequest } from "@attackgraph/agent";
+import type { NoteDiscussant, NoteDiscussantRequest, UserProxyWiring } from "@attackgraph/agent";
 import type { GraphNode, GraphProjection, TaskRecord } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
 import { NoteDiscussionService } from "./note-discussion.js";
@@ -219,6 +219,43 @@ describe("NoteDiscussionService", () => {
 
     const owned = await service.start("task-1", "root", { noteId: "U1" }, signal);
     expect(() => service.delete("other-task", "root", owned.sessionId)).toThrow(/不属于该画布/);
+    service.close();
+  });
+
+  it("wires the proxy to the root chain and surfaces forwarding", async () => {
+    let wiring: UserProxyWiring | undefined;
+    const discussant: NoteDiscussant = {
+      async discuss(request: NoteDiscussantRequest) {
+        expect(request.instructions).toContain("关注 JWT 处理");
+        return { message: "已转交给 root。", forwarded: true, targets: ["root"] };
+      },
+    };
+    const service = new NoteDiscussionService({
+      discussantFactory: (_task, value) => {
+        wiring = value;
+        return discussant;
+      },
+      taskFor: () => task,
+      projectionFor: async () => projection(),
+    });
+
+    const started = await service.start("task-1", "root", { noteId: "U1" }, signal);
+    expect(started.forwarded).toBe(true);
+    expect(wiring).toMatchObject({
+      target: { id: "root", chain: "root" },
+      noteRef: "root/U1",
+    });
+    expect(wiring?.messageBusPath.endsWith("agent-messages.jsonl")).toBe(true);
+    expect(wiring?.messageBusPath.startsWith(task.runDir)).toBe(true);
+
+    const replied = await service.reply(
+      "task-1",
+      "root",
+      started.sessionId,
+      { content: "继续" },
+      signal,
+    );
+    expect(replied.forwarded).toBe(true);
     service.close();
   });
 

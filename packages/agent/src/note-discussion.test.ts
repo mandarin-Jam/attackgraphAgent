@@ -1,6 +1,6 @@
 import type { GraphEdge, GraphNode, GraphProjection } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
-import { buildNoteDiscussionContext, buildNoteDiscussionInstructions } from "./note-discussion.js";
+import { buildNoteDiscussionContext, buildUserProxyInstructions } from "./note-discussion.js";
 
 function node(overrides: Partial<GraphNode> & Pick<GraphNode, "id">): GraphNode {
   return {
@@ -139,19 +139,25 @@ describe("buildNoteDiscussionContext", () => {
   });
 });
 
-describe("buildNoteDiscussionInstructions", () => {
-  it("states the read-only constraints and embeds the frozen context", () => {
+describe("buildUserProxyInstructions", () => {
+  it("limits the proxy to communication and embeds the frozen context", () => {
     const context = buildNoteDiscussionContext(
       projection([upstream, anchor, note], [edge("N1", "N2")]),
       "U1",
     );
-    const instructions = buildNoteDiscussionInstructions(context);
+    const instructions = buildUserProxyInstructions(context, {
+      id: "root",
+      name: "root",
+      chain: "root",
+    });
 
-    expect(instructions).toContain("只读分析助手");
-    expect(instructions).toContain("冻结的图上下文");
-    expect(instructions).toContain("不要要求写入画布");
+    expect(instructions).toContain("用户通信代理");
+    expect(instructions).toContain("只有一个工具 communicate");
+    expect(instructions).toContain("不能新增、修改或删除图节点");
+    expect(instructions).toContain("没有回执");
     expect(instructions).toContain("不要声称已经执行");
+    expect(instructions).toContain("冻结的图上下文");
     expect(instructions).toContain("先检查 /rest/user/login 的 JWT 处理");
-    expect(instructions).toContain("接下来值得关注/验证的方向");
+    expect(instructions).toContain("chain：root");
   });
 });
