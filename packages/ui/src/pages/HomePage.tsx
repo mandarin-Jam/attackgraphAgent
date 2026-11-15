@@ -10,7 +10,7 @@ import { PocDocumentModal } from "../components/PocDocumentModal.js";
 import { SEVERITY_LABELS, SEVERITY_ORDER } from "../components/ReportPanel.js";
 import { TaskConsole, type TaskConsoleApi } from "./TaskConsole.js";
 
-/** Home workspace: task creation, cross-task vulnerabilities, tasks. */
+/** Home workspace: task creation, local vulnerabilities, tasks. */
 
 export interface HomePageApi extends TaskConsoleApi {
   createTask(config: TaskConfigFile): Promise<TaskRecord>;
@@ -18,10 +18,11 @@ export interface HomePageApi extends TaskConsoleApi {
     q?: string;
     severity?: string;
     runDir?: string;
+    scope?: "current" | "all";
     limit?: number;
     offset?: number;
   }): Promise<VulnListResult>;
-  vulnerabilityStats(): Promise<VulnStats>;
+  vulnerabilityStats(scope?: "current" | "all"): Promise<VulnStats>;
 }
 
 type HomeView = "tasks" | "vulnerabilities";
@@ -224,13 +225,14 @@ export function HomePage({
     setVulnLoading(true);
     void Promise.all([
       client.listVulnerabilities({
+        scope: "current",
         ...(severityFilter === "all" ? {} : { severity: severityFilter }),
         ...(taskFilter === "all" ? {} : { runDir: taskFilter }),
         ...(vulnQuery === "" ? {} : { q: vulnQuery }),
         limit: VULN_PAGE_SIZE,
         offset: vulnPage * VULN_PAGE_SIZE,
       }),
-      client.vulnerabilityStats(),
+      client.vulnerabilityStats("current"),
     ])
       .then(([list, stats]) => {
         if (!active) return;
@@ -510,7 +512,7 @@ export function HomePage({
             <div>
               <h3 id="vuln-board-title">漏洞管理</h3>
               <p className="section-hint">
-                汇总所有工作目录中已索引的漏洞；点击漏洞标题打开 PoC 文档。
+                仅显示当前工作目录中已索引的漏洞；点击漏洞标题打开 PoC 文档。
               </p>
             </div>
             <div className="heading-meta">
@@ -627,9 +629,7 @@ export function HomePage({
                         </td>
                         <td>
                           {localTask === undefined ? (
-                            <span title="该任务不在当前工作目录，仅展示已索引的漏洞">
-                              {entry.taskName}
-                            </span>
+                            <span>{entry.taskName}</span>
                           ) : (
                             <button
                               type="button"

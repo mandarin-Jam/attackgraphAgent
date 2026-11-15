@@ -56,6 +56,9 @@ function deriveNoteTitle(lines: readonly string[]): string {
   return first === undefined ? NOTE_FALLBACK_TITLE : first;
 }
 
+/** "current" = tasks under this backend's runs root; "all" = global index. */
+export type VulnScope = "current" | "all";
+
 export interface TaskServiceOptions {
   runsRoot: string;
   now?: () => Date;
@@ -278,10 +281,13 @@ export class TaskService {
     this.executions.delete(id);
   }
 
-  /** Cross-task vulnerability search over the global index. */
-  listVulnerabilities(query: VulnQuery = {}): VulnListResult {
+  /**
+   * Vulnerability search over the global index. `scope: "current"` limits
+   * results to tasks in this backend's working directory.
+   */
+  listVulnerabilities(query: VulnQuery = {}, scope: VulnScope = "all"): VulnListResult {
     if (this.vulnIndex === undefined) return { total: 0, items: [] };
-    return this.vulnIndex.list(query);
+    return this.vulnIndex.list(scope === "current" ? { ...query, runsRoot: this.runsRoot } : query);
   }
 
   getVulnerability(uid: string): IndexedVulnerability {
@@ -292,7 +298,7 @@ export class TaskService {
     return item;
   }
 
-  vulnerabilityStats(): VulnStats {
+  vulnerabilityStats(scope: VulnScope = "all"): VulnStats {
     if (this.vulnIndex === undefined) {
       return {
         total: 0,
@@ -300,7 +306,7 @@ export class TaskService {
         tasks: [],
       };
     }
-    return this.vulnIndex.stats();
+    return this.vulnIndex.stats(scope === "current" ? this.runsRoot : undefined);
   }
 
   /** True while an executor loop is attached to the task. */

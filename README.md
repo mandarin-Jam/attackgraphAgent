@@ -233,8 +233,8 @@ AttackGraph 是本地应用，浏览器是它的客户端；后端仅监听 loop
 | `PUT`    | `/api/tasks/:id/chains/:chain/nodes/:nodeId/position` | 保存节点拖拽位置             |
 | `GET`    | `/api/tasks/:id/artifacts`                            | 产出物索引                   |
 | `GET`    | `/api/tasks/:id/reports`                              | 任务总结与漏洞列表           |
-| `GET`    | `/api/vulnerabilities`                                | 全局漏洞检索（跨任务/工作目录） |
-| `GET`    | `/api/vulnerabilities/stats`                          | 全局漏洞统计                 |
+| `GET`    | `/api/vulnerabilities`                                | 漏洞检索（`scope=current` 仅当前工作目录，缺省为全局） |
+| `GET`    | `/api/vulnerabilities/stats`                          | 漏洞统计（同样支持 `scope`）  |
 | `GET`    | `/api/vulnerabilities/:uid`                           | 全局漏洞详情                 |
 
 用户注释节点由操作者创建，统一使用独立的 `note` 类型：在画布中右键任意节点即可新增，创建时绑定被右键的节点（`anchor`），注释卡片落在绑定节点右侧并以实线相连，可拖拽调整位置。注释没有标题、状态和引用，创建时在卡片内编辑内容并显式保存，保存后内容不可再修改；保存后该注释及其绑定节点会在下一轮模型调用时注入当前画布的推理上下文，绑定节点已归档时整条注释跳过。Agent 既不能创建 `note` 或 `U*` 编号，也不能修改这些节点。注释参与自动布局：绑定关系会作为布局边参与 ELK 分层，新注释自动落在绑定节点右侧，避免与已有节点重叠。节点拖拽位置持久化在 `layout/<chain>.user.json`，并在布局响应中覆盖 ELK 坐标，重新布局不会丢失。

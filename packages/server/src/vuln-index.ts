@@ -414,13 +414,19 @@ export class VulnIndex {
     return row === undefined ? undefined : this.toIndexed(row);
   }
 
-  stats(): VulnStats {
+  stats(runsRoot?: string): VulnStats {
     const bySeverity = Object.fromEntries(
       SEVERITY_ORDER.map((severity) => [severity, 0]),
     ) as Record<Severity, number>;
+    const root = runsRoot === undefined ? undefined : resolve(runsRoot);
     const counts = this.db
-      .prepare("SELECT severity, COUNT(*) AS count FROM vulnerabilities GROUP BY severity")
-      .all() as Array<{ severity: string; count: number }>;
+      .prepare(
+        `SELECT severity, COUNT(*) AS count
+           FROM vulnerabilities
+           ${root === undefined ? "" : "WHERE runs_root = ?"}
+          GROUP BY severity`,
+      )
+      .all(...(root === undefined ? [] : [root])) as Array<{ severity: string; count: number }>;
     let total = 0;
     for (const row of counts) {
       total += row.count;
@@ -435,10 +441,11 @@ export class VulnIndex {
                 COUNT(v.uid) AS vulnerability_count
            FROM indexed_tasks t
            JOIN vulnerabilities v ON v.run_dir = t.run_dir
+          ${root === undefined ? "" : "WHERE t.runs_root = ?"}
           GROUP BY t.run_dir
           ORDER BY t.created_at DESC, t.run_dir ASC`,
       )
-      .all() as Array<{
+      .all(...(root === undefined ? [] : [root])) as Array<{
       task_id: string;
       task_name: string;
       targets_json: string;

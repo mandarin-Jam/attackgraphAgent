@@ -145,7 +145,10 @@ describe("HomePage", () => {
     fireEvent.click(screen.getByRole("tab", { name: "漏洞管理" }));
     expect(await screen.findByText("SQL 注入")).toBeTruthy();
     expect(await screen.findByText("弱口令")).toBeTruthy();
-    expect(api.listVulnerabilities).toHaveBeenCalled();
+    expect(api.listVulnerabilities).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: "current" }),
+    );
+    expect(api.vulnerabilityStats).toHaveBeenCalledWith("current");
 
     fireEvent.change(screen.getByLabelText("严重度"), { target: { value: "high" } });
     await waitFor(() => expect(screen.queryByText("弱口令")).toBeNull());

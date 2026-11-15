@@ -7,7 +7,7 @@ import {
   TaskConfigFileSchema,
 } from "@attackgraph/shared";
 import type { SseHub, SseSink } from "./sse.js";
-import type { TaskService } from "./task-service.js";
+import type { TaskService, VulnScope } from "./task-service.js";
 
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_PORT = 8787;
@@ -102,6 +102,12 @@ function parseRevision(value: string | null): number | undefined {
   return Number(value);
 }
 
+function parseVulnScope(value: string | null): VulnScope {
+  if (value === null || value === "" || value === "all") return "all";
+  if (value === "current") return "current";
+  throw new AttackgraphError("VALIDATION_ERROR", "scope must be current or all", { value });
+}
+
 function parseOptionalInt(value: string | null, name: string): number | undefined {
   if (value === null || value === "") return undefined;
   if (!/^\d+$/.test(value)) {
@@ -182,23 +188,27 @@ async function route(
       const runsRoot = url.searchParams.get("runsRoot") ?? undefined;
       const limit = parseOptionalInt(url.searchParams.get("limit"), "limit");
       const offset = parseOptionalInt(url.searchParams.get("offset"), "offset");
+      const scope = parseVulnScope(url.searchParams.get("scope"));
       sendJson(
         res,
         200,
-        service.listVulnerabilities({
-          ...(q === undefined ? {} : { q }),
-          ...(severity === undefined ? {} : { severity: severity.data }),
-          ...(taskId === undefined ? {} : { taskId }),
-          ...(runDir === undefined ? {} : { runDir }),
-          ...(runsRoot === undefined ? {} : { runsRoot }),
-          ...(limit === undefined ? {} : { limit }),
-          ...(offset === undefined ? {} : { offset }),
-        }),
+        service.listVulnerabilities(
+          {
+            ...(q === undefined ? {} : { q }),
+            ...(severity === undefined ? {} : { severity: severity.data }),
+            ...(taskId === undefined ? {} : { taskId }),
+            ...(runDir === undefined ? {} : { runDir }),
+            ...(runsRoot === undefined ? {} : { runsRoot }),
+            ...(limit === undefined ? {} : { limit }),
+            ...(offset === undefined ? {} : { offset }),
+          },
+          scope,
+        ),
       );
       return;
     }
     if (parts.length === 3 && parts[2] === "stats") {
-      sendJson(res, 200, service.vulnerabilityStats());
+      sendJson(res, 200, service.vulnerabilityStats(parseVulnScope(url.searchParams.get("scope"))));
       return;
     }
     if (parts.length === 3 && parts[2] !== undefined) {

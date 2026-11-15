@@ -208,8 +208,8 @@ runs/<task-id>/
 | GET    | `/api/tasks/:id/artifacts`              | 产出物索引                         |
 | GET    | `/api/tasks/:id/reports`                | 任务总结 + 漏洞列表                |
 | GET    | `/api/tasks/:id/stream`                 | SSE：任务状态/图 revision/产出物   |
-| GET    | `/api/vulnerabilities`                  | 全局漏洞检索（q/severity/taskId/runDir/limit/offset） |
-| GET    | `/api/vulnerabilities/stats`            | 全局漏洞统计与任务归属             |
+| GET    | `/api/vulnerabilities`                  | 漏洞检索（q/severity/taskId/runDir/scope/limit/offset；scope=current 仅限当前工作目录） |
+| GET    | `/api/vulnerabilities/stats`            | 漏洞统计与任务归属（scope=current 仅限当前工作目录） |
 | GET    | `/api/vulnerabilities/:uid`             | 单条全局漏洞详情                   |
 
 ### 3.2 SSE 事件

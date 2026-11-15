@@ -137,6 +137,11 @@ describe("VulnIndex", () => {
     expect(stats.total).toBe(3);
     expect(stats.bySeverity).toMatchObject({ critical: 1, high: 1, medium: 1, low: 0, info: 0 });
     expect(stats.tasks.map((task) => task.vulnerabilityCount).sort()).toEqual([1, 2]);
+
+    expect(index.list({ runsRoot }).total).toBe(3);
+    expect(index.list({ runsRoot: join(dir, "other-runs") }).total).toBe(0);
+    expect(index.stats(runsRoot).total).toBe(3);
+    expect(index.stats(join(dir, "other-runs"))).toMatchObject({ total: 0, tasks: [] });
   });
 
   it("replaces stale reports and removes deleted run directories", async () => {

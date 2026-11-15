@@ -83,6 +83,8 @@ export interface VulnQuery {
   severity?: string;
   taskId?: string;
   runDir?: string;
+  /** `current` limits results to tasks in the backend's working directory. */
+  scope?: "current" | "all";
   limit?: number;
   offset?: number;
 }
@@ -172,14 +174,15 @@ export class AttackgraphApiClient {
     if (query.severity !== undefined) params.set("severity", query.severity);
     if (query.taskId !== undefined) params.set("taskId", query.taskId);
     if (query.runDir !== undefined) params.set("runDir", query.runDir);
+    if (query.scope !== undefined) params.set("scope", query.scope);
     if (query.limit !== undefined) params.set("limit", String(query.limit));
     if (query.offset !== undefined) params.set("offset", String(query.offset));
     const suffix = params.size === 0 ? "" : `?${params.toString()}`;
     return this.request<VulnListResult>(`/api/vulnerabilities${suffix}`);
   }
 
-  vulnerabilityStats(): Promise<VulnStats> {
-    return this.request<VulnStats>("/api/vulnerabilities/stats");
+  vulnerabilityStats(scope: "current" | "all" = "all"): Promise<VulnStats> {
+    return this.request<VulnStats>(`/api/vulnerabilities/stats?scope=${scope}`);
   }
 
   pauseTask(taskId: string): Promise<TaskRecord> {
