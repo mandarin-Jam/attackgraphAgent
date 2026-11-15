@@ -6,9 +6,11 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import type { NoteDiscussionApi } from "../api/client.js";
 import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
 import type { CanvasApi, CanvasNodeApi } from "../canvas/CanvasPane.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
@@ -22,7 +24,7 @@ const CanvasPane = lazy(() =>
   import("../canvas/CanvasPane.js").then((module) => ({ default: module.CanvasPane })),
 );
 
-export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
+export interface TaskDetailApi extends CanvasApi, ReportPanelApi, Partial<NoteDiscussionApi> {
   chains(taskId: string): Promise<ChainSummary[]>;
   taskStreamUrl?(taskId: string): string;
   createUserNode?(
@@ -296,6 +298,18 @@ export function TaskDetail({
     [client, task.id],
   );
 
+  const discussionApi = useMemo<NoteDiscussionApi | undefined>(() => {
+    const start = client.startNoteDiscussion;
+    const reply = client.replyNoteDiscussion;
+    const end = client.endNoteDiscussion;
+    if (start === undefined || reply === undefined || end === undefined) return undefined;
+    return {
+      startNoteDiscussion: start.bind(client),
+      replyNoteDiscussion: reply.bind(client),
+      endNoteDiscussion: end.bind(client),
+    };
+  }, [client]);
+
   const activeSummary = chains.find((chain) => chain.chain === activeChain) ?? null;
   const streamLabel = STREAM_LABELS[streamState];
 
@@ -424,6 +438,7 @@ export function TaskDetail({
                   revision={activeSummary.revision}
                   client={client}
                   nodeApi={nodeApiFor(activeSummary.chain)}
+                  discussionApi={discussionApi}
                   onOpenRef={openRef}
                   highlightNodeId={highlight[activeSummary.chain]}
                 />

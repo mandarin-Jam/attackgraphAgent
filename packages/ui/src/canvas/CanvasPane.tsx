@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { NoteDiscussionApi } from "../api/client.js";
 import { BindingEdge } from "./BindingEdge.js";
 import { GraphNodeView } from "./GraphNode.js";
 import {
@@ -37,6 +38,7 @@ import {
   filtersActive,
   NODE_TYPE_LABELS,
 } from "./model.js";
+import { NoteDiscussionModal } from "./NoteDiscussionModal.js";
 import { NoteModal } from "./NoteModal.js";
 import { RoutedEdge } from "./RoutedEdge.js";
 import type { RefSource } from "./refs.js";
@@ -64,6 +66,8 @@ export interface CanvasPaneProps {
   revision: number;
   client: CanvasApi;
   nodeApi?: CanvasNodeApi;
+  /** Auto-opened after a note is saved; omitting it keeps the canvas read-only. */
+  discussionApi?: NoteDiscussionApi;
   onOpenRef?: (ref: string, source: RefSource) => void;
   highlightNodeId?: string;
 }
@@ -123,6 +127,7 @@ export function CanvasPane({
   revision,
   client,
   nodeApi,
+  discussionApi,
   onOpenRef,
   highlightNodeId,
 }: CanvasPaneProps) {
@@ -134,6 +139,10 @@ export function CanvasPane({
   const [annotation, setAnnotation] = useState<AnnotationTarget | null>(null);
   const [annotationError, setAnnotationError] = useState<string | null>(null);
   const [annotationSaving, setAnnotationSaving] = useState(false);
+  const [discussion, setDiscussion] = useState<{
+    noteId: string;
+    noteLines: string[];
+  } | null>(null);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [liveMessage, setLiveMessage] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -243,16 +252,20 @@ export function CanvasPane({
       // places the note in a deterministic slot around its anchor.
       void nodeApi
         .create({ anchor: annotation.anchorId, lines })
-        .then(() => {
+        .then(({ node }) => {
           setAnnotation(null);
           updateNotesVisible(true);
           setLiveMessage("用户注释已保存，已加入自动布局。");
           setReloadKey((value) => value + 1);
+          // The popup is read-only: it never writes back to the canvas.
+          if (discussionApi !== undefined) {
+            setDiscussion({ noteId: node.id, noteLines: [...node.lines] });
+          }
         })
         .catch((reason: unknown) => setAnnotationError(messageOf(reason)))
         .finally(() => setAnnotationSaving(false));
     },
-    [annotation, annotationSaving, nodeApi, updateNotesVisible],
+    [annotation, annotationSaving, discussionApi, nodeApi, updateNotesVisible],
   );
 
   const openCreate = useCallback(
@@ -603,6 +616,17 @@ export function CanvasPane({
           error={annotationError}
           onSave={saveAnnotation}
           onCancel={closeAnnotation}
+        />
+      )}
+
+      {discussion !== null && discussionApi !== undefined && (
+        <NoteDiscussionModal
+          taskId={taskId}
+          chain={chain}
+          noteId={discussion.noteId}
+          noteLines={discussion.noteLines}
+          api={discussionApi}
+          onClose={() => setDiscussion(null)}
         />
       )}
     </div>

@@ -1728,6 +1728,95 @@ button:disabled {
   width: min(560px, 100%);
 }
 
+/* ----------------------------- note discussion --------------------------- */
+
+.note-discussion-modal {
+  width: min(640px, 100%);
+}
+
+.note-discussion-note {
+  margin-bottom: 12px;
+  border-left: 3px solid var(--accent, var(--line-strong));
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  background: var(--surface-2);
+}
+
+.note-discussion-note p {
+  margin: 0 0 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.note-discussion-note p:last-child {
+  margin-bottom: 0;
+}
+
+.note-discussion-messages {
+  display: flex;
+  max-height: min(46dvh, 420px);
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.note-discussion-message {
+  max-width: 95%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  background: var(--surface-2);
+}
+
+.note-discussion-message.is-user {
+  align-self: flex-end;
+  max-width: 85%;
+  background: transparent;
+}
+
+.note-discussion-message > header {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.note-discussion-message > p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.note-discussion-message .markdown-body {
+  font-size: 13px;
+}
+
+.note-discussion-pending {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.note-discussion-compose {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.note-discussion-compose .field {
+  margin-bottom: 0;
+}
+
+.note-discussion-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
 .flow-handle-hidden {
   opacity: 0;
   pointer-events: none;

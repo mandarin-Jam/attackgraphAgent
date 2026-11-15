@@ -4,6 +4,8 @@ import type { Vulnerability } from "@attackgraph/reports";
 import type {
   GraphNode,
   GraphProjection,
+  NoteDiscussionReplyResult,
+  NoteDiscussionStartResult,
   TaskConfigFile,
   TaskRecord,
   UserNodeAddInput,
@@ -99,6 +101,24 @@ export interface UserNodePositionResult {
   chain: string;
   node: string;
   position: { x: number; y: number };
+}
+
+/** Read-only, ephemeral annotation discussion (never writes the graph). */
+export interface NoteDiscussionApi {
+  startNoteDiscussion(
+    taskId: string,
+    chain: string,
+    noteId: string,
+    signal: AbortSignal,
+  ): Promise<NoteDiscussionStartResult>;
+  replyNoteDiscussion(
+    taskId: string,
+    chain: string,
+    sessionId: string,
+    content: string,
+    signal: AbortSignal,
+  ): Promise<NoteDiscussionReplyResult>;
+  endNoteDiscussion(taskId: string, chain: string, sessionId: string): Promise<void>;
 }
 
 export interface ApiClientOptions {
@@ -232,6 +252,49 @@ export class AttackgraphApiClient {
       `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/nodes/${encodeURIComponent(nodeId)}/position`,
       { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(position) },
     );
+  }
+
+  startNoteDiscussion(
+    taskId: string,
+    chain: string,
+    noteId: string,
+    signal: AbortSignal,
+  ): Promise<NoteDiscussionStartResult> {
+    return this.request(this.noteDiscussionPath(taskId, chain), {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ noteId }),
+      signal,
+    });
+  }
+
+  replyNoteDiscussion(
+    taskId: string,
+    chain: string,
+    sessionId: string,
+    content: string,
+    signal: AbortSignal,
+  ): Promise<NoteDiscussionReplyResult> {
+    return this.request(
+      `${this.noteDiscussionPath(taskId, chain)}/${encodeURIComponent(sessionId)}/messages`,
+      {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ content }),
+        signal,
+      },
+    );
+  }
+
+  endNoteDiscussion(taskId: string, chain: string, sessionId: string): Promise<void> {
+    return this.request(
+      `${this.noteDiscussionPath(taskId, chain)}/${encodeURIComponent(sessionId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  private noteDiscussionPath(taskId: string, chain: string): string {
+    return `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/note-discussions`;
   }
 
   /** `<img>`-friendly SVG revision URL; the service rejects stale revisions. */
