@@ -7,6 +7,7 @@ export * from "./http-tools.js";
 export * from "./model.js";
 export * from "./multi-agent.js";
 export * from "./network-tools.js";
+export * from "./note-discussion.js";
 export * from "./process-tools.js";
 export * from "./prompts.js";
 export * from "./report-tools.js";
