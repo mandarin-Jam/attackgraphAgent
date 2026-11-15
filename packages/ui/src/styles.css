@@ -1108,6 +1108,27 @@ button:disabled {
   margin: 0;
 }
 
+/* Non-modal panels: no backdrop, draggable by the header, canvas stays usable. */
+.floating-dialog {
+  position: fixed;
+  z-index: 100;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+}
+
+.floating-dialog > .modal-header {
+  cursor: grab;
+  touch-action: none;
+}
+
+.floating-dialog.is-dragging {
+  user-select: none;
+}
+
+.floating-dialog.is-dragging > .modal-header {
+  cursor: grabbing;
+}
+
 .icon-button {
   display: grid;
   width: 30px;

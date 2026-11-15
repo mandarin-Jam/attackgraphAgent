@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import type { NoteDiscussionApi } from "../api/client.js";
+import { FloatingDialog } from "../components/FloatingDialog.js";
 import { Markdown } from "../components/Markdown.js";
 
 /**
@@ -163,101 +164,94 @@ export function NoteDiscussionModal({
   };
 
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal note-discussion-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
-        <header className="modal-header">
-          <div>
-            <h3 id={titleId}>Agent 对注释的响应</h3>
-            <p className="section-hint">
-              注释 <span className="mono">{noteId}</span> · 只读对话，不会写入画布
-            </p>
-          </div>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="关闭 Agent 响应"
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </header>
-
-        {noteLines.length > 0 && (
-          <section className="note-discussion-note" aria-label="当前注释">
-            {noteLines.map((line) => (
-              <p key={line}>{line}</p>
-            ))}
-          </section>
-        )}
-
-        <div
-          className="note-discussion-messages"
-          ref={listRef}
-          role="log"
-          aria-live="polite"
-          aria-relevant="additions"
-        >
-          {messages.map((message) => (
-            <article key={message.key} className={`note-discussion-message is-${message.role}`}>
-              <header>{message.role === "assistant" ? "Agent" : "你"}</header>
-              {message.role === "assistant" ? (
-                <Markdown>{message.content}</Markdown>
-              ) : (
-                <p>{message.content}</p>
-              )}
-            </article>
-          ))}
-          {pending !== null && (
-            <p className="note-discussion-pending" role="status">
-              {pending === "opening" ? "Agent 正在阅读注释与图上下文…" : "Agent 正在思考…"}
-            </p>
-          )}
+    <FloatingDialog titleId={titleId} className="note-discussion-modal">
+      <header className="modal-header">
+        <div>
+          <h3 id={titleId}>Agent 对注释的响应</h3>
+          <p className="section-hint">
+            注释 <span className="mono">{noteId}</span> · 只读对话，不会写入画布
+          </p>
         </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="关闭 Agent 响应"
+          onClick={onClose}
+        >
+          ×
+        </button>
+      </header>
 
-        {error !== null && (
-          <div className="alert alert-error" role="alert">
-            <span>{error}</span>
-            {sessionId === null && pending === null && (
-              <button type="button" className="button button-small" onClick={start}>
-                重试
-              </button>
+      {noteLines.length > 0 && (
+        <section className="note-discussion-note" aria-label="当前注释">
+          {noteLines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </section>
+      )}
+
+      <div
+        className="note-discussion-messages"
+        ref={listRef}
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+      >
+        {messages.map((message) => (
+          <article key={message.key} className={`note-discussion-message is-${message.role}`}>
+            <header>{message.role === "assistant" ? "Agent" : "你"}</header>
+            {message.role === "assistant" ? (
+              <Markdown>{message.content}</Markdown>
+            ) : (
+              <p>{message.content}</p>
             )}
-          </div>
-        )}
-
-        {sessionId !== null && (
-          <div className="note-discussion-compose">
-            <label className="field">
-              <span>继续追问</span>
-              <textarea
-                ref={inputRef}
-                name="note-discussion-input"
-                rows={3}
-                value={draft}
-                disabled={pending !== null}
-                placeholder="基于这条注释继续提问（Enter 发送，Shift+Enter 换行）"
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={onInputKeyDown}
-              />
-            </label>
-            <div className="note-discussion-actions">
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={pending !== null || draft.trim() === ""}
-                onClick={send}
-              >
-                发送
-              </button>
-            </div>
-          </div>
+          </article>
+        ))}
+        {pending !== null && (
+          <p className="note-discussion-pending" role="status">
+            {pending === "opening" ? "Agent 正在阅读注释与图上下文…" : "Agent 正在思考…"}
+          </p>
         )}
       </div>
-    </div>
+
+      {error !== null && (
+        <div className="alert alert-error" role="alert">
+          <span>{error}</span>
+          {sessionId === null && pending === null && (
+            <button type="button" className="button button-small" onClick={start}>
+              重试
+            </button>
+          )}
+        </div>
+      )}
+
+      {sessionId !== null && (
+        <div className="note-discussion-compose">
+          <label className="field">
+            <span>继续追问</span>
+            <textarea
+              ref={inputRef}
+              name="note-discussion-input"
+              rows={3}
+              value={draft}
+              disabled={pending !== null}
+              placeholder="基于这条注释继续提问（Enter 发送，Shift+Enter 换行）"
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onInputKeyDown}
+            />
+          </label>
+          <div className="note-discussion-actions">
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={pending !== null || draft.trim() === ""}
+              onClick={send}
+            >
+              发送
+            </button>
+          </div>
+        </div>
+      )}
+    </FloatingDialog>
   );
 }
