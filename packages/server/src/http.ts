@@ -98,6 +98,17 @@ function parseRevision(value: string | null): number | undefined {
   return parseOptionalInt(value, "rev");
 }
 
+/** Cancel long-running work when the browser closes/reloads the request. */
+function abortSignalFor(req: IncomingMessage, res: ServerResponse): AbortSignal {
+  const controller = new AbortController();
+  const abort = (): void => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.once("close", abort);
+  req.once("aborted", abort);
+  return controller.signal;
+}
+
 function parseVulnScope(value: string | null): VulnScope {
   if (value === null || value === "" || value === "all") return "all";
   if (value === "current") return "current";
@@ -302,6 +313,63 @@ async function route(
   }
 
   if (
+    parts.length === 6 &&
+    parts[3] === "chains" &&
+    parts[5] === "note-discussions" &&
+    method === "POST"
+  ) {
+    const chain = parts[4];
+    if (chain === undefined) {
+      throw new AttackgraphError("NOT_FOUND", "route not found", { path: url.pathname });
+    }
+    const signal = abortSignalFor(req, res);
+    sendJson(
+      res,
+      201,
+      await service.startNoteDiscussion(taskId, chain, await readJsonBody(req), signal),
+    );
+    return;
+  }
+
+  if (
+    parts.length === 8 &&
+    parts[3] === "chains" &&
+    parts[5] === "note-discussions" &&
+    parts[7] === "messages" &&
+    method === "POST"
+  ) {
+    const chain = parts[4];
+    const sessionId = parts[6];
+    if (chain === undefined || sessionId === undefined) {
+      throw new AttackgraphError("NOT_FOUND", "route not found", { path: url.pathname });
+    }
+    const signal = abortSignalFor(req, res);
+    sendJson(
+      res,
+      200,
+      await service.replyNoteDiscussion(taskId, chain, sessionId, await readJsonBody(req), signal),
+    );
+    return;
+  }
+
+  if (
+    parts.length === 7 &&
+    parts[3] === "chains" &&
+    parts[5] === "note-discussions" &&
+    method === "DELETE"
+  ) {
+    const chain = parts[4];
+    const sessionId = parts[6];
+    if (chain === undefined || sessionId === undefined) {
+      throw new AttackgraphError("NOT_FOUND", "route not found", { path: url.pathname });
+    }
+    service.endNoteDiscussion(taskId, chain, sessionId);
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  if (
     parts.length === 8 &&
     parts[3] === "chains" &&
     parts[5] === "nodes" &&
@@ -356,6 +424,7 @@ async function route(
 export function createHttpServer(service: TaskService, hub: SseHub = service.hub): Server {
   return createServer((req, res) => {
     void route(req, res, service, hub).catch((error: unknown) => {
+      if (res.writableEnded || res.destroyed) return;
       if (res.headersSent) {
         res.end();
         return;

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { NoteDiscussant } from "@attackgraph/agent";
 import { type ChainSummary, nextUserNodeId, summarizeChains } from "@attackgraph/core";
 import {
   applyPositionOverrides,
@@ -19,6 +20,10 @@ import {
   type GlobalLimits,
   type GraphNode,
   type GraphProjection,
+  NoteDiscussionMessageInputSchema,
+  type NoteDiscussionReplyResult,
+  NoteDiscussionStartInputSchema,
+  type NoteDiscussionStartResult,
   type TaskConfigFile,
   TaskConfigFileSchema,
   type TaskRecord,
@@ -29,6 +34,7 @@ import {
 } from "@attackgraph/shared";
 import { assertTaskCapacity } from "./admission.js";
 import { TaskEventStore } from "./event-store.js";
+import { NoteDiscussionService } from "./note-discussion.js";
 import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
 import { SseHub } from "./sse.js";
 import {
@@ -70,6 +76,8 @@ export interface TaskServiceOptions {
   executor?: TaskExecutor;
   /** Global cross-task vulnerability index; optional in focused unit tests. */
   vulnIndex?: VulnIndex;
+  /** Model-backed read-only discussion for operator annotations. */
+  noteDiscussantFactory?: (task: TaskRecord) => NoteDiscussant;
 }
 
 interface TaskRuntime {
@@ -139,6 +147,7 @@ export class TaskService {
   private readonly specs = new Map<string, TaskSpec>();
   private readonly limits: GlobalLimits | undefined;
   private readonly executor: TaskExecutor | undefined;
+  private readonly noteDiscussions: NoteDiscussionService | undefined;
   private initialized = false;
   private shuttingDown = false;
 
@@ -153,6 +162,14 @@ export class TaskService {
     this.hub = options.hub ?? new SseHub();
     this.limits = options.limits;
     this.executor = options.executor;
+    this.noteDiscussions =
+      options.noteDiscussantFactory === undefined
+        ? undefined
+        : new NoteDiscussionService({
+            discussantFactory: options.noteDiscussantFactory,
+            taskFor: (taskId) => this.getTask(taskId),
+            projectionFor: (taskId, chain) => this.projectionFor(taskId, chain),
+          });
   }
 
   /**
@@ -188,6 +205,7 @@ export class TaskService {
     this.executions.clear();
 
     for (const record of this.registry.list()) {
+      this.noteDiscussions?.clearTask(record.id);
       if (record.status !== "running") continue;
       await this.registry.transition(record.id, "paused", { pauseReason: "restart" });
     }
@@ -273,6 +291,7 @@ export class TaskService {
       execution.control.cancel("delete");
       await execution.settled;
     }
+    this.noteDiscussions?.clearTask(id);
     const record = await this.registry.delete(id);
     this.vulnIndex?.deleteRunDir(record.runDir);
     this.runtimes.delete(id);
@@ -438,8 +457,57 @@ export class TaskService {
   }
 
   async graph(id: string, chain: string): Promise<GraphProjection> {
+    return this.projectionFor(id, chain);
+  }
+
+  private async projectionFor(id: string, chain: string): Promise<GraphProjection> {
     await this.assertChain(id, chain);
     return (await this.runtimeFor(this.getTask(id))).events.projectionOf(chain);
+  }
+
+  /** Start a read-only discussion for one operator annotation (`U*`). */
+  async startNoteDiscussion(
+    id: string,
+    chain: string,
+    input: unknown,
+    signal: AbortSignal,
+  ): Promise<NoteDiscussionStartResult> {
+    const parsed = NoteDiscussionStartInputSchema.safeParse(input);
+    if (!parsed.success) {
+      throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error), {
+        issues: parsed.error.issues,
+      });
+    }
+    return this.requireNoteDiscussions().start(id, chain, parsed.data, signal);
+  }
+
+  /** Continue an existing note discussion; the session owns its frozen context. */
+  async replyNoteDiscussion(
+    id: string,
+    chain: string,
+    sessionId: string,
+    input: unknown,
+    signal: AbortSignal,
+  ): Promise<NoteDiscussionReplyResult> {
+    const parsed = NoteDiscussionMessageInputSchema.safeParse(input);
+    if (!parsed.success) {
+      throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error), {
+        issues: parsed.error.issues,
+      });
+    }
+    return this.requireNoteDiscussions().reply(id, chain, sessionId, parsed.data, signal);
+  }
+
+  /** Close a discussion session; called when the popup closes. */
+  endNoteDiscussion(id: string, chain: string, sessionId: string): void {
+    this.noteDiscussions?.delete(id, chain, sessionId);
+  }
+
+  private requireNoteDiscussions(): NoteDiscussionService {
+    if (this.noteDiscussions === undefined) {
+      throw new AttackgraphError("AGENT_ERROR", "未配置模型，无法生成注释讨论");
+    }
+    return this.noteDiscussions;
   }
 
   /** Create an operator annotation node (`U*`); the Agent never authors these. */

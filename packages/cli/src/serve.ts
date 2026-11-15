@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import {
   AgentTaskExecutor,
+  createModelNoteDiscussantFactory,
   defaultVulnDbPath,
   type StartedHttpServer,
   startHttpServer,
@@ -51,7 +52,12 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
     runsRoot: options.runsDir,
     limits: global.limits,
     vulnIndex,
-    ...(executor === undefined ? {} : { executor }),
+    ...(executor === undefined
+      ? {}
+      : {
+          executor,
+          noteDiscussantFactory: createModelNoteDiscussantFactory(),
+        }),
   });
   try {
     await service.init();
