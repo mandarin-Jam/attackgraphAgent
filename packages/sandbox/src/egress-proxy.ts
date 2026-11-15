@@ -72,18 +72,15 @@ function authorizationFor(token: string): string {
   return `Basic ${Buffer.from(`${SOCKS_USERNAME}:${token}`, "utf8").toString("base64")}`;
 }
 
-function isAuthorized(request: IncomingMessage, expected: string): boolean {
-  const value = request.headers["proxy-authorization"];
-  if (typeof value !== "string") return false;
-  const actual = Buffer.from(value, "utf8");
-  const wanted = Buffer.from(expected, "utf8");
-  return actual.length === wanted.length && timingSafeEqual(actual, wanted);
-}
-
 function secretEquals(actual: string, expected: string): boolean {
   const left = Buffer.from(actual, "utf8");
   const right = Buffer.from(expected, "utf8");
   return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function isAuthorized(request: IncomingMessage, expected: string): boolean {
+  const value = request.headers["proxy-authorization"];
+  return typeof value === "string" && secretEquals(value, expected);
 }
 
 function formatHost(host: string): string {

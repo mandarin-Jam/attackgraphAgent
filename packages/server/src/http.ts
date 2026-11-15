@@ -6,7 +6,7 @@ import {
   isAttackgraphError,
   TaskConfigFileSchema,
 } from "@attackgraph/shared";
-import type { SseHub, SseSink } from "./sse.js";
+import { SSE_HEARTBEAT_MS, type SseHub, type SseSink } from "./sse.js";
 import type { TaskService, VulnScope } from "./task-service.js";
 
 export const DEFAULT_HOST = "127.0.0.1";
@@ -95,11 +95,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
 }
 
 function parseRevision(value: string | null): number | undefined {
-  if (value === null || value === "") return undefined;
-  if (!/^\d+$/.test(value)) {
-    throw new AttackgraphError("VALIDATION_ERROR", "rev must be a non-negative integer", { value });
-  }
-  return Number(value);
+  return parseOptionalInt(value, "rev");
 }
 
 function parseVulnScope(value: string | null): VulnScope {
@@ -143,7 +139,7 @@ function openSse(
   };
 
   const unsubscribe = hub.subscribe(taskId, sink);
-  const heartbeat = setInterval(() => hub.heartbeat(taskId), 15_000);
+  const heartbeat = setInterval(() => hub.heartbeat(taskId), SSE_HEARTBEAT_MS);
   heartbeat.unref?.();
 
   const cleanup = (): void => {

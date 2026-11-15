@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { defaultVulnDbPath, readTaskRecord, VulnIndex } from "@attackgraph/server";
 import { DEFAULT_SERVER_URL } from "./client.js";
 import { defaultGlobalConfigPath } from "./config.js";
-import { defaultServeIo, runServe, type ServeIo } from "./serve.js";
+import { defaultServeIo, resolveRunsDir, runServe, type ServeIo } from "./serve.js";
 import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
 
 export const HELP = `AttackGraph CLI
@@ -129,10 +129,7 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
       return await runServe(
         {
           port: parsePort(parsed.values.get("port")),
-          runsDir: resolve(
-            cwd,
-            parsed.values.get("runs-dir") ?? process.env.ATTACKGRAPH_RUNS_DIR ?? "runs",
-          ),
+          runsDir: resolveRunsDir(cwd, parsed.values.get("runs-dir")),
           globalConfigPath:
             parsed.values.get("config") === undefined
               ? defaultGlobalConfigPath()
@@ -155,10 +152,7 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
       if (parsed.positionals.length > 0) {
         throw new UsageError(`index scan 不接受位置参数: ${parsed.positionals.join(" ")}`);
       }
-      const runsDir = resolve(
-        cwd,
-        parsed.values.get("runs-dir") ?? process.env.ATTACKGRAPH_RUNS_DIR ?? "runs",
-      );
+      const runsDir = resolveRunsDir(cwd, parsed.values.get("runs-dir"));
       const dbPath =
         parsed.values.get("db") === undefined
           ? defaultVulnDbPath()

@@ -69,9 +69,9 @@ import {
 } from "@attackgraph/sandbox";
 import {
   AttackgraphError,
-  type Budget,
+  DEFAULT_BUDGET,
+  DEFAULT_CONCURRENCY,
   type GlobalLimits,
-  type GraphProjection,
   type TaskRecord,
   type TaskSpec,
 } from "@attackgraph/shared";
@@ -94,9 +94,6 @@ import {
  * four report artifacts at terminal states, and exposes cooperative pause and
  * cancel. Model access stays behind `runnerFactory`, so tests need no network.
  */
-
-export const DEFAULT_BUDGET: Budget = { max_usd: 20, max_turns: 200 };
-const DEFAULT_MAX_AGENTS = 4;
 
 export interface AgentTaskExecutorOptions {
   /** Optional model provider override; otherwise built from `task.model`. */
@@ -163,10 +160,6 @@ function taskPromptOptions(
       network: shell !== undefined,
     },
   };
-}
-
-function projectFor(store: { projection: () => GraphProjection }): () => GraphProjection {
-  return () => store.projection();
 }
 
 async function loadReportBook(runDir: string): Promise<ReportBook> {
@@ -853,7 +846,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       coordinator = new MultiAgentCoordinator({
         parentStore: rootStore,
         executor: this.withAgentQuota(subagents, task.id, spec),
-        maxAgents: spec?.concurrency?.max_agents ?? DEFAULT_MAX_AGENTS,
+        maxAgents: spec?.concurrency?.max_agents ?? DEFAULT_CONCURRENCY.max_agents,
         signal: control.signal,
         now,
       });
@@ -885,7 +878,7 @@ export class AgentTaskExecutor implements TaskExecutor {
           ? buildTaskResumePrompt(taskPromptOptions(task, shell, spec?.description))
           : buildTaskStartPrompt(taskPromptOptions(task, shell, spec?.description)),
       control,
-      projection: projectFor(rootStore),
+      projection: () => rootStore.projection(),
     });
 
     const result = this.execute(request, loop, reports, shell, http, now);
@@ -949,7 +942,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     return {
       run: async (context) => {
         const lease = quota.acquireAgent(taskId, context.id, {
-          taskMaxAgents: spec?.concurrency?.max_agents ?? DEFAULT_MAX_AGENTS,
+          taskMaxAgents: spec?.concurrency?.max_agents ?? DEFAULT_CONCURRENCY.max_agents,
         });
         try {
           return await inner.run(context);

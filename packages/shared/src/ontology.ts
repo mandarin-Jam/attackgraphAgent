@@ -12,8 +12,6 @@ export const AGENT_NODE_TYPES = [
   "communication",
 ] as const;
 
-export type AgentNodeType = (typeof AGENT_NODE_TYPES)[number];
-
 /** All node types; `note` is reserved for operator annotations. */
 export const NODE_TYPES = [...AGENT_NODE_TYPES, "note"] as const;
 
@@ -33,8 +31,6 @@ export type NodeStatus = (typeof NODE_STATUSES)[number];
 
 /** Edge line styles (DESIGN §4.4). */
 export const EDGE_STYLES = ["", "dashed"] as const;
-
-export type EdgeStyle = (typeof EDGE_STYLES)[number];
 
 export const AgentNodeTypeSchema = z.enum(AGENT_NODE_TYPES);
 export const NodeTypeSchema = z.enum(NODE_TYPES);

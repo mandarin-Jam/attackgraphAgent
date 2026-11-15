@@ -18,8 +18,6 @@ export const RefSchema = z
 
 export const RefsSchema = z.array(RefSchema).max(MAX_REFS);
 
-export type Ref = z.infer<typeof RefSchema>;
-
 /** True when `ref` names a specific node (`chain/node`) rather than a whole chain. */
 export function refTargetsNode(ref: string): boolean {
   return ref.includes("/");

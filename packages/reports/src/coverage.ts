@@ -9,7 +9,6 @@ import { type TaskRunPaths, taskRunPaths, writeTextAtomic } from "./artifacts.js
 
 export const COVERAGE_STATUSES = ["tested", "partial", "not_tested", "not_applicable"] as const;
 export const CoverageStatusSchema = z.enum(COVERAGE_STATUSES);
-export type CoverageStatus = z.infer<typeof CoverageStatusSchema>;
 
 export const CoverageEntrySchema = z.strictObject({
   surface: z

@@ -1,4 +1,4 @@
-import { AttackgraphError, ChainNameSchema } from "@attackgraph/shared";
+import { AttackgraphError, ChainNameSchema, DEFAULT_CONCURRENCY } from "@attackgraph/shared";
 import { type FunctionTool, type ToolInputParameters, tool } from "@openai/agents";
 import { z } from "zod";
 import { GraphToolService, type GraphToolStore } from "./graph-tools.js";
@@ -70,7 +70,9 @@ function slug(value: string): string {
   return cleaned.length === 0 ? "agent" : cleaned.toLowerCase();
 }
 
-function nodeStatusFor(status: SubAgentStatus): "success" | "fail" | "partial" | "abandoned" {
+function nodeStatusFor(
+  status: Exclude<SubAgentStatus, "running">,
+): "success" | "fail" | "partial" | "abandoned" {
   switch (status) {
     case "completed":
       return "success";
@@ -80,8 +82,6 @@ function nodeStatusFor(status: SubAgentStatus): "success" | "fail" | "partial" |
       return "partial";
     case "cancelled":
       return "abandoned";
-    case "running":
-      return "partial";
   }
 }
 
@@ -104,7 +104,7 @@ export class MultiAgentCoordinator {
   constructor(options: MultiAgentCoordinatorOptions) {
     this.parentStore = options.parentStore;
     this.executor = options.executor;
-    this.maxAgents = options.maxAgents ?? 4;
+    this.maxAgents = options.maxAgents ?? DEFAULT_CONCURRENCY.max_agents;
     this.signal = options.signal;
     this.now = options.now ?? (() => new Date());
     this.links = new GraphToolService(options.parentStore);

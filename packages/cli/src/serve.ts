@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
   AgentTaskExecutor,
   defaultVulnDbPath,
@@ -169,8 +169,4 @@ export async function runServe(
   await running.close();
   io.out("AttackGraph 已停止。");
   return 0;
-}
-
-export function defaultRunsDir(cwd: string = process.cwd()): string {
-  return join(cwd, "runs");
 }

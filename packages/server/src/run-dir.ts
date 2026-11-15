@@ -4,7 +4,6 @@ import {
   readTaskRecord as readPersistedTask,
   TASK_RUN_DIRS,
   TASK_RUN_FILES,
-  taskRunPaths,
   writeTaskRecord as writePersistedTask,
   writeTextAtomic,
 } from "@attackgraph/reports";
@@ -39,5 +38,3 @@ export async function createRunDirectory(runsRoot: string, record: TaskRecord): 
 
 export const writeTaskRecord = writePersistedTask;
 export const readTaskRecord = readPersistedTask;
-
-export { taskRunPaths };

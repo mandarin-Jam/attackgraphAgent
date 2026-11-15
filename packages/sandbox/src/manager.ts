@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
-import { AttackgraphError, type SandboxResources } from "@attackgraph/shared";
+import { AttackgraphError } from "@attackgraph/shared";
 import type Dockerode from "dockerode";
 import {
   type DockerPort,
@@ -522,11 +522,6 @@ export class SandboxManager {
       if (timer !== undefined) clearTimeout(timer);
     }
   }
-}
-
-/** Default resource spec coming from `task.sandbox.resources`. */
-export function resourcesFromConfig(resources: SandboxResources | undefined): ResourceSpec {
-  return resources === undefined ? {} : { cpu: resources.cpu, memory: resources.memory };
 }
 
 /** `dockerode` option type re-export to keep docker creation in one place. */

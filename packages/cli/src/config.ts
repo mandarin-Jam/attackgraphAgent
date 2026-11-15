@@ -3,9 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   type Budget,
-  BudgetSchema,
   type Concurrency,
-  ConcurrencySchema,
   DEFAULT_BUDGET,
   DEFAULT_CONCURRENCY,
   DEFAULT_GLOBAL_CONFIG,
@@ -19,7 +17,6 @@ import {
   TaskConfigFileSchema,
   type TaskMode,
   type TaskSpec,
-  TaskSpecSchema,
 } from "@attackgraph/shared";
 import { parse as parseYaml } from "yaml";
 
@@ -211,16 +208,4 @@ export function finalizeTaskConfig(spec: TaskSpec, profile?: string): TaskConfig
 
 export function resolveConfigPath(cwd: string, requested?: string): string {
   return resolve(cwd, requested ?? DEFAULT_TASK_CONFIG_FILENAME);
-}
-
-export function validateBudget(value: Budget): Budget {
-  return BudgetSchema.parse(value);
-}
-
-export function validateConcurrency(value: Concurrency): Concurrency {
-  return ConcurrencySchema.parse(value);
-}
-
-export function validateTaskSpec(value: TaskSpec): TaskSpec {
-  return TaskSpecSchema.parse(value);
 }

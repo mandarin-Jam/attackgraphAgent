@@ -53,16 +53,6 @@ export const GraphEdgeSchema = z.strictObject({
 
 export type GraphEdge = z.infer<typeof GraphEdgeSchema>;
 
-/** Chain metadata (DESIGN §4.2). */
-export const ChainMetadataSchema = z.strictObject({
-  chain: ChainNameSchema,
-  title: z.string().max(MAX_TITLE_LENGTH),
-  agent: z.string().max(200),
-  revision: z.number().int().min(0),
-});
-
-export type ChainMetadata = z.infer<typeof ChainMetadataSchema>;
-
 /** Full projection of one task canvas (DESIGN §7.1). */
 export const GraphProjectionSchema = z.strictObject({
   chain: ChainNameSchema,
@@ -116,22 +106,16 @@ export const NodeAddSchema = z
   .strictObject(nodeAddShape(AgentNodeTypeSchema))
   .superRefine(refineNodeAdd);
 
-export type NodeAdd = z.infer<typeof NodeAddSchema>;
-
 /** Stored `node.add` payload; replay accepts every node type including `note`. */
 export const StoredNodeAddSchema = z
   .strictObject(nodeAddShape(NodeTypeSchema))
   .superRefine(refineNodeAdd);
-
-export type StoredNodeAdd = z.infer<typeof StoredNodeAddSchema>;
 
 /** Operator annotations always become `note` nodes bound to one existing node. */
 export const UserNodeAddSchema = z.strictObject({
   anchor: NodeIdSchema,
   lines: LinesSchema.default([]),
 });
-
-export type UserNodeAdd = z.infer<typeof UserNodeAddSchema>;
 
 export type UserNodeAddInput = z.input<typeof UserNodeAddSchema>;
 
@@ -171,8 +155,6 @@ export const NodeUpdateSchema = z
     }
   });
 
-export type NodeUpdate = z.infer<typeof NodeUpdateSchema>;
-
 /** `edge.add` payload (DESIGN §6.2). */
 export const EdgeAddSchema = z.strictObject({
   from: NodeIdSchema,
@@ -181,5 +163,3 @@ export const EdgeAddSchema = z.strictObject({
   label: z.string().max(256).default(""),
   style: EdgeStyleSchema.default(""),
 });
-
-export type EdgeAdd = z.infer<typeof EdgeAddSchema>;

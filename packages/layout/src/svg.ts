@@ -12,8 +12,6 @@ import {
 import { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "./theme.js";
 import type { LayoutNodeBox, LayoutPoint, LayoutResult } from "./types.js";
 
-export { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "./theme.js";
-
 const BACKGROUND = "#0a0b0f";
 const NODE_FILL = "#10141c";
 const NODE_HEADER_FILL = "#161b24";

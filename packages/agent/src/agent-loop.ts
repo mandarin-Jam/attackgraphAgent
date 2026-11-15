@@ -199,15 +199,16 @@ export class SingleAgentLoop {
   }
 
   snapshot(): AgentLoopSnapshot {
+    const budget = this.budget.snapshot();
     const usage: TokenUsage = {
-      inputTokens: this.budget.snapshot().inputTokens,
-      outputTokens: this.budget.snapshot().outputTokens,
+      inputTokens: budget.inputTokens,
+      outputTokens: budget.outputTokens,
     };
     return {
       status: this.status,
-      turns: this.budget.snapshot().turns,
+      turns: budget.turns,
       usage,
-      budget: this.budget.snapshot(),
+      budget,
       statePresent: this.serializedState !== undefined,
       ...(this.output === undefined ? {} : { output: this.output }),
       ...(this.error === undefined ? {} : { error: this.error }),

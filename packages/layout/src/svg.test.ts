@@ -1,7 +1,8 @@
 import type { GraphEdge, GraphNode, GraphProjection } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
 import { layoutGraph } from "./layout.js";
-import { escapeXml, renderSvg, STATUS_COLORS, TYPE_ICONS } from "./svg.js";
+import { escapeXml, renderSvg } from "./svg.js";
+import { STATUS_COLORS, TYPE_ICONS } from "./theme.js";
 
 function node(id: string, overrides: Partial<GraphNode> = {}): GraphNode {
   return {
