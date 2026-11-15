@@ -77,9 +77,13 @@ ${entries.join("\n")}
 
 function subagentSkillSection(skill: AgentSkill | undefined): string {
   if (skill === undefined) return "";
+  const recommended =
+    skill.tools === undefined || skill.tools.length === 0
+      ? ""
+      : `\n推荐工具（语义建议，不限制其他可用工具）：${skill.tools.join("、")}`;
   return `
 ## 技能：${skill.name}
-${skill.body}
+${skill.body}${recommended}
 `;
 }
 

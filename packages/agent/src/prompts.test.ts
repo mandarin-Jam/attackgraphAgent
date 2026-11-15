@@ -91,6 +91,7 @@ describe("buildSystemPrompt", () => {
     });
     expect(subagent).toContain("## 技能：web-recon");
     expect(subagent).toContain("先读取首页。");
+    expect(subagent).toContain("推荐工具（语义建议，不限制其他可用工具）：http_request");
     expect(subagent).toContain("没有 create_agent");
     expect(subagent).not.toContain("可用技能（只能通过 create_agent 装配）");
   });

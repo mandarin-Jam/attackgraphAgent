@@ -57,11 +57,9 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
       role: "subagent",
     });
     try {
-      const allowed = context.skill?.tools;
-      const actionTools =
-        allowed === undefined
-          ? (this.options.extraTools ?? [])
-          : (this.options.extraTools ?? []).filter((entry) => allowed.includes(entry.name));
+      // Skill tool lists are semantic guidance only: sandbox tools are not
+      // filtered in code, so a subagent can always use the runtime's full set.
+      const actionTools = this.options.extraTools ?? [];
       const communication =
         this.options.bus === undefined || this.options.presence === undefined
           ? undefined

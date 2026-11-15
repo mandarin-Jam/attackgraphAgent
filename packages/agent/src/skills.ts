@@ -28,7 +28,7 @@ export interface SkillSummary {
 export interface AgentSkill extends SkillSummary {
   /** Full prompt section injected into the spawned subagent. */
   body: string;
-  /** Optional allowlist for action tools; omitted means inherit all. */
+  /** Recommended action tools; advisory only, never a runtime allowlist. */
   tools?: readonly string[];
 }
 
