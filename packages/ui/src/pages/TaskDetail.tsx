@@ -410,17 +410,6 @@ export function TaskDetail({
               role="tabpanel"
               aria-labelledby={tabId(activeSummary.chain)}
             >
-              <header className="canvas-pane-header">
-                <div className="canvas-pane-meta">
-                  <span className="mono" translate="no">
-                    {activeSummary.chain}
-                  </span>
-                  <span>rev {activeSummary.revision}</span>
-                  <span>{activeSummary.nodeCount} 节点</span>
-                  <span>{activeSummary.edgeCount} 边</span>
-                  <span>{activeSummary.summaryCount} 个总结</span>
-                </div>
-              </header>
               <Suspense
                 fallback={
                   <p className="empty-hint canvas-message" role="status">
