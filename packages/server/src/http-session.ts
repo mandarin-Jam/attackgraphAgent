@@ -1,20 +1,17 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { HttpToolPort, HttpToolRequest, HttpToolResponse } from "@attackgraph/agent";
-import { type AuditWriter, ScopeGuard, TargetScope } from "@attackgraph/sandbox";
 import { AttackgraphError } from "@attackgraph/shared";
 
 /**
  * SVC-6: task-scoped HTTP session used by the agent's `http_request` tool.
- * It owns cookie state, redirect validation, response bounds, and an
+ * It owns cookie state, redirect handling, response bounds, and an
  * append-only request history under the task run directory.
  */
 
 export interface TaskHttpSessionOptions {
   taskId: string;
-  targets: readonly string[];
   runDir?: string;
-  audit?: AuditWriter;
   /** Network I/O always runs behind this transport (the sandbox in production). */
   transport: HttpTransport;
   now?: () => Date;
@@ -195,7 +192,6 @@ export class CookieJar {
 }
 
 export class TaskHttpSession implements HttpToolPort {
-  private readonly guard: ScopeGuard;
   private readonly cookieJar = new CookieJar();
   private readonly transport: HttpTransport;
   private readonly now: () => Date;
@@ -203,7 +199,6 @@ export class TaskHttpSession implements HttpToolPort {
   private historyQueue: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: TaskHttpSessionOptions) {
-    this.guard = new ScopeGuard(new TargetScope(options.targets), options.audit, options.now);
     this.transport = options.transport;
     this.now = options.now ?? (() => new Date());
     this.maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
@@ -231,12 +226,6 @@ export class TaskHttpSession implements HttpToolPort {
     const followRedirects = input.followRedirects !== false;
 
     for (let redirects = 0; ; redirects += 1) {
-      await this.guard.check(current.toString(), {
-        taskId: this.options.taskId,
-        action: redirects === 0 ? "http.request" : "http.redirect",
-        detail: { method: currentMethod },
-      });
-
       const outgoing: Record<string, string> = { ...headers };
       const jarCookie = this.cookieJar.header(current);
       const explicitCookie = Object.entries(outgoing).find(

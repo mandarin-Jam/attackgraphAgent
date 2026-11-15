@@ -13,7 +13,6 @@ const taskConfig = {
     concurrency: { max_agents: 4, max_sandboxes: 2 },
     sandbox: {
       image: "attackgraph/pentest:latest",
-      resources: { cpu: "2", memory: "4g" },
       extra_hosts: ["host.docker.internal:host-gateway"],
       env: { CTF_BASE_URL: "http://host.docker.internal:8080" },
     },
@@ -25,6 +24,21 @@ describe("task config file", () => {
     const parsed = TaskConfigFileSchema.parse(taskConfig);
     expect(parsed.profile).toBe("web-external");
     expect(parsed.task.mode).toBe("single");
+  });
+
+  it("rejects the removed sandbox.resources field", () => {
+    const result = TaskConfigFileSchema.safeParse({
+      ...taskConfig,
+      task: {
+        ...taskConfig.task,
+        sandbox: {
+          image: "attackgraph/pentest:latest",
+          resources: { cpu: "2", memory: "4g" },
+        },
+      },
+    });
+
+    expect(result.success).toBe(false);
   });
 
   it("rejects inline profiles", () => {

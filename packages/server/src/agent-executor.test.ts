@@ -142,17 +142,18 @@ class FakeWorkspaceDocker implements DockerPort {
   readonly container = new FakeWorkspaceContainer();
   readonly createCalls: Array<Parameters<DockerPort["createContainer"]>[0]> = [];
   readonly networks: string[] = [];
+  readonly networkOptions: Array<Parameters<NonNullable<DockerPort["createNetwork"]>>[0]> = [];
 
   async createNetwork(
     options: Parameters<NonNullable<DockerPort["createNetwork"]>>[0],
   ): Promise<Awaited<ReturnType<NonNullable<DockerPort["createNetwork"]>>>> {
     this.networks.push(options.Name ?? "network");
+    this.networkOptions.push(options);
     return {
       id: "network-1",
       inspect: async () => ({
         Id: "network-1",
         Name: options.Name ?? "network",
-        IPAM: { Config: [{ Gateway: "127.0.0.1" }] },
       }),
       remove: async () => undefined,
     };
@@ -401,12 +402,12 @@ describe("SVC-3 Agent runtime wiring", () => {
       ],
       NetworkMode: docker.networks[0],
     });
-    expect(docker.createCalls[0]?.Env?.some((entry) => entry.startsWith("HTTPS_PROXY="))).toBe(
-      true,
-    );
+    expect(docker.networkOptions.at(-1)?.Internal).toBe(false);
     expect(
-      docker.createCalls[0]?.Env?.some((entry) => entry.startsWith("ALL_PROXY=socks5h://")),
-    ).toBe(true);
+      (docker.createCalls[0]?.Env ?? []).some((entry) =>
+        /^(?:https?_proxy|all_proxy|socks5_proxy)=/i.test(entry),
+      ),
+    ).toBe(false);
     expect(docker.container.execCalls[0]?.WorkingDir).toBe("/workspace");
   });
 

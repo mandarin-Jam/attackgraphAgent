@@ -3,7 +3,7 @@ import { z } from "zod";
 
 /**
  * AGT-3: command execution tool. The runtime stays decoupled from Docker: the
- * server injects a port that resolves scope, audit, and the sandbox container.
+ * server injects a port that resolves the sandbox container.
  */
 
 export interface ShellToolResult {

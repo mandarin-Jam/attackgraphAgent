@@ -151,7 +151,6 @@ task:
   concurrency: { max_agents: 4, max_sandboxes: 2 }
   sandbox:
     image: "attackgraph/pentest:latest"
-    resources: { cpu: "2", memory: "4g" }
 ```
 
 ```yaml
@@ -191,26 +190,26 @@ runs/<task-id>/
 
 ### 3.1 本地 HTTP API（仅 loopback）
 
-| Method | Path                                    | 用途                               |
-| ------ | --------------------------------------- | ---------------------------------- |
-| GET    | `/api/health`                           | 服务健康                           |
-| POST   | `/api/tasks`                            | 创建任务（CLI/UI 用；body 为配置） |
-| GET    | `/api/tasks`                            | 任务列表                           |
-| GET    | `/api/tasks/:id`                        | 任务详情                           |
-| POST   | `/api/tasks/:id/pause`                  | 暂停（`pause_reason=user`）        |
-| POST   | `/api/tasks/:id/resume`                 | 恢复                               |
-| POST   | `/api/tasks/:id/cancel`                 | 取消                               |
-| DELETE | `/api/tasks/:id`                        | 删除任务、run 目录与索引条目       |
-| GET    | `/api/tasks/:id/chains`                 | 画布列表                           |
-| GET    | `/api/tasks/:id/chains/:chain/graph`    | 当前投影                           |
-| GET    | `/api/tasks/:id/chains/:chain/layout`   | `layout.json`                      |
-| GET    | `/api/tasks/:id/chains/:chain/svg?rev=` | 确定性 SVG                         |
-| GET    | `/api/tasks/:id/artifacts`              | 产出物索引                         |
-| GET    | `/api/tasks/:id/reports`                | 任务总结 + 漏洞列表                |
-| GET    | `/api/tasks/:id/stream`                 | SSE：任务状态/图 revision/产出物   |
+| Method | Path                                    | 用途                                                                                    |
+| ------ | --------------------------------------- | --------------------------------------------------------------------------------------- |
+| GET    | `/api/health`                           | 服务健康                                                                                |
+| POST   | `/api/tasks`                            | 创建任务（CLI/UI 用；body 为配置）                                                      |
+| GET    | `/api/tasks`                            | 任务列表                                                                                |
+| GET    | `/api/tasks/:id`                        | 任务详情                                                                                |
+| POST   | `/api/tasks/:id/pause`                  | 暂停（`pause_reason=user`）                                                             |
+| POST   | `/api/tasks/:id/resume`                 | 恢复                                                                                    |
+| POST   | `/api/tasks/:id/cancel`                 | 取消                                                                                    |
+| DELETE | `/api/tasks/:id`                        | 删除任务、run 目录与索引条目                                                            |
+| GET    | `/api/tasks/:id/chains`                 | 画布列表                                                                                |
+| GET    | `/api/tasks/:id/chains/:chain/graph`    | 当前投影                                                                                |
+| GET    | `/api/tasks/:id/chains/:chain/layout`   | `layout.json`                                                                           |
+| GET    | `/api/tasks/:id/chains/:chain/svg?rev=` | 确定性 SVG                                                                              |
+| GET    | `/api/tasks/:id/artifacts`              | 产出物索引                                                                              |
+| GET    | `/api/tasks/:id/reports`                | 任务总结 + 漏洞列表                                                                     |
+| GET    | `/api/tasks/:id/stream`                 | SSE：任务状态/图 revision/产出物                                                        |
 | GET    | `/api/vulnerabilities`                  | 漏洞检索（q/severity/taskId/runDir/scope/limit/offset；scope=current 仅限当前工作目录） |
-| GET    | `/api/vulnerabilities/stats`            | 漏洞统计与任务归属（scope=current 仅限当前工作目录） |
-| GET    | `/api/vulnerabilities/:uid`             | 单条全局漏洞详情                   |
+| GET    | `/api/vulnerabilities/stats`            | 漏洞统计与任务归属（scope=current 仅限当前工作目录）                                    |
+| GET    | `/api/vulnerabilities/:uid`             | 单条全局漏洞详情                                                                        |
 
 ### 3.2 SSE 事件
 
@@ -307,14 +306,14 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
 ### 4.6 沙箱（SBX）
 
-| ID    | 任务                                   | 交付     | 依赖         |
-| ----- | -------------------------------------- | -------- | ------------ |
-| SBX-1 | Docker 容器生命周期、资源限制、清理    | 沙箱核心 | INF-2        |
-| SBX-2 | shell 工具、工作目录、文件回传         | 动作能力 | SBX-1        |
-| SBX-3 | 浏览器工具（Playwright）可选           | 动作能力 | SBX-1        |
-| SBX-4 | 目标范围 allowlist、网络策略、审计日志 | 安全边界 | SBX-1..3     |
-| SBX-5 | 每任务/每 agent 并发上限与全局配额     | 并发     | SBX-1, SVC-5 |
-| SBX-6 | 沙箱集成测试（本地镜像）               | 测试     | SBX-1..5     |
+| ID    | 任务                               | 交付     | 依赖         |
+| ----- | ---------------------------------- | -------- | ------------ |
+| SBX-1 | Docker 容器生命周期、清理          | 沙箱核心 | INF-2        |
+| SBX-2 | shell 工具、工作目录、文件回传     | 动作能力 | SBX-1        |
+| SBX-3 | 浏览器工具（Playwright）可选       | 动作能力 | SBX-1        |
+| SBX-4 | 每任务独立 bridge 网络、直接出网   | 沙箱网络 | SBX-1..3     |
+| SBX-5 | 每任务/每 agent 并发上限与全局配额 | 并发     | SBX-1, SVC-5 |
+| SBX-6 | 沙箱集成测试（本地镜像）           | 测试     | SBX-1..5     |
 
 ### 4.7 报告与产出物（RPT）
 
@@ -384,24 +383,24 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 - **Layout**：黄金节点坐标 + SVG 哈希；ELK 版本锁定；旧坐标 hints 的稳定性；
 - **Server**：HTTP/SSE 契约、状态机、并发写、重启恢复；
 - **Agent**：假模型驱动工具循环；提示词快照；记录检查点不产生无限循环；
-- **Sandbox**：镜像内 shell/网络/范围校验；资源限制；清理；
+- **Sandbox**：镜像内 shell/网络；每任务网络；清理；
 - **Reports**：全字段渲染、CVSS、去重、CSV 公式注入、SARIF；
 - **UI**：Playwright 任务控制台/多画布/引用跳转/复制；可访问性；
 - **Determinism**：同 revision 的 layout/SVG 逐字节一致；
-- **Security**：loopback、scope allowlist、无 MCP/对外写入面。
+- **Security**：loopback、独立任务网络、无 MCP/对外写入面。
 
 ## 7. 风险与缓解
 
-| 风险                           | 缓解                                                      |
-| ------------------------------ | --------------------------------------------------------- |
-| `@openai/agents` TS 版本迭代快 | 锁版本；Agent 逻辑与 SDK 隔离；假模型测试                 |
-| ELK 增量布局不稳定/节点跳动    | 旧坐标 hints；结构指纹；动画；全量重排仅显式              |
-| 全栈重写周期长                 | 按 M0–M9 分里程碑，每步可验收；Python 仅作行为参考        |
-| Docker 沙箱逃逸/范围外访问     | 独立镜像、最小权限、网络 allowlist、scope 校验、审计      |
-| 多 Agent token 成本            | 默认单 Agent；显式开启；max_agents/预算/全局配额          |
-| 实时更新抖动                   | 秒级批量、防抖、缓存、transition                          |
-| 报告字段多、质量不稳定         | 全字段 schema + 必填校验 + 模板/提示词；黄金报告样例      |
-| 版权                           | 项目级 `THIRD_PARTY_NOTICES.md`；独立实现；复用即保留许可 |
+| 风险                           | 缓解                                                       |
+| ------------------------------ | ---------------------------------------------------------- |
+| `@openai/agents` TS 版本迭代快 | 锁版本；Agent 逻辑与 SDK 隔离；假模型测试                  |
+| ELK 增量布局不稳定/节点跳动    | 旧坐标 hints；结构指纹；动画；全量重排仅显式               |
+| 全栈重写周期长                 | 按 M0–M9 分里程碑，每步可验收；Python 仅作行为参考         |
+| Docker 逃逸/范围外访问         | 独立镜像与任务网络；容器是唯一隔离边界（无运行期范围强制） |
+| 多 Agent token 成本            | 默认单 Agent；显式开启；max_agents/预算/全局配额           |
+| 实时更新抖动                   | 秒级批量、防抖、缓存、transition                           |
+| 报告字段多、质量不稳定         | 全字段 schema + 必填校验 + 模板/提示词；黄金报告样例       |
+| 版权                           | 项目级 `THIRD_PARTY_NOTICES.md`；独立实现；复用即保留许可  |
 
 ## 8. 第一批 ticket（可直接开工）
 

@@ -53,6 +53,15 @@ import type {
 
 const TASK_SPEC_FILE = "task-spec.json";
 
+/** Older task specs included `sandbox.resources`; drop it before strict parsing. */
+function stripLegacySandboxResources(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const sandbox = (raw as { sandbox?: unknown }).sandbox;
+  if (typeof sandbox !== "object" || sandbox === null || !("resources" in sandbox)) return raw;
+  const { resources: _resources, ...rest } = sandbox as Record<string, unknown>;
+  return { ...(raw as Record<string, unknown>), sandbox: rest };
+}
+
 const NOTE_FALLBACK_TITLE = "用户注释";
 
 /** Notes have no user-visible title; derive one for layout/search/SVG only. */
@@ -431,7 +440,7 @@ export class TaskService {
     if (cached !== undefined) return cached;
     try {
       const raw: unknown = JSON.parse(await readFile(join(record.runDir, TASK_SPEC_FILE), "utf8"));
-      const parsed = TaskSpecSchema.safeParse(raw);
+      const parsed = TaskSpecSchema.safeParse(stripLegacySandboxResources(raw));
       if (!parsed.success) return undefined;
       this.specs.set(record.id, parsed.data);
       return parsed.data;

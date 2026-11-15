@@ -46,17 +46,14 @@ import {
   writeVulnerabilityArtifacts,
 } from "@attackgraph/reports";
 import {
-  AuditLog,
   type BrokerManifest,
   createDockerPort,
-  createTaskEgressNetwork,
+  createTaskNetwork,
   type DockerPort,
-  type EgressProxy,
   FileReader,
   FileWriter,
   HTTP_CLIENT_SCRIPT,
   NET_CLIENT_SCRIPT,
-  networkPolicyFor,
   type ProcessExecResult,
   type ProcessReadResult,
   type ProcessStopResult,
@@ -67,9 +64,7 @@ import {
   SandboxManager,
   ShellProcessManager,
   ShellRunner,
-  startEgressProxy,
-  TargetScope,
-  type TaskEgressNetwork,
+  type TaskNetwork,
   TOOL_BROKER_CONTAINER_PATH,
   TOOL_BROKER_SCRIPT,
   TOOL_BROKER_TOOLS_CONTAINER_PATH,
@@ -109,8 +104,6 @@ export interface AgentTaskExecutorOptions {
   runnerFactory?: (agent: Agent, request: TaskExecutionRequest) => AgentRunPort;
   /** Docker port override; defaults to the real daemon on first command. */
   docker?: DockerPort;
-  /** Audit sink; defaults to `runs/<task>/audit.jsonl` when a sandbox is used. */
-  auditFor?: (request: TaskExecutionRequest) => AuditLog | undefined;
   language?: string;
   now?: () => Date;
   /** Global agent/sandbox ceilings (SVC-5, SBX-5). */
@@ -127,30 +120,6 @@ export interface AgentTaskExecutorOptions {
 const HTTP_CLIENT_CONTAINER_PATH = "/opt/attackgraph-http-client.mjs";
 const NET_CLIENT_CONTAINER_PATH = "/opt/attackgraph-net-client.mjs";
 const TASK_SUPPORT_DIR = ".attackgraph";
-
-function proxyEnv(proxy: EgressProxy): Record<string, string> {
-  return {
-    HTTP_PROXY: proxy.url,
-    HTTPS_PROXY: proxy.url,
-    ALL_PROXY: proxy.socksUrl,
-    SOCKS5_PROXY: proxy.socksUrl,
-    http_proxy: proxy.url,
-    https_proxy: proxy.url,
-    all_proxy: proxy.socksUrl,
-    socks5_proxy: proxy.socksUrl,
-    NO_PROXY: "",
-    no_proxy: "",
-  };
-}
-
-function socksProxyConfig(proxy: EgressProxy): Record<string, unknown> {
-  return {
-    host: proxy.socksHost,
-    port: proxy.socksPort,
-    username: proxy.socksUsername,
-    password: proxy.socksPassword,
-  };
-}
 
 function taskPromptOptions(
   task: TaskRecord,
@@ -189,10 +158,9 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
   private readonly files: FileReader;
   private readonly writer: FileWriter;
   private readonly processes: ShellProcessManager;
-  private readonly audit: AuditLog | undefined;
   private containerId: string | undefined;
   private opening: Promise<string> | undefined;
-  private egress: { proxy: EgressProxy; network: TaskEgressNetwork } | undefined;
+  private network: TaskNetwork | undefined;
   private manifest: BrokerManifest | undefined;
   private preparing: Promise<BrokerManifest> | undefined;
 
@@ -202,17 +170,12 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
       spec?: TaskSpec;
       image: string;
       docker: DockerPort;
-      audit?: AuditLog;
       quota?: QuotaManager;
     },
   ) {
     this.manager = new SandboxManager({
       docker: options.docker,
       defaultImage: options.image,
-      ...(options.spec?.sandbox?.resources === undefined
-        ? {}
-        : { resources: options.spec.sandbox.resources }),
-      networkPolicy: networkPolicyFor(new TargetScope(options.task.targets), "bridge"),
       ...(options.spec?.sandbox?.extra_hosts === undefined
         ? {}
         : { extraHosts: options.spec.sandbox.extra_hosts }),
@@ -222,7 +185,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     this.files = new FileReader(options.docker);
     this.writer = new FileWriter(options.docker);
     this.processes = new ShellProcessManager(options.docker);
-    this.audit = options.audit;
   }
 
   async run(input: { command: string; workingDir?: string; timeoutMs?: number }): Promise<{
@@ -233,17 +195,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     durationMs: number;
   }> {
     const containerId = await this.ensure();
-    await this.audit?.record({
-      ts: new Date().toISOString(),
-      taskId: this.options.task.id,
-      action: "shell.exec",
-      target: input.command.slice(0, 200),
-      outcome: "allowed",
-      detail: {
-        ...(input.workingDir === undefined ? {} : { workingDir: input.workingDir }),
-        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-      },
-    });
     return this.runner.run({
       containerId,
       command: input.command,
@@ -257,14 +208,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     maxBytes?: number;
   }): Promise<{ path: string; size: number; truncated: boolean; text: string }> {
     const containerId = await this.ensure();
-    await this.audit?.record({
-      ts: new Date().toISOString(),
-      taskId: this.options.task.id,
-      action: "file.read",
-      target: input.path,
-      outcome: "allowed",
-      ...(input.maxBytes === undefined ? {} : { detail: { maxBytes: input.maxBytes } }),
-    });
     const file = await this.files.readText({
       containerId,
       path: input.path,
@@ -281,30 +224,11 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     maxBytes?: number;
   }): Promise<{ path: string; size: number }> {
     const containerId = await this.ensure();
-    await this.audit?.record({
-      ts: new Date().toISOString(),
-      taskId: this.options.task.id,
-      action: "file.write",
-      target: input.path,
-      outcome: "allowed",
-      detail: {
-        ...(input.encoding === undefined ? {} : { encoding: input.encoding }),
-        ...(input.mode === undefined ? {} : { mode: input.mode }),
-      },
-    });
     return this.writer.writeFile({ containerId, ...input });
   }
 
   async start(input: ProcessStartInput): Promise<ProcessExecResult> {
     const containerId = await this.ensure();
-    await this.audit?.record({
-      ts: new Date().toISOString(),
-      taskId: this.options.task.id,
-      action: "shell.exec",
-      target: input.command.slice(0, 200),
-      outcome: "allowed",
-      detail: { mode: input.wait === true ? "wait" : "background" },
-    });
     return this.processes.start({
       ...input,
       containerId,
@@ -313,14 +237,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
   }
 
   async write(sessionId: string, chars: string): Promise<ProcessWriteResult> {
-    await this.audit?.record({
-      ts: new Date().toISOString(),
-      taskId: this.options.task.id,
-      action: "shell.stdin",
-      target: sessionId,
-      outcome: "allowed",
-      detail: { bytes: chars.length },
-    });
     return this.processes.write(sessionId, chars);
   }
 
@@ -329,22 +245,14 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
   }
 
   async stop(sessionId: string): Promise<ProcessStopResult> {
-    await this.audit?.record({
-      ts: new Date().toISOString(),
-      taskId: this.options.task.id,
-      action: "shell.stop",
-      target: sessionId,
-      outcome: "allowed",
-    });
     return this.processes.stop(sessionId);
   }
 
   /**
-   * Run one HTTP request inside the sandbox. The helper talks only to the
-   * task egress proxy; the host process never opens the target connection.
+   * Run one HTTP request inside the sandbox. The helper connects directly from
+   * the container; the host process never opens the target connection.
    */
   async httpRequest(input: HttpTransportRequest): Promise<HttpTransportResponse> {
-    const proxy = await this.ensureProxy();
     const payload = await this.runHelper<{
       status?: number;
       statusText?: string;
@@ -360,11 +268,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
         ...(input.body === undefined
           ? {}
           : { bodyBase64: Buffer.from(input.body, "utf8").toString("base64") }),
-        proxy: {
-          host: proxy.host,
-          port: proxy.port,
-          authorization: proxy.authorization,
-        },
         timeoutMs: input.timeoutMs,
         maxBytes: input.maxBytes,
       },
@@ -384,26 +287,14 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     };
   }
 
-  /** Connect-scan allowed ports through the task SOCKS5 proxy. */
+  /** Connect-scan ports directly from the sandbox. */
   async scan(input: {
     host: string;
     ports: number[];
     timeoutMs?: number;
     concurrency?: number;
   }): Promise<PortScanResult> {
-    const proxy = await this.ensureProxy();
-    await this.audit?.record({
-      ts: new Date().toISOString(),
-      taskId: this.options.task.id,
-      action: "network.scan",
-      target: input.host,
-      outcome: "allowed",
-      detail: {
-        ports: input.ports.length,
-        timeoutMs: input.timeoutMs ?? 3_000,
-        concurrency: input.concurrency ?? 32,
-      },
-    });
+    await this.ensure();
     const timeoutMs = input.timeoutMs ?? 3_000;
     const concurrency = input.concurrency ?? 32;
     return this.runHelper<PortScanResult>({
@@ -414,7 +305,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
         ports: input.ports,
         timeoutMs,
         concurrency,
-        proxy: socksProxyConfig(proxy),
       },
       timeoutMs: Math.min(
         600_000,
@@ -424,7 +314,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     });
   }
 
-  /** Exchange raw bytes with an allowed TCP service through SOCKS5. */
+  /** Exchange raw bytes with a TCP service directly from the sandbox. */
   async exchange(input: {
     host: string;
     port: number;
@@ -433,18 +323,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     timeoutMs?: number;
     maxBytes?: number;
   }): Promise<TcpRequestResult> {
-    const proxy = await this.ensureProxy();
-    await this.audit?.record({
-      ts: new Date().toISOString(),
-      taskId: this.options.task.id,
-      action: "network.tcp",
-      target: `${input.host}:${input.port}`,
-      outcome: "allowed",
-      detail: {
-        bytes: input.payloadBase64 === undefined ? 0 : input.payloadBase64.length,
-        maxBytes: input.maxBytes ?? 65_536,
-      },
-    });
+    await this.ensure();
     return this.runHelper<TcpRequestResult>({
       scriptPath: NET_CLIENT_CONTAINER_PATH,
       scriptInput: {
@@ -454,7 +333,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
         idleTimeoutMs: input.idleTimeoutMs ?? 3_000,
         timeoutMs: input.timeoutMs ?? 5_000,
         maxBytes: input.maxBytes ?? 65_536,
-        proxy: socksProxyConfig(proxy),
       },
       timeoutMs: Math.min(
         600_000,
@@ -465,15 +343,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
         Math.ceil(((input.maxBytes ?? 65_536) * 4) / 3) + 65_536,
       ),
     });
-  }
-
-  private async ensureProxy(): Promise<EgressProxy> {
-    await this.ensure();
-    const proxy = this.egress?.proxy;
-    if (proxy === undefined) {
-      throw new Error("sandbox egress proxy is not running");
-    }
-    return proxy;
   }
 
   /**
@@ -545,10 +414,9 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
       await this.manager.destroy(this.containerId).catch(() => undefined);
       this.containerId = undefined;
     }
-    if (this.egress !== undefined) {
-      const { proxy, network } = this.egress;
-      this.egress = undefined;
-      await proxy.close().catch(() => undefined);
+    if (this.network !== undefined) {
+      const network = this.network;
+      this.network = undefined;
       await network.remove().catch(() => undefined);
     }
   }
@@ -615,13 +483,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     if (descriptor === undefined && mcpTool === undefined) {
       throw new AttackgraphError("VALIDATION_ERROR", `镜像未声明工具: ${name}`);
     }
-    await this.audit?.record({
-      ts: new Date().toISOString(),
-      taskId: this.options.task.id,
-      action: "tool.call",
-      target: name,
-      outcome: "allowed",
-    });
     const timeoutMs = descriptor?.timeoutMs ?? mcpTool?.timeoutMs ?? 120_000;
     let scriptInput: Record<string, unknown>;
     if (descriptor !== undefined) {
@@ -661,17 +522,10 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
       // Images may instead bake /opt/attackgraph/tools.json into the image.
     }
 
-    let network: TaskEgressNetwork | undefined;
-    let proxy: EgressProxy | undefined;
+    let network: TaskNetwork | undefined;
     let sandboxId: string | undefined;
     try {
-      network = await createTaskEgressNetwork(this.options.docker, this.options.task.id);
-      proxy = await startEgressProxy({
-        taskId: this.options.task.id,
-        targets: this.options.task.targets,
-        bindHost: network.gateway,
-        ...(this.audit === undefined ? {} : { audit: this.audit }),
-      });
+      network = await createTaskNetwork(this.options.docker, this.options.task.id);
       const sandbox = await this.manager.create({
         taskId: this.options.task.id,
         command: ["sleep", "infinity"],
@@ -692,10 +546,9 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
               ]
             : []),
         ],
-        env: { ...this.options.spec?.sandbox?.env, ...proxyEnv(proxy) },
-        ...(this.options.spec?.sandbox?.resources === undefined
+        ...(this.options.spec?.sandbox?.env === undefined
           ? {}
-          : { resources: this.options.spec.sandbox.resources }),
+          : { env: this.options.spec.sandbox.env }),
         ...(this.options.spec?.concurrency === undefined
           ? {}
           : { taskMaxSandboxes: this.options.spec.concurrency.max_sandboxes }),
@@ -720,12 +573,11 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
           },
         );
       }
-      this.egress = { proxy, network };
+      this.network = network;
       this.containerId = sandbox.id;
       return sandbox.id;
     } catch (error) {
       if (sandboxId !== undefined) await this.manager.destroy(sandboxId).catch(() => undefined);
-      await proxy?.close().catch(() => undefined);
       await network?.remove().catch(() => undefined);
       throw error;
     }
@@ -754,13 +606,6 @@ export class AgentTaskExecutor implements TaskExecutor {
     )?.trim();
     const sandboxImage =
       spec?.sandbox?.image ?? (configuredToolset === "" ? undefined : configuredToolset);
-    const audit =
-      this.options.auditFor?.(request) ??
-      (sandboxImage === undefined
-        ? undefined
-        : new AuditLog({
-            path: join(runDir, "audit.jsonl"),
-          }));
     const shell =
       sandboxImage === undefined
         ? undefined
@@ -769,7 +614,6 @@ export class AgentTaskExecutor implements TaskExecutor {
             ...(spec === undefined ? {} : { spec }),
             image: sandboxImage,
             docker: this.options.docker ?? createDockerPort(),
-            ...(audit === undefined ? {} : { audit }),
             ...(this.quota === undefined ? {} : { quota: this.quota }),
           });
     // No sandbox image means no action tools at all: host-side HTTP execution
@@ -779,9 +623,7 @@ export class AgentTaskExecutor implements TaskExecutor {
         ? undefined
         : new TaskHttpSession({
             taskId: task.id,
-            targets: task.targets,
             runDir,
-            ...(audit === undefined ? {} : { audit }),
             transport: (input) => shell.httpRequest(input),
             now,
           });

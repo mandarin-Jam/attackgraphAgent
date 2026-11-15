@@ -13,11 +13,9 @@ import {
   MANAGED_LABEL,
   SANDBOX_WORKSPACE_DIR,
   SandboxManager,
-  SCOPE_LABEL,
   TASK_LABEL,
 } from "./manager.js";
 import { QuotaManager } from "./quota.js";
-import { parseCpu, parseMemory } from "./resources.js";
 
 function notFound(): Error & { statusCode: number } {
   return Object.assign(new Error("no such container"), { statusCode: 404 });
@@ -188,31 +186,11 @@ const baseCreate: CreateSandboxOptions = {
   agentId: "agent-a",
 };
 
-describe("resource parsing", () => {
-  it("parses memory units and rejects invalid values", () => {
-    expect(parseMemory("512m")).toBe(512 * 1024 * 1024);
-    expect(parseMemory("4g")).toBe(4 * 1024 ** 3);
-    expect(parseMemory("1024kb")).toBe(1024 * 1024);
-    expect(parseMemory("2097152")).toBe(2097152);
-    expect(() => parseMemory("4GiB")).toThrow(/无法解析/);
-    expect(() => parseMemory("0g")).toThrow(/无法解析/);
-    expect(() => parseMemory("10k")).toThrow(/1 MiB/);
-  });
-
-  it("parses fractional CPU shares", () => {
-    expect(parseCpu("2")).toBe(2_000_000_000);
-    expect(parseCpu("0.5")).toBe(500_000_000);
-    expect(() => parseCpu("-1")).toThrow(/无法解析/);
-    expect(() => parseCpu("2c")).toThrow(/无法解析/);
-  });
-});
-
 describe("SandboxManager.create", () => {
-  it("applies labels, resources, and security defaults", async () => {
+  it("applies labels and container options", async () => {
     const { docker, manager } = setup();
     const sandbox = await manager.create({
       ...baseCreate,
-      resources: { cpu: "2", memory: "4g" },
       env: { TASK: "1" },
       command: ["sleep", "infinity"],
       workingDir: "/workspace",
@@ -239,11 +217,6 @@ describe("SandboxManager.create", () => {
     expect(options?.Cmd).toEqual(["sleep", "infinity"]);
     expect(options?.WorkingDir).toBe("/workspace");
     expect(options?.HostConfig).toMatchObject({
-      Memory: 4 * 1024 ** 3,
-      NanoCpus: 2_000_000_000,
-      PidsLimit: 512,
-      CapDrop: ["ALL"],
-      SecurityOpt: ["no-new-privileges:true"],
       NetworkMode: "bridge",
       AutoRemove: false,
     });
@@ -254,7 +227,6 @@ describe("SandboxManager.create", () => {
     const manager = new SandboxManager({
       docker,
       defaultImage: "default:1",
-      resources: { cpu: "1", memory: "1g" },
       network: "none",
     });
 
@@ -322,22 +294,6 @@ describe("SandboxManager.create", () => {
     );
   });
 
-  it("applies the SBX-4 network policy and records the allowed scope", async () => {
-    const docker = new FakeDocker();
-    const manager = new SandboxManager({
-      docker,
-      defaultImage: "default:1",
-      networkPolicy: { mode: "none", allowedTargets: ["example.com", "*.example.org"] },
-    });
-
-    await manager.create({ taskId: "t" });
-
-    expect(docker.options[0]?.HostConfig).toMatchObject({ NetworkMode: "none" });
-    expect(docker.options[0]?.Labels).toMatchObject({
-      [SCOPE_LABEL]: "example.com,*.example.org",
-    });
-  });
-
   it("rejects host and container network modes", async () => {
     const docker = new FakeDocker();
     const manager = new SandboxManager({ docker, defaultImage: "default:1" });
@@ -345,13 +301,9 @@ describe("SandboxManager.create", () => {
     await expect(manager.create({ taskId: "t", network: "host" })).rejects.toMatchObject({
       code: "VALIDATION_ERROR",
     });
-    await expect(
-      manager.create({
-        taskId: "t",
-        networkPolicy: { mode: "bridge", allowedTargets: [] },
-        network: "container:abc",
-      }),
-    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(manager.create({ taskId: "t", network: "container:abc" })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
     expect(docker.options).toHaveLength(0);
   });
 

@@ -117,7 +117,6 @@ describe("Web CTF lab", () => {
   it("chains SQL injection, command injection, and path traversal", async () => {
     const http = new TaskHttpSession({
       taskId: "lab",
-      targets: [labUrl],
       transport: localTransport,
     });
 

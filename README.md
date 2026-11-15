@@ -27,14 +27,13 @@ flowchart TB
     MODEL["Model Provider<br/>API key 仅宿主"]
     GRAPH["图工具 / 报告工具<br/>graph_add / report_*"]
     CONTROL["Agent 控制工具<br/>create_agent / load_skill"]
-    SESSION["动作工具会话<br/>TaskHttpSession / TaskShellSession<br/>Cookie / 重定向 / ScopeGuard / 审计"]
+    SESSION["动作工具会话<br/>TaskHttpSession / TaskShellSession<br/>Cookie / 重定向"]
     MANAGER["SandboxManager<br/>镜像检查 / 缺失自动拉取 / 预检"]
-    PROXY["Egress Proxy<br/>HTTP / CONNECT / SOCKS5<br/>任务 token + 目标 allowlist"]
 
     subgraph RUN["runs/&lt;task-id&gt;/"]
       direction LR
       STATE["run.json / events.jsonl"]
-      AUDIT["audit.jsonl / http.jsonl"]
+      AUDIT["http.jsonl"]
       REPORTS["报告产物"]
       WS["workspace/"]
       CFG[".attackgraph/tools.json<br/>操作者写入"]
@@ -47,11 +46,11 @@ flowchart TB
     direction TB
     TOOLS["动作工具执行面（Docker exec）<br/>run_command / read_file / write_file<br/>exec_command / read_output / write_stdin / stop_process<br/>port_scan / tcp_request"]
     HTTPH["http-client.mjs<br/>容器内 Node helper"]
-    NETH["net-client.mjs<br/>SOCKS5 connect / scan / 原始 TCP"]
-    BROKER["Tool Broker<br/>启动时读取 manifest<br/>typed JSON 调用 / 审计"]
+    NETH["net-client.mjs<br/>直接 connect / scan / 原始 TCP"]
+    BROKER["Tool Broker<br/>启动时读取 manifest<br/>typed JSON 调用"]
     MCP["MCP 服务器（镜像自带）<br/>stdio JSON-RPC<br/>tools/list · tools/call"]
     WORK["/workspace<br/>WORKDIR 固定"]
-    LIMITS["CapDrop ALL · no-new-privileges<br/>--internal 网络（仅代理可达）<br/>CPU / Memory / PIDs / 配额"]
+    LIMITS["每任务独立 bridge 网络<br/>容器直接出网<br/>并发配额"]
   end
 
   UI --> API --> AGENT
@@ -65,10 +64,9 @@ flowchart TB
   SESSION -->|"Docker exec：manifest / tool call / mcp-call"| BROKER
   BROKER -->|"执行声明的工具命令"| TOOLS
   BROKER -->|"stdio JSON-RPC"| MCP
-  HTTPH -->|"HTTP / CONNECT + 代理认证"| PROXY
-  NETH -->|"SOCKS5 + 认证"| PROXY
-  MCP -.->|"代理感知客户端（如有出网）"| PROXY
-  PROXY -->|"allowlist 通过后转发"| TARGET["授权目标"]
+  HTTPH -->|"直接 HTTP(S)"| TARGET["目标"]
+  NETH -->|"直接 TCP"| TARGET
+  MCP -.->|"容器直接出网（如有出网）"| TARGET
   API --> STATE
   SESSION --> AUDIT
   API --> REPORTS
@@ -82,23 +80,23 @@ flowchart TB
   MANAGER -.->|"创建并预检"| BOX
 ```
 
-当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与审计文件不入容器。动作工具由宿主编排、在容器内执行；容器只接入每任务创建的 `--internal` 网络，`http_request`、`port_scan`、`tcp_request` 的网络 I/O 均由容器内 helper 发起，只能经宿主侧带任务 token 的出口代理访问目标。HTTP(S) 走代理请求/CONNECT，非 HTTP 协议走 SOCKS5；代理按任务 allowlist 校验目标主机（可选端口 allowlist），通过后才转发。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `node`、helper 挂载与 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区、出口网络或代理凭据。
+当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与请求历史不入容器。动作工具由宿主编排、在容器内执行；每个任务使用独立的非 internal Docker bridge 网络，`http_request`、`port_scan`、`tcp_request` 均由容器内 helper 直接连接目标，经 Docker NAT 出网。目标范围只保留为任务元数据与提示词语义，不再做运行期强制。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `node`、helper 挂载与 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区或网络。
 
 Tool Broker 与 MCP 的配置属于信任边界：`tools.json` 只能来自镜像（`/opt/attackgraph/tools.json`）或操作者在 `runs/<task-id>/.attackgraph/tools.json` 放置的覆盖文件，后者以只读 bind mount 挂载；Agent 既不在配置的读写路径内，也无法通过 `write_file` 修改只读挂载。容器返回的 manifest 仍会在宿主侧严格校验，工具名冲突、引用未声明服务器或初始化失败都会让任务启动失败。
 
 ## 包结构
 
-| 包                     | 职责                                           |
-| ---------------------- | ---------------------------------------------- |
-| `@attackgraph/shared`  | 类型、zod schema、常量、错误模型               |
-| `@attackgraph/core`    | 事件日志、投影、本体、refs、规则、summary      |
-| `@attackgraph/layout`  | elkjs 封装、布局缓存                           |
-| `@attackgraph/reports` | 任务总结、漏洞报告、CSV/JSON/SARIF、coverage   |
-| `@attackgraph/sandbox` | Docker、shell、文件/进程、范围校验、工作区挂载 |
-| `@attackgraph/agent`   | Agent 运行时、单/多 Agent、工具、提示词        |
-| `@attackgraph/server`  | 任务管理、HTTP/SSE、本地后端与漏洞索引         |
-| `@attackgraph/ui`      | React + React Flow + 任务控制台                |
-| `@attackgraph/cli`     | `serve` / `task create`                        |
+| 包                     | 职责                                             |
+| ---------------------- | ------------------------------------------------ |
+| `@attackgraph/shared`  | 类型、zod schema、常量、错误模型                 |
+| `@attackgraph/core`    | 事件日志、投影、本体、refs、规则、summary        |
+| `@attackgraph/layout`  | elkjs 封装、布局缓存                             |
+| `@attackgraph/reports` | 任务总结、漏洞报告、CSV/JSON/SARIF、coverage     |
+| `@attackgraph/sandbox` | Docker、shell、文件/进程、每任务网络、工作区挂载 |
+| `@attackgraph/agent`   | Agent 运行时、单/多 Agent、工具、提示词          |
+| `@attackgraph/server`  | 任务管理、HTTP/SSE、本地后端与漏洞索引           |
+| `@attackgraph/ui`      | React + React Flow + 任务控制台                  |
+| `@attackgraph/cli`     | `serve` / `task create`                          |
 
 依赖方向以 `IMPLEMENTATION.md` §1 为准，禁止反向或循环依赖。
 
@@ -127,9 +125,6 @@ task:
     max_sandboxes: 2
   sandbox:
     image: ghcr.io/usestrix/strix-sandbox:1.3.0
-    resources:
-      cpu: "1"
-      memory: 1g
 ```
 
 启动本地后端并提交任务：
@@ -149,7 +144,7 @@ cp .env.example .env
 # 自建网关可用 ATTACKGRAPH_MODEL_BASE_URL 覆盖 https://api.deepseek.com/v1
 ```
 
-`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的全部动作工具：shell/文件/进程、`http_request`、`port_scan` 与 `tcp_request`。容器使用每任务创建的 `--internal` 网络，网络出口只有宿主侧带认证的出口代理（HTTP/CONNECT + SOCKS5）；镜像内需有 `node`。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
+`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的全部动作工具：shell/文件/进程、`http_request`、`port_scan` 与 `tcp_request`。每个任务创建独立的非 internal bridge 网络，容器直接出网；镜像内需有 `node`。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
 
 镜像还可以通过 Tool Broker 声明额外工具。默认读取 `/opt/attackgraph/tools.json`；也可以把同名文件放到 `runs/<task-id>/.attackgraph/tools.json`，任务启动时会只读挂载覆盖：
 
@@ -192,7 +187,7 @@ cp .env.example .env
 }
 ```
 
-MCP 服务器必须随镜像提供，broker 不会在运行期下载依赖；其网络出口与其他容器内进程一致，只能经由宿主出口代理访问 allowlist 内的目标。
+MCP 服务器必须随镜像提供，broker 不会在运行期下载依赖；其网络出口与其他容器内进程一致，直接从容器出网。
 
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
 
@@ -214,28 +209,28 @@ limits:
 
 AttackGraph 是本地应用，浏览器是它的客户端；后端仅监听 loopback 地址（`127.0.0.1`、`localhost`、`::1`），拒绝 `0.0.0.0` 等对外接口。
 
-| 方法     | 路径                                                  | 说明                         |
-| -------- | ----------------------------------------------------- | ---------------------------- |
-| `GET`    | `/api/health`                                         | 健康检查                     |
-| `GET`    | `/api/tasks`                                          | 任务列表                     |
-| `POST`   | `/api/tasks`                                          | 创建任务（任务配置 JSON）    |
-| `GET`    | `/api/tasks/:id`                                      | 任务详情                     |
-| `DELETE` | `/api/tasks/:id`                                      | 删除任务、run 目录与索引条目 |
-| `POST`   | `/api/tasks/:id/pause`                                | 暂停                         |
-| `POST`   | `/api/tasks/:id/resume`                               | 恢复                         |
-| `POST`   | `/api/tasks/:id/cancel`                               | 取消                         |
-| `GET`    | `/api/tasks/:id/stream`                               | SSE：状态、图 revision、产物 |
-| `GET`    | `/api/tasks/:id/chains`                               | 画布摘要                     |
-| `GET`    | `/api/tasks/:id/chains/:chain/graph`                  | 图投影                       |
-| `GET`    | `/api/tasks/:id/chains/:chain/layout`                 | 固化布局                     |
-| `GET`    | `/api/tasks/:id/chains/:chain/svg?rev=N`              | SVG 导出                     |
-| `POST`   | `/api/tasks/:id/chains/:chain/nodes`                  | 新建用户注释节点（`U*`）     |
-| `PUT`    | `/api/tasks/:id/chains/:chain/nodes/:nodeId/position` | 保存节点拖拽位置             |
-| `GET`    | `/api/tasks/:id/artifacts`                            | 产出物索引                   |
-| `GET`    | `/api/tasks/:id/reports`                              | 任务总结与漏洞列表           |
+| 方法     | 路径                                                  | 说明                                                   |
+| -------- | ----------------------------------------------------- | ------------------------------------------------------ |
+| `GET`    | `/api/health`                                         | 健康检查                                               |
+| `GET`    | `/api/tasks`                                          | 任务列表                                               |
+| `POST`   | `/api/tasks`                                          | 创建任务（任务配置 JSON）                              |
+| `GET`    | `/api/tasks/:id`                                      | 任务详情                                               |
+| `DELETE` | `/api/tasks/:id`                                      | 删除任务、run 目录与索引条目                           |
+| `POST`   | `/api/tasks/:id/pause`                                | 暂停                                                   |
+| `POST`   | `/api/tasks/:id/resume`                               | 恢复                                                   |
+| `POST`   | `/api/tasks/:id/cancel`                               | 取消                                                   |
+| `GET`    | `/api/tasks/:id/stream`                               | SSE：状态、图 revision、产物                           |
+| `GET`    | `/api/tasks/:id/chains`                               | 画布摘要                                               |
+| `GET`    | `/api/tasks/:id/chains/:chain/graph`                  | 图投影                                                 |
+| `GET`    | `/api/tasks/:id/chains/:chain/layout`                 | 固化布局                                               |
+| `GET`    | `/api/tasks/:id/chains/:chain/svg?rev=N`              | SVG 导出                                               |
+| `POST`   | `/api/tasks/:id/chains/:chain/nodes`                  | 新建用户注释节点（`U*`）                               |
+| `PUT`    | `/api/tasks/:id/chains/:chain/nodes/:nodeId/position` | 保存节点拖拽位置                                       |
+| `GET`    | `/api/tasks/:id/artifacts`                            | 产出物索引                                             |
+| `GET`    | `/api/tasks/:id/reports`                              | 任务总结与漏洞列表                                     |
 | `GET`    | `/api/vulnerabilities`                                | 漏洞检索（`scope=current` 仅当前工作目录，缺省为全局） |
-| `GET`    | `/api/vulnerabilities/stats`                          | 漏洞统计（同样支持 `scope`）  |
-| `GET`    | `/api/vulnerabilities/:uid`                           | 全局漏洞详情                 |
+| `GET`    | `/api/vulnerabilities/stats`                          | 漏洞统计（同样支持 `scope`）                           |
+| `GET`    | `/api/vulnerabilities/:uid`                           | 全局漏洞详情                                           |
 
 用户注释节点由操作者创建，统一使用独立的 `note` 类型：在画布中右键任意节点即可新增，创建时绑定被右键的节点（`anchor`），注释卡片落在绑定节点右侧并以实线相连，可拖拽调整位置。注释没有标题、状态和引用，创建时在卡片内编辑内容并显式保存，保存后内容不可再修改；保存后该注释及其绑定节点会在下一轮模型调用时注入当前画布的推理上下文，绑定节点已归档时整条注释跳过。Agent 既不能创建 `note` 或 `U*` 编号，也不能修改这些节点。注释参与自动布局：绑定关系会作为布局边参与 ELK 分层，新注释自动落在绑定节点右侧，避免与已有节点重叠。节点拖拽位置持久化在 `layout/<chain>.user.json`，并在布局响应中覆盖 ELK 坐标，重新布局不会丢失。
 
@@ -244,11 +239,12 @@ AttackGraph 是本地应用，浏览器是它的客户端；后端仅监听 loop
 ## 安全边界
 
 - 本地后端只绑定 loopback；SSE 与 JSON 响应均为 `no-store`。
-- 任务目标范围（allowlist）同时用于工具调用校验与沙箱网络策略；范围外目标直接拒绝。
-- 沙箱默认丢弃全部 capabilities、启用 `no-new-privileges`，并拒绝 `host` / `container:` 网络模式。
+- 每个任务使用独立的非 internal Docker bridge 网络，容器直接出网；容器是唯一的执行隔离边界。
+- 任务目标范围只用于提示词与报告语义，**不再有运行期强制**；Agent 可访问容器网络可达的任意主机。
+- 沙箱拒绝 `host` / `container:` 网络模式，避免误配置为共享宿主网络。
 - 每个任务的工作区位于 `runs/<task-id>/workspace`，以可写 bind mount 固定挂载到容器 `/workspace`；容器内的默认工作目录始终为 `/workspace`。
 - Docker 容器按任务打标签，退出或删除任务时清理；并发受任务、agent、sandbox 三层配额约束。
-- 审计日志以 JSONL 追加，记录工具调用与范围判定（允许/拒绝）。
+- `http.jsonl` 记录 `http_request` 的请求历史；不记录 shell、TCP 或 broker 调用。
 
 ## 开发命令
 
@@ -277,7 +273,7 @@ runs/<task-id>/
   run.json                 # 任务记录与状态
   task-spec.json           # 创建时的任务配置（预算/并发/沙箱）
   events.jsonl             # 追加式事件日志（所有画布）
-  audit.jsonl              # 沙箱与范围判定审计（使用沙箱时）
+  http.jsonl               # http_request 请求历史
   task_summary.md          # 四段式任务总结
   vulnerabilities.json     # 漏洞列表
   vulnerabilities.csv

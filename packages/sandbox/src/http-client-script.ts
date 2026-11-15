@@ -1,14 +1,13 @@
 /**
  * Container-side HTTP client used by `http_request`. It is written to a
- * read-only host path and mounted into the sandbox, so every request leaves
- * the container through the task egress proxy instead of the host process.
+ * read-only host path and mounted into the sandbox, so every request is made
+ * directly from the container.
  *
  * Protocol: `node http-client.mjs <request.json> <response.json>`.
  */
 export const HTTP_CLIENT_SCRIPT = `import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import tls from "node:tls";
 
 const inputPath = process.argv[2];
 const outputPath = process.argv[3];
@@ -44,15 +43,7 @@ try {
   fail("invalid URL: " + (error instanceof Error ? error.message : String(error)));
 }
 
-const proxy = spec.proxy;
-if (!proxy || typeof proxy.host !== "string" || typeof proxy.port !== "number") {
-  fail("missing egress proxy");
-}
-
 const headers = Object.assign({}, spec.headers || {});
-for (const name of Object.keys(headers)) {
-  if (name.toLowerCase() === "proxy-authorization") delete headers[name];
-}
 headers.Host = target.host;
 
 const body = spec.bodyBase64 === undefined ? undefined : Buffer.from(spec.bodyBase64, "base64");
@@ -123,65 +114,17 @@ function sendRequest(request) {
 }
 
 function sendDirect() {
+  const secure = target.protocol === "https:";
   const options = {
-    host: proxy.host,
-    port: proxy.port,
+    host: target.hostname,
+    port: target.port ? Number(target.port) : secure ? 443 : 80,
     method: spec.method,
-    path: target.toString(),
-    headers: Object.assign({}, headers, { "Proxy-Authorization": proxy.authorization }),
+    path: target.pathname + target.search,
+    headers,
+    ...(secure ? { servername: target.hostname } : {}),
   };
-  sendRequest(http.request(options, onResponse));
+  sendRequest((secure ? https : http).request(options, onResponse));
 }
 
-function sendTunnel() {
-  const port = target.port || "443";
-  const host = target.hostname.includes(":") ? "[" + target.hostname + "]" : target.hostname;
-  const authority = host + ":" + port;
-  const connect = http.request({
-    host: proxy.host,
-    port: proxy.port,
-    method: "CONNECT",
-    path: authority,
-    headers: { Host: authority, "Proxy-Authorization": proxy.authorization },
-  });
-
-  connect.setTimeout(spec.timeoutMs, () => connect.destroy(new Error("proxy timeout")));
-  connect.on("error", (error) => {
-    if (!settled) fail("proxy error: " + error.message);
-  });
-  connect.on("connect", (response, socket, head) => {
-    if (response.statusCode !== 200) {
-      fail("proxy CONNECT rejected: " + response.statusCode);
-      return;
-    }
-    if (head.length > 0) socket.unshift(head);
-    const secure = tls.connect({
-      socket,
-      servername: target.hostname,
-      rejectUnauthorized: true,
-    });
-    secure.on("error", (error) => {
-      if (!settled) fail("tls error: " + error.message);
-    });
-    secure.on("secureConnect", () => {
-      const request = http.request(
-        {
-          agent: false,
-          createConnection: () => secure,
-          host: target.hostname,
-          port: Number(port),
-          method: spec.method,
-          path: target.pathname + target.search,
-          headers,
-        },
-        onResponse,
-      );
-      sendRequest(request);
-    });
-  });
-  connect.end();
-}
-
-if (target.protocol === "https:") sendTunnel();
-else sendDirect();
+sendDirect();
 `;

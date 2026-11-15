@@ -2,9 +2,8 @@ import { type FunctionTool, type ToolInputParameters, tool } from "@openai/agent
 import { z } from "zod";
 
 /**
- * AGT-10: TCP network tools. Both run inside the sandbox and reach targets
- * only through the task SOCKS5 egress proxy, so port scans and non-HTTP
- * protocols stay on the audited, allowlisted path.
+ * AGT-10: TCP network tools. Both run inside the sandbox and connect directly
+ * from the container to the target.
  */
 
 export const PORT_SCAN_TOOL = "port_scan";
@@ -121,7 +120,7 @@ export function createNetworkTools(port: NetworkToolPort): NetworkTool[] {
     tool({
       name: PORT_SCAN_TOOL,
       description:
-        "通过任务 SOCKS5 出口代理对授权目标执行 TCP 连接端口扫描，返回每个端口 open/closed/filtered。仅做 connect 扫描，不支持 SYN/UDP；结果会受目标授权范围限制。",
+        "在沙箱内直接对目标执行 TCP 连接端口扫描，返回每个端口 open/closed/filtered。仅做 connect 扫描，不支持 SYN/UDP。",
       parameters: PortScanInputSchema,
       execute: async (input) =>
         JSON.stringify(
@@ -136,7 +135,7 @@ export function createNetworkTools(port: NetworkToolPort): NetworkTool[] {
     tool({
       name: TCP_REQUEST_TOOL,
       description:
-        "通过任务 SOCKS5 出口代理建立一条原始 TCP 连接，可发送任意协议载荷并读取响应（base64）。用于 banner 抓取、SMTP/FTP/Redis 等非 HTTP 协议探测。",
+        "在沙箱内建立一条原始 TCP 连接，可发送任意协议载荷并读取响应（base64）。用于 banner 抓取、SMTP/FTP/Redis 等非 HTTP 协议探测。",
       parameters: TcpRequestInputSchema,
       execute: async (input) =>
         JSON.stringify(

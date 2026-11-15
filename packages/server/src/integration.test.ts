@@ -17,7 +17,6 @@ import {
   writeTaskSummary,
   writeVulnerabilityArtifacts,
 } from "@attackgraph/reports";
-import { TargetScope } from "@attackgraph/sandbox";
 import type { TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type StartedHttpServer, startHttpServer } from "./http.js";
@@ -334,15 +333,5 @@ describe("INT-4 reports and artifacts", () => {
     };
     expect(sarif.version).toBe("2.1.0");
     expect(sarif.runs[0]?.results).toHaveLength(1);
-  });
-});
-
-describe("INT-6 scope enforcement", () => {
-  it("rejects targets outside the task scope", async () => {
-    const record = await service.createTask(config);
-    const scope = new TargetScope(record.targets);
-
-    expect(scope.allows("https://example.com/login")).toBe(true);
-    expect(() => scope.assertAllowed("https://example.net/")).toThrow(/不在任务范围内/);
   });
 });

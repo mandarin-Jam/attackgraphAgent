@@ -2,7 +2,6 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MemoryAuditLog } from "@attackgraph/sandbox";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   type HttpTransportRequest,
@@ -80,13 +79,10 @@ afterEach(async () => {
 });
 
 describe("TaskHttpSession", () => {
-  it("keeps cookies across requests and follows same-scope redirects", async () => {
-    const audit = new MemoryAuditLog();
+  it("keeps cookies across requests and follows redirects", async () => {
     const session = new TaskHttpSession({
       taskId: "task-1",
-      targets: [baseUrl],
       runDir: root,
-      audit,
       transport: localTransport,
     });
 
@@ -110,28 +106,23 @@ describe("TaskHttpSession", () => {
     expect(history).toHaveLength(2);
     expect(history[0]).toMatchObject({ method: "POST", status: 200 });
     expect(history[0]?.requestHeaders).toMatchObject({ authorization: "[redacted]" });
-    expect(audit.entries.some((entry) => entry.action === "http.redirect")).toBe(true);
   });
 
-  it("refuses redirects that leave the task scope", async () => {
-    const audit = new MemoryAuditLog();
+  it("follows redirects to another host", async () => {
     const session = new TaskHttpSession({
       taskId: "task-1",
-      targets: [baseUrl],
-      audit,
       transport: localTransport,
     });
 
-    await expect(
-      session.request({ method: "GET", url: `${baseUrl}/escape` }),
-    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-    expect(audit.entries.some((entry) => entry.outcome === "denied")).toBe(true);
+    const response = await session.request({ method: "GET", url: `${baseUrl}/escape` });
+    expect(response.status).toBe(200);
+    expect(response.body).toBe("forbidden");
+    expect(response.finalUrl).toMatch(/^http:\/\/localhost:\d+\/admin$/);
   });
 
   it("truncates large response bodies", async () => {
     const session = new TaskHttpSession({
       taskId: "task-1",
-      targets: [baseUrl],
       transport: localTransport,
     });
     const response = await session.request({
@@ -147,7 +138,6 @@ describe("TaskHttpSession", () => {
     const calls: Array<{ url: string; headers: Record<string, string> }> = [];
     const session = new TaskHttpSession({
       taskId: "task-1",
-      targets: [baseUrl],
       transport: async (request) => {
         calls.push({ url: request.url, headers: request.headers });
         const url = new URL(request.url);
@@ -184,7 +174,6 @@ describe("TaskHttpSession", () => {
   it("propagates transport truncation", async () => {
     const session = new TaskHttpSession({
       taskId: "task-1",
-      targets: [baseUrl],
       transport: async () => ({
         status: 200,
         statusText: "OK",
@@ -201,7 +190,6 @@ describe("TaskHttpSession", () => {
   it("rejects non-http URLs before any request", async () => {
     const session = new TaskHttpSession({
       taskId: "task-1",
-      targets: [baseUrl],
       transport: localTransport,
     });
     await expect(

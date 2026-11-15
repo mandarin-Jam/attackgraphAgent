@@ -24,19 +24,11 @@ export const DEFAULT_CONCURRENCY: Concurrency = Object.freeze({
   max_sandboxes: 2,
 });
 
-export const SandboxResourcesSchema = z.strictObject({
-  cpu: z.string().min(1).max(32),
-  memory: z.string().min(1).max(32),
-});
-
-export type SandboxResources = z.infer<typeof SandboxResourcesSchema>;
-
 const EXTRA_HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*:(?:host-gateway|[0-9A-Fa-f:.]+)$/;
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export const SandboxConfigSchema = z.strictObject({
   image: z.string().min(1).max(512),
-  resources: SandboxResourcesSchema.optional(),
   /** Docker `--add-host` entries, e.g. `host.docker.internal:host-gateway`. */
   extra_hosts: z.array(z.string().regex(EXTRA_HOST_PATTERN).max(512)).max(32).optional(),
   /** Environment variables injected into the sandbox container. */

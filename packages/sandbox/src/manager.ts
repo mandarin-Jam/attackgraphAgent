@@ -10,8 +10,6 @@ import {
   type SandboxInspect,
 } from "./docker.js";
 import type { QuotaLease, QuotaManager } from "./quota.js";
-import { type ResourceSpec, resolveResources } from "./resources.js";
-import { assertNetworkMode, type NetworkPolicy } from "./scope.js";
 
 /**
  * Fixed mount point for the task workspace. The host backing directory differs
@@ -22,7 +20,16 @@ export const SANDBOX_WORKSPACE_DIR = "/workspace";
 export const MANAGED_LABEL = "attackgraph.managed";
 export const TASK_LABEL = "attackgraph.task";
 export const AGENT_LABEL = "attackgraph.agent";
-export const SCOPE_LABEL = "attackgraph.scope";
+
+/** Sandboxes must not share the host network or join arbitrary containers. */
+export function assertNetworkMode(mode: string): string {
+  if (mode === "host" || mode.startsWith("container:")) {
+    throw new AttackgraphError("VALIDATION_ERROR", "沙箱不允许使用 host/container 网络模式", {
+      mode,
+    });
+  }
+  return mode;
+}
 
 export interface Sandbox {
   id: string;
@@ -37,11 +44,8 @@ export interface CreateSandboxOptions {
   taskId: string;
   agentId?: string;
   image?: string;
-  /** Docker network mode; defaults to the network policy or manager setting. */
+  /** Docker network mode; defaults to `bridge`. */
   network?: string;
-  /** SBX-4 network policy applied to this container. */
-  networkPolicy?: NetworkPolicy;
-  resources?: ResourceSpec;
   name?: string;
   env?: Record<string, string>;
   /** Docker `--add-host` entries; must be `host:ip` or `host:host-gateway`. */
@@ -66,11 +70,7 @@ export interface SandboxMount {
 export interface SandboxManagerOptions {
   docker: DockerPort;
   defaultImage?: string;
-  resources?: ResourceSpec;
   network?: string;
-  /** Default SBX-4 network policy; `mode` overrides `network` when set. */
-  networkPolicy?: NetworkPolicy;
-  pidsLimit?: number;
   /** Default Docker `--add-host` entries for created sandboxes. */
   extraHosts?: readonly string[];
   /** Timeout for each Docker API call (default 30s). */
@@ -84,8 +84,6 @@ export interface SandboxManagerOptions {
   /** Default per-task sandbox cap used with `quota` (default 4). */
   taskMaxSandboxes?: number;
 }
-
-export const DEFAULT_PIDS_LIMIT = 512;
 
 export function describeDockerFailure(operation: string, error: unknown): AttackgraphError {
   if (error instanceof AttackgraphError) return error;
@@ -195,16 +193,13 @@ export function assertMounts(mounts: readonly SandboxMount[] | undefined): strin
 }
 
 /**
- * SBX-1: Docker container lifecycle with resource limits. The manager only
- * knows a narrow Docker port, so fake-Docker tests cover every transition.
+ * SBX-1: Docker container lifecycle. The manager only knows a narrow Docker
+ * port, so fake-Docker tests cover every transition.
  */
 export class SandboxManager {
   private readonly docker: DockerPort;
   private readonly defaultImage: string | undefined;
-  private readonly defaults: ResourceSpec;
   private readonly network: string;
-  private readonly networkPolicy: NetworkPolicy | undefined;
-  private readonly pidsLimit: number;
   private readonly extraHosts: string[];
   private readonly timeoutMs: number;
   private readonly pullTimeoutMs: number;
@@ -218,10 +213,7 @@ export class SandboxManager {
   constructor(options: SandboxManagerOptions) {
     this.docker = options.docker;
     this.defaultImage = options.defaultImage;
-    this.defaults = options.resources ?? {};
     this.network = options.network ?? "bridge";
-    this.networkPolicy = options.networkPolicy;
-    this.pidsLimit = options.pidsLimit ?? DEFAULT_PIDS_LIMIT;
     this.extraHosts = assertExtraHosts(options.extraHosts);
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.pullTimeoutMs = options.pullTimeoutMs ?? 600_000;
@@ -310,18 +302,12 @@ export class SandboxManager {
     // falling back to host execution.
     await this.ensureImage(image);
 
-    const resources = resolveResources({ ...this.defaults, ...options.resources });
     const name = options.name ?? this.generateName(taskId, options.agentId);
-    const policy = options.networkPolicy ?? this.networkPolicy;
-    if (policy !== undefined) assertNetworkMode(policy.mode);
-    const network = assertNetworkMode(options.network ?? policy?.mode ?? this.network);
+    const network = assertNetworkMode(options.network ?? this.network);
     const labels: Record<string, string> = {
       [MANAGED_LABEL]: "true",
       [TASK_LABEL]: taskId,
       ...(options.agentId === undefined ? {} : { [AGENT_LABEL]: options.agentId }),
-      ...(policy === undefined || policy.allowedTargets.length === 0
-        ? {}
-        : { [SCOPE_LABEL]: policy.allowedTargets.join(",").slice(0, 4096) }),
       ...options.labels,
     };
     const env = Object.entries(options.env ?? {}).map(([key, value]) => `${key}=${value}`);
@@ -346,11 +332,6 @@ export class SandboxManager {
           AttachStderr: false,
           Tty: false,
           HostConfig: {
-            Memory: resources.memoryBytes,
-            NanoCpus: resources.nanoCpus,
-            PidsLimit: this.pidsLimit,
-            CapDrop: ["ALL"],
-            SecurityOpt: ["no-new-privileges:true"],
             NetworkMode: network,
             ...(extraHosts.length === 0 ? {} : { ExtraHosts: extraHosts }),
             ...(binds.length === 0 ? {} : { Binds: binds }),

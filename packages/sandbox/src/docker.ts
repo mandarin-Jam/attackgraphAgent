@@ -67,7 +67,7 @@ export interface SandboxContainer {
   putArchive(archive: Buffer, options: { path: string }): Promise<unknown>;
 }
 
-/** Subset of `docker network inspect` used for the egress network. */
+/** Subset of `docker network inspect` used for per-task networks. */
 export interface DockerNetworkInspect {
   Id: string;
   Name: string;
@@ -76,7 +76,7 @@ export interface DockerNetworkInspect {
   };
 }
 
-/** Narrow network surface used by the per-task egress network. */
+/** Narrow network surface used by the per-task network. */
 export interface DockerNetworkHandle {
   id: string;
   inspect(): Promise<DockerNetworkInspect>;
@@ -94,7 +94,7 @@ export interface DockerPort {
   getContainer(id: string): SandboxContainer;
   listContainers(options?: Dockerode.ContainerListOptions): Promise<SandboxContainerInfo[]>;
   ping(): Promise<unknown>;
-  /** Optional: required only when a task uses the egress proxy. */
+  /** Optional: required when a task creates its own network. */
   createNetwork?(options: Dockerode.NetworkCreateOptions): Promise<DockerNetworkHandle>;
   /** Optional image lookup used to auto-pull a missing sandbox image. */
   getImage?(name: string): DockerImageHandle;

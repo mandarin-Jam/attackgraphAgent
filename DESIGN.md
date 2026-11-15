@@ -1442,7 +1442,6 @@ task:
     max_sandboxes: 2
   sandbox:
     image: "attackgraph/pentest:latest"
-    resources: { cpu: "2", memory: "4g" }
 ```
 
 全局配置（`~/.config/attackgraph/config.yaml`，示意）：
@@ -1490,11 +1489,11 @@ runs/<task-id>/
 
 **数据存储职责（三类目标，不要混用）**：
 
-| 目标 | 位置 | 角色 | 生命周期 |
-|---|---|---|---|
-| 任务快照 | 当前工作目录 `<cwd>/runs/<task-id>/` | 唯一真相：事件、产出物、workspace、报告文件；Docker bind mount 来源；可整目录导出 | 随任务创建；删除任务时整目录删除 |
-| 全局漏洞索引 | `$XDG_DATA_HOME/attackgraph/attackgraph.db`（默认 `~/.local/share/attackgraph/`，可用 `ATTACKGRAPH_DB_PATH`/`--db` 覆盖） | 派生读模型：跨任务、跨工作目录的漏洞检索/筛选/统计；**不是唯一真相** | 可随时从 run 目录重建；删除库文件不丢任务数据 |
-| 全局配置 | `~/.config/attackgraph/config.yaml` | 可复用的 profile、全局 limits 与默认值 | 用户维护，与任务数据无关 |
+| 目标         | 位置                                                                                                                      | 角色                                                                              | 生命周期                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------- |
+| 任务快照     | 当前工作目录 `<cwd>/runs/<task-id>/`                                                                                      | 唯一真相：事件、产出物、workspace、报告文件；Docker bind mount 来源；可整目录导出 | 随任务创建；删除任务时整目录删除              |
+| 全局漏洞索引 | `$XDG_DATA_HOME/attackgraph/attackgraph.db`（默认 `~/.local/share/attackgraph/`，可用 `ATTACKGRAPH_DB_PATH`/`--db` 覆盖） | 派生读模型：跨任务、跨工作目录的漏洞检索/筛选/统计；**不是唯一真相**              | 可随时从 run 目录重建；删除库文件不丢任务数据 |
+| 全局配置     | `~/.config/attackgraph/config.yaml`                                                                                       | 可复用的 profile、全局 limits 与默认值                                            | 用户维护，与任务数据无关                      |
 
 - 任务列表与漏洞管理都只展示**当前工作目录**的 `runs/`：UI 查询漏洞时固定带 `scope=current`，不会显示其他工作目录的任务名或漏洞。全局索引仍保留跨目录数据，供 API (`scope=all`) 与 `attackgraph index scan` 等显式全局查询使用。
 - 索引写入：任务完成后从 `vulnerabilities.json` 同步；后端启动时重扫当前工作目录并清理已不存在的 run 目录；`attackgraph index scan` 可手动导入其他工作目录。

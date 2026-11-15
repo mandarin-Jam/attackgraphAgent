@@ -197,7 +197,7 @@ function capabilityLines(capabilities: TaskCapabilities): string[] {
   }
   if (capabilities.network === true) {
     lines.push(
-      "- port_scan：经任务出口代理做 TCP connect 端口扫描；tcp_request：经同一代理发送/接收任意 TCP 协议字节。两者都必须在任务授权范围内。",
+      "- port_scan：在沙箱内直接做 TCP connect 端口扫描；tcp_request：发送/接收任意 TCP 协议字节。两者都只应用于任务授权目标。",
     );
   }
   return lines;

@@ -1,7 +1,7 @@
 /**
  * Container-side TCP client used by `port_scan` and `tcp_request`. It connects
- * to the task SOCKS5 egress proxy, so arbitrary TCP protocols never get a
- * direct route out of the sandbox. Mounted read-only like the HTTP helper.
+ * directly from the sandbox to the target. Mounted read-only like the HTTP
+ * helper.
  *
  * Protocol: `node net-client.mjs <request.json> <response.json>`.
  */
@@ -35,91 +35,30 @@ try {
   unlinkSync(inputPath);
 } catch {}
 
-const proxy = spec.proxy;
-if (!proxy || typeof proxy.host !== "string" || typeof proxy.port !== "number") {
-  fail("missing SOCKS5 proxy");
-}
-
-function socksError(message, socksCode) {
-  const error = new Error(message);
-  error.socksCode = socksCode;
-  return error;
-}
-
-function socksConnect(host, port, timeoutMs) {
+function connectDirect(host, port, timeoutMs) {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: proxy.host, port: proxy.port });
-    let stage = "greeting";
-    let buffer = Buffer.alloc(0);
+    const socket = net.connect({ host, port });
     let settled = false;
 
-    const failWith = (message, socksCode) => {
+    const failWith = (error) => {
       if (settled) return;
       settled = true;
       socket.destroy();
-      reject(socksError(message, socksCode));
+      reject(error);
     };
 
-    socket.setTimeout(timeoutMs, () => failWith("connect timeout"));
-    socket.on("error", (error) => failWith(error.message));
-    socket.on("close", () => failWith("proxy closed connection"));
-
-    const sendAuth = () => {
-      const user = Buffer.from(proxy.username || "", "utf8");
-      const pass = Buffer.from(proxy.password || "", "utf8");
-      socket.write(Buffer.concat([Buffer.from([1, user.length]), user, Buffer.from([pass.length]), pass]));
-    };
-
-    const sendConnect = () => {
-      const target = Buffer.from(host, "utf8");
-      socket.write(
-        Buffer.concat([
-          Buffer.from([5, 1, 0, 3, target.length]),
-          target,
-          Buffer.from([(port >> 8) & 0xff, port & 0xff]),
-        ]),
-      );
-    };
-
-    socket.on("connect", () => socket.write(Buffer.from([5, 1, 2])));
-    socket.on("data", (chunk) => {
-      if (settled) return;
-      buffer = Buffer.concat([buffer, chunk]);
-      if (stage === "greeting") {
-        if (buffer.length < 2) return;
-        if (buffer[0] !== 5 || buffer[1] !== 2) {
-          failWith("proxy rejected authentication method");
-          return;
-        }
-        buffer = buffer.subarray(2);
-        stage = "auth";
-        sendAuth();
-      }
-      if (stage === "auth") {
-        if (buffer.length < 2) return;
-        const status = buffer[1];
-        buffer = buffer.subarray(2);
-        if (status !== 0) {
-          failWith("proxy authentication failed", 2);
-          return;
-        }
-        stage = "request";
-        sendConnect();
-      }
-      if (stage === "request") {
-        if (buffer.length < 10) return;
-        const code = buffer[1];
-        buffer = buffer.subarray(10);
-        if (code !== 0) {
-          failWith("socks connect failed with code " + code, code);
-          return;
-        }
-        settled = true;
-        socket.setTimeout(0);
-        resolve({ socket, leftover: buffer });
-      }
+    socket.setTimeout(timeoutMs, () => failWith(new Error("connect timeout")));
+    socket.on("error", failWith);
+    socket.on("connect", () => {
+      settled = true;
+      socket.setTimeout(0);
+      resolve(socket);
     });
   });
+}
+
+function statusFor(error) {
+  return error && error.code === "ECONNREFUSED" ? "closed" : "filtered";
 }
 
 async function scan() {
@@ -137,14 +76,13 @@ async function scan() {
       const port = ports[index];
       const portStarted = Date.now();
       try {
-        const connection = await socksConnect(spec.target.host, port, spec.timeoutMs);
-        connection.socket.destroy();
+        const socket = await connectDirect(spec.target.host, port, spec.timeoutMs);
+        socket.destroy();
         results[index] = { port, status: "open", durationMs: Date.now() - portStarted };
       } catch (error) {
-        const code = error && error.socksCode;
         results[index] = {
           port,
-          status: code === 5 ? "closed" : "filtered",
+          status: statusFor(error),
           durationMs: Date.now() - portStarted,
         };
       }
@@ -164,14 +102,14 @@ async function scan() {
 
 async function exchange() {
   const started = Date.now();
-  let connection;
+  let socket;
   try {
-    connection = await socksConnect(spec.target.host, spec.target.port, spec.timeoutMs);
+    socket = await connectDirect(spec.target.host, spec.target.port, spec.timeoutMs);
   } catch (error) {
     finish(
       {
         connected: false,
-        status: error && error.socksCode === 5 ? "closed" : "filtered",
+        status: statusFor(error),
         error: error instanceof Error ? error.message : String(error),
         durationMs: Date.now() - started,
       },
@@ -180,7 +118,6 @@ async function exchange() {
     return;
   }
 
-  const socket = connection.socket;
   const chunks = [];
   let bytes = 0;
   let truncated = false;
@@ -235,9 +172,8 @@ async function exchange() {
   socket.on("close", complete);
   socket.on("error", complete);
 
-  if (connection.leftover.length > 0) append(connection.leftover);
-  if (!done && spec.payloadBase64) socket.write(Buffer.from(spec.payloadBase64, "base64"));
-  if (!done) armIdle();
+  if (spec.payloadBase64) socket.write(Buffer.from(spec.payloadBase64, "base64"));
+  armIdle();
 }
 
 if (spec.action === "scan") {
