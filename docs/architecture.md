@@ -82,3 +82,100 @@ flowchart TB
 | 沙箱动作工具与工具目录             | `packages/agent/src/shell-tools.ts`、`packages/agent/src/process-tools.ts`、`packages/sandbox/`     |
 | 首次启动配置与默认镜像拉取         | `packages/cli/src/bootstrap.ts`                                                                     |
 | CLI 与内置工作台                   | `packages/cli/src/`、`packages/server/src/static.ts`、`packages/ui/`                                |
+
+## 系统配置
+
+应用没有 UI 配置页，配置全部来自环境变量、文件与 CLI 参数。逐项清单（含源码锚点）见 [`CONFIG_INVENTORY.md`](../CONFIG_INVENTORY.md)。
+
+### 配置来源与优先级
+
+| 配置层       | 位置                                   | 说明                                                                      |
+| ------------ | -------------------------------------- | ------------------------------------------------------------------------- |
+| 进程环境变量 | 启动 `attackgraph` 的环境              | 优先级最高；已存在的变量不会被任何 `.env` 覆盖                            |
+| 项目 `.env`  | `<cwd>/.env`                           | CLI 启动时加载；适合仓库内本地开发凭据                                    |
+| 全局 `.env`  | `~/.config/attackgraph/.env`           | `serve` 启动时加载；首次启动生成，权限 `600`，是发布包的主要配置入口      |
+| CLI 参数     | `serve` / `task create` / `index scan` | 覆盖路径、端口等运行参数                                                  |
+| 任务配置     | `attackgraph-task.yaml`                | 任务级预算、并发、模型与沙箱；交互式确认值 > 任务 YAML > profile > 默认值 |
+| 全局配置     | `~/.config/attackgraph/config.yaml`    | 可复用 `profiles` 与跨任务 `limits`；缺失时使用默认值                     |
+
+配置目录默认是 `~/.config/attackgraph`（其次 `$XDG_CONFIG_HOME/attackgraph`），可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
+
+### 首次启动
+
+`attackgraph serve` 在启动后端前执行一次 bootstrap：
+
+1. 创建配置目录（`0700`）与 `skills/`，并从内置技能包复制可编辑副本；已存在的技能不覆盖。
+2. 依次加载 `<cwd>/.env` 与 `~/.config/attackgraph/.env`，不覆盖已有进程环境变量。
+3. 没有检测到 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 时：TTY 下交互式询问 provider、密钥、Base URL 与镜像；非 TTY 只打印提示。
+4. 已有密钥但首次启动且未指定镜像时，写入默认镜像 `ghcr.io/usestrix/strix-sandbox:1.3.0` 并尝试 `docker pull`。拉取失败不阻止启动，任务执行前会重试。
+
+### 运行环境
+
+| 依赖     | 要求                                                                |
+| -------- | ------------------------------------------------------------------- |
+| 操作系统 | Linux x64（发布包约束）                                             |
+| Node.js  | `>= 22.13.0`（使用 `node:sqlite`）                                  |
+| Docker   | 执行沙箱任务时需要；容器是唯一的命令执行边界                        |
+| 模型 API | DeepSeek / OpenAI / OpenAI-compatible，密钥只保留在宿主进程         |
+| 沙箱镜像 | 默认 `ghcr.io/usestrix/strix-sandbox:1.3.0`，可替换为自建工具集镜像 |
+
+### 环境变量
+
+| 变量                                             | 默认值 / 行为                                              |
+| ------------------------------------------------ | ---------------------------------------------------------- |
+| `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`            | 模型密钥；按 `task.model` 的 provider 选择，至少配置一个   |
+| `ATTACKGRAPH_MODEL_BASE_URL` / `OPENAI_BASE_URL` | 模型网关地址；DeepSeek 默认 `https://api.deepseek.com/v1`  |
+| `ATTACKGRAPH_TOOLSET_IMAGE`                      | 默认沙箱镜像；显式设为空字符串表示不使用沙箱（无动作工具） |
+| `ATTACKGRAPH_CONFIG_DIR`                         | 全局配置目录，默认 `~/.config/attackgraph`                 |
+| `ATTACKGRAPH_RUNS_DIR`                           | 任务快照根目录，默认 `./runs`                              |
+| `ATTACKGRAPH_DB_PATH`                            | 全局漏洞索引 SQLite 路径                                   |
+| `ATTACKGRAPH_UI_DIR` / `ATTACKGRAPH_SKILLS_DIR`  | 覆盖前端静态资源 / 技能包目录                              |
+| `ATTACKGRAPH_BUNDLED_SKILLS_DIR`                 | 首次启动复制技能的来源目录（发布包内使用）                 |
+| `ATTACKGRAPH_SERVER_URL`                         | `task create` 提交目标，默认 `http://127.0.0.1:8787`       |
+| `ATTACKGRAPH_API_URL`                            | 仅开发：Vite 代理目标，默认 `http://127.0.0.1:8787`        |
+
+### CLI 参数
+
+| 命令                      | 参数                                                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `attackgraph serve`       | `--port`（默认 `8787`）、`--config`、`--runs-dir`、`--tools-file`、`--db`、`--ui-dir`、`--skills-dir`、`--no-open` |
+| `attackgraph task create` | `--config`（默认 `./attackgraph-task.yaml`）、`--server`、`--yes`                                                  |
+| `attackgraph index scan`  | `--runs-dir`、`--db`                                                                                               |
+
+后端只监听 loopback（默认 `127.0.0.1`，拒绝 `0.0.0.0` 等对外地址）；工作台与 API 同源，SSE 用于任务状态、图 revision 与产物推送。
+
+### 任务配置
+
+`attackgraph-task.yaml` 使用严格 schema（`version: 1`），主要字段：
+
+| 字段                         | 说明                                                                |
+| ---------------------------- | ------------------------------------------------------------------- |
+| `task.name` / `task.targets` | 必填；任务名与目标列表                                              |
+| `task.mode`                  | `single` / `multi`                                                  |
+| `task.model`                 | `deepseek/<model>`、`openai/<model>` 或 `openai-compatible/<model>` |
+| `task.description`           | 可选，最多 4000 字符；注入 start / resume 提示词                    |
+| `task.budget`                | `max_usd`（默认 20）、`max_turns`（默认 200）                       |
+| `task.concurrency`           | `max_agents`（默认 4）、`max_sandboxes`（默认 2）                   |
+| `task.sandbox.image`         | 覆盖默认镜像；优先于 `ATTACKGRAPH_TOOLSET_IMAGE`                    |
+| `task.sandbox.env`           | 注入沙箱容器的环境变量                                              |
+| `task.sandbox.extra_hosts`   | Docker `--add-host` 条目，例如 `host.docker.internal:host-gateway`  |
+| `profile`                    | 引用 `config.yaml` 中的 profile；不能内联定义                       |
+
+全局 `config.yaml` 提供可复用 profiles 与跨任务上限：
+
+```yaml
+profiles: {}
+limits:
+  max_concurrent_tasks: 2
+  max_total_agents: 8
+  max_total_sandboxes: 4
+```
+
+### 沙箱与数据路径
+
+- 镜像选择顺序：`task.sandbox.image` > `ATTACKGRAPH_TOOLSET_IMAGE` > 首次启动（已配置密钥时）写入的默认镜像。未配置镜像时不注册任何动作工具，也不会回退到宿主执行。
+- 每个任务使用独立容器、独立非 internal bridge 网络和可写 `/workspace`；`/workspace` 固定为容器工作目录。
+- 工具目录来自镜像内 `/opt/attackgraph/tools.json` 或工作目录 `.attackgraph/tools.json`（`--tools-file` 可改）；后者只读挂载到每个任务容器，仅渲染进提示词。镜像默认用户为 uid 1000，宿主 uid 不同时需注意挂载权限。
+- 任务快照：`runs/<task-id>/`（`run.json`、`task-spec.json`、`events.jsonl`、报告、`layout/`、`workspace/`）。
+- 全局漏洞索引：`$XDG_DATA_HOME/attackgraph/attackgraph.db`，默认 `~/.local/share/attackgraph/attackgraph.db`，可用 `ATTACKGRAPH_DB_PATH` 或 `--db` 覆盖。
+- 全局配置与技能：`~/.config/attackgraph/`（`config.yaml`、`.env`、`skills/`）。
