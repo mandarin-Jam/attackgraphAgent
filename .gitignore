@@ -1,32 +1,38 @@
 # dependencies
 node_modules/
+.pnpm-store/
 
 # build output
 dist/
 *.tsbuildinfo
+*.tgz
 
 # test output
 coverage/
 playwright-report/
 test-results/
+blob-report/
 
 # runtime artifacts
-runs/*
-!runs/.gitkeep
+runs/
+.attackgraph/
+packages/ui/e2e/.runs/
+
+# logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
 
 # local config / secrets
 .env
 .env.*
-!.env.example
 
 # editor / OS
 .DS_Store
+Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
-
-# e2e seeded runs
-packages/ui/e2e/.runs/
 
 # local scratch files
 .scratch/
