@@ -135,29 +135,21 @@ interface Edge {
 ### 2.5 Task 配置（YAML）
 
 - 任务文件：工作目录 `attackgraph-task.yaml`（可被 `--config` 覆盖）；
-- profile 不允许内联；profile 定义在 `~/.config/attackgraph/config.yaml`；
-- 优先级：CLI 交互值 > 任务 YAML > profile > 全局默认。
+- 优先级：CLI 交互值 > 任务 YAML > 全局默认。
 
 ```yaml
 version: 1
-profile: web-external
 task:
   name: "example.com 外部评估"
   targets: ["https://example.com"]
   mode: single
   model: "provider/model"
-  budget: { max_usd: 20, max_turns: 200 }
-  concurrency: { max_agents: 4, max_sandboxes: 2 }
   sandbox:
     image: "attackgraph/pentest:latest"
 ```
 
 ```yaml
 # ~/.config/attackgraph/config.yaml
-profiles:
-  web-external:
-    budget: { max_usd: 20, max_turns: 200 }
-    concurrency: { max_agents: 4, max_sandboxes: 2 }
 limits:
   max_concurrent_tasks: 2
   max_total_agents: 8
@@ -396,7 +388,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | ELK 增量布局不稳定/节点跳动    | 旧坐标 hints；结构指纹；动画；全量重排仅显式               |
 | 全栈重写周期长                 | 按 M0–M9 分里程碑，每步可验收；Python 仅作行为参考         |
 | Docker 逃逸/范围外访问         | 独立镜像与任务网络；容器是唯一隔离边界（无运行期范围强制） |
-| 多 Agent token 成本            | 默认单 Agent；显式开启；max_agents/预算/全局配额           |
+| 多 Agent token 成本            | 默认单 Agent；显式开启；全局配额                           |
 | 实时更新抖动                   | 秒级批量、防抖、缓存、transition                           |
 | 报告字段多、质量不稳定         | 全字段 schema + 必填校验 + 模板/提示词；黄金报告样例       |
 | 版权                           | 项目级 `THIRD_PARTY_NOTICES.md`；独立实现；复用即保留许可  |

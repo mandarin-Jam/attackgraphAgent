@@ -3,14 +3,11 @@ import { GlobalConfigSchema, TaskConfigFileSchema } from "./config.js";
 
 const taskConfig = {
   version: 1,
-  profile: "web-external",
   task: {
     name: "example.com 外部评估",
     targets: ["https://example.com"],
     mode: "single",
     model: "provider/model",
-    budget: { max_usd: 20, max_turns: 200 },
-    concurrency: { max_agents: 4, max_sandboxes: 2 },
     sandbox: {
       image: "attackgraph/pentest:latest",
       extra_hosts: ["host.docker.internal:host-gateway"],
@@ -22,7 +19,6 @@ const taskConfig = {
 describe("task config file", () => {
   it("parses the documented example", () => {
     const parsed = TaskConfigFileSchema.parse(taskConfig);
-    expect(parsed.profile).toBe("web-external");
     expect(parsed.task.mode).toBe("single");
   });
 
@@ -41,10 +37,23 @@ describe("task config file", () => {
     expect(result.success).toBe(false);
   });
 
+  it("rejects the removed budget and concurrency blocks", () => {
+    const result = TaskConfigFileSchema.safeParse({
+      ...taskConfig,
+      task: {
+        ...taskConfig.task,
+        budget: { max_usd: 20, max_turns: 200 },
+        concurrency: { max_agents: 4, max_sandboxes: 2 },
+      },
+    });
+
+    expect(result.success).toBe(false);
+  });
+
   it("rejects inline profiles", () => {
     const result = TaskConfigFileSchema.safeParse({
       ...taskConfig,
-      profiles: { "web-external": { budget: { max_usd: 1, max_turns: 1 } } },
+      profiles: { "web-external": {} },
     });
 
     expect(result.success).toBe(false);
@@ -74,26 +83,11 @@ describe("task config file", () => {
 
     expect(result.success).toBe(false);
   });
-
-  it("rejects non-positive budgets", () => {
-    const result = TaskConfigFileSchema.safeParse({
-      ...taskConfig,
-      task: { ...taskConfig.task, budget: { max_usd: 0, max_turns: 200 } },
-    });
-
-    expect(result.success).toBe(false);
-  });
 });
 
 describe("global config", () => {
-  it("parses profiles and limits", () => {
+  it("parses limits", () => {
     const parsed = GlobalConfigSchema.parse({
-      profiles: {
-        "web-external": {
-          budget: { max_usd: 20, max_turns: 200 },
-          concurrency: { max_agents: 4, max_sandboxes: 2 },
-        },
-      },
       limits: {
         max_concurrent_tasks: 2,
         max_total_agents: 8,
@@ -101,11 +95,12 @@ describe("global config", () => {
       },
     });
 
-    expect(Object.keys(parsed.profiles)).toEqual(["web-external"]);
+    expect(parsed.limits.max_concurrent_tasks).toBe(2);
   });
 
-  it("defaults profiles to an empty record", () => {
-    const parsed = GlobalConfigSchema.parse({
+  it("rejects removed profile definitions", () => {
+    const result = GlobalConfigSchema.safeParse({
+      profiles: { "web-external": {} },
       limits: {
         max_concurrent_tasks: 2,
         max_total_agents: 8,
@@ -113,6 +108,6 @@ describe("global config", () => {
       },
     });
 
-    expect(parsed.profiles).toEqual({});
+    expect(result.success).toBe(false);
   });
 });

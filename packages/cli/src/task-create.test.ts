@@ -43,10 +43,6 @@ async function writeGlobalConfig(): Promise<string> {
   await writeFile(
     path,
     [
-      "profiles:",
-      "  web-external:",
-      "    budget: { max_usd: 30, max_turns: 400 }",
-      "    concurrency: { max_agents: 4, max_sandboxes: 2 }",
       "limits:",
       "  max_concurrent_tasks: 2",
       "  max_total_agents: 8",
@@ -64,14 +60,11 @@ async function writeTaskYaml(): Promise<string> {
     path,
     [
       "version: 1",
-      "profile: web-external",
       "task:",
       "  name: yaml-name",
       "  targets: [https://yaml.example]",
       "  mode: single",
       "  model: yaml/model",
-      "  budget: { max_usd: 12, max_turns: 180 }",
-      "  concurrency: { max_agents: 5, max_sandboxes: 3 }",
       "  sandbox:",
       "    image: attackgraph/pentest:latest",
       "",
@@ -103,7 +96,6 @@ class FakePrompter implements Prompter {
       text?: Record<string, string>;
       targets?: string[];
       mode?: "single" | "multi";
-      numbers?: Record<string, number>;
       confirm?: boolean;
     } = {},
   ) {}
@@ -125,17 +117,13 @@ class FakePrompter implements Prompter {
     return (this.answers.mode as T | undefined) ?? defaultValue;
   }
 
-  async number(label: string, defaultValue: number): Promise<number> {
-    return this.answers.numbers?.[label] ?? defaultValue;
-  }
-
   async confirm(): Promise<boolean> {
     return this.answers.confirm ?? true;
   }
 }
 
 describe("runTaskCreate", () => {
-  it("merges YAML over profile over defaults and submits the task", async () => {
+  it("merges YAML over defaults and submits the task", async () => {
     const globalConfigPath = await writeGlobalConfig();
     await writeTaskYaml();
     const server = await startTestServer();
@@ -154,11 +142,9 @@ describe("runTaskCreate", () => {
 
     expect(code).toBe(0);
     const summary = out.join("\n");
-    expect(summary).toContain("max_usd: 12");
-    expect(summary).toContain("max_turns: 180");
-    expect(summary).toContain("max_agents: 5");
-    expect(summary).toContain("max_sandboxes: 3");
     expect(summary).toContain("image: attackgraph/pentest:latest");
+    expect(summary).not.toContain("budget");
+    expect(summary).not.toContain("concurrency");
 
     expect(server.service.listTasks()).toHaveLength(1);
     expect(server.service.listTasks()[0]).toMatchObject({
@@ -177,12 +163,6 @@ describe("runTaskCreate", () => {
       text: { 任务名称: "cli-name", "模型（provider/model）": "cli/model" },
       targets: ["https://cli.example"],
       mode: "multi",
-      numbers: {
-        "预算上限（USD）": 7,
-        最大轮次: 50,
-        "并发 Agent 上限": 2,
-        并发沙箱上限: 1,
-      },
     });
 
     const code = await runTaskCreate(
@@ -206,10 +186,6 @@ describe("runTaskCreate", () => {
       mode: "multi",
       model: "cli/model",
     });
-    const summary = out.join("\n");
-    expect(summary).toContain("max_usd: 7");
-    expect(summary).toContain("max_turns: 50");
-    expect(summary).toContain("max_agents: 2");
   });
 
   it("cancels without submitting when the confirmation is declined", async () => {

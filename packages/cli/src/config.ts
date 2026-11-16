@@ -2,16 +2,10 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  type Budget,
-  type Concurrency,
-  DEFAULT_BUDGET,
-  DEFAULT_CONCURRENCY,
   DEFAULT_GLOBAL_CONFIG,
   formatZodError,
   type GlobalConfig,
   GlobalConfigSchema,
-  type Profile,
-  ProfileSchema,
   type SandboxConfig,
   type TaskConfigFile,
   TaskConfigFileSchema,
@@ -20,7 +14,7 @@ import {
 } from "@attackgraph/shared";
 import { parse as parseYaml } from "yaml";
 
-export { DEFAULT_BUDGET, DEFAULT_CONCURRENCY, DEFAULT_GLOBAL_CONFIG };
+export { DEFAULT_GLOBAL_CONFIG };
 
 export const DEFAULT_TASK_CONFIG_FILENAME = "attackgraph-task.yaml";
 
@@ -43,13 +37,10 @@ export interface TaskOverrides {
   mode?: TaskMode;
   model?: string;
   description?: string;
-  budget?: Partial<Budget>;
-  concurrency?: Partial<Concurrency>;
   sandbox?: SandboxConfig;
 }
 
 export interface MergeInput {
-  profile?: Profile | undefined;
   file?: TaskConfigFile | undefined;
   overrides?: TaskOverrides | undefined;
 }
@@ -62,54 +53,24 @@ function pick<T>(...values: Array<T | undefined>): T {
 }
 
 /**
- * Priority (high → low): CLI overrides > task YAML > profile > defaults
- * (DESIGN F.2.3). Nested budget/concurrency blocks merge field by field.
+ * Priority (high → low): CLI overrides > task YAML > defaults
+ * (DESIGN F.2.3).
  */
 export function mergeTaskSpec(input: MergeInput = {}): TaskSpec {
   const cli = input.overrides ?? {};
   const file = input.file?.task;
-  const profile = input.profile;
 
   const sandbox = cli.sandbox ?? file?.sandbox;
   const description = cli.description ?? file?.description;
 
-  const spec: TaskSpec = {
+  return {
     name: pick(cli.name, file?.name, ""),
     targets: pick(cli.targets, file?.targets === undefined ? undefined : [...file.targets], []),
     mode: pick<TaskMode>(cli.mode, file?.mode, "single"),
     model: pick(cli.model, file?.model, ""),
     ...(description === undefined || description.length === 0 ? {} : { description }),
-    budget: {
-      max_usd: pick(
-        cli.budget?.max_usd,
-        file?.budget?.max_usd,
-        profile?.budget?.max_usd,
-        DEFAULT_BUDGET.max_usd,
-      ),
-      max_turns: pick(
-        cli.budget?.max_turns,
-        file?.budget?.max_turns,
-        profile?.budget?.max_turns,
-        DEFAULT_BUDGET.max_turns,
-      ),
-    },
-    concurrency: {
-      max_agents: pick(
-        cli.concurrency?.max_agents,
-        file?.concurrency?.max_agents,
-        profile?.concurrency?.max_agents,
-        DEFAULT_CONCURRENCY.max_agents,
-      ),
-      max_sandboxes: pick(
-        cli.concurrency?.max_sandboxes,
-        file?.concurrency?.max_sandboxes,
-        profile?.concurrency?.max_sandboxes,
-        DEFAULT_CONCURRENCY.max_sandboxes,
-      ),
-    },
     ...(sandbox === undefined ? {} : { sandbox }),
   };
-  return spec;
 }
 
 function yamlError(path: string, error: unknown): Error {
@@ -142,7 +103,7 @@ export async function loadGlobalConfig(path: string): Promise<GlobalConfig> {
     raw = await readYamlFile(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { profiles: {}, limits: { ...DEFAULT_GLOBAL_CONFIG.limits } };
+      return { limits: { ...DEFAULT_GLOBAL_CONFIG.limits } };
     }
     throw error;
   }
@@ -182,26 +143,10 @@ export async function loadTaskConfigFile(
   return parsed.data;
 }
 
-/** Resolve `profile: <name>` against the global config. */
-export function resolveProfile(
-  config: GlobalConfig,
-  name: string | undefined,
-): Profile | undefined {
-  if (name === undefined) return undefined;
-  const profile = config.profiles[name];
-  if (profile === undefined) {
-    const known = Object.keys(config.profiles).sort();
-    const suffix = known.length === 0 ? "（未定义任何 profile）" : `；可用: ${known.join(", ")}`;
-    throw new Error(`未知 profile "${name}"${suffix}`);
-  }
-  return ProfileSchema.parse(profile);
-}
-
 /** Validate the final effective task spec before display/submission. */
-export function finalizeTaskConfig(spec: TaskSpec, profile?: string): TaskConfigFile {
+export function finalizeTaskConfig(spec: TaskSpec): TaskConfigFile {
   const parsed = TaskConfigFileSchema.safeParse({
     version: 1,
-    ...(profile === undefined ? {} : { profile }),
     task: spec,
   });
   if (!parsed.success) {

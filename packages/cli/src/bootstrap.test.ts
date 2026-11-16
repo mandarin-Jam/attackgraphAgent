@@ -49,7 +49,6 @@ function prompter(): Prompter {
     text: async () => texts.shift() ?? "",
     list: async (_label, defaults) => defaults,
     choice: async (_label, _choices, fallback) => fallback,
-    number: async (_label, fallback) => fallback,
     confirm: async (_label, fallback) => fallback,
   };
 }

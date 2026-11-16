@@ -13,12 +13,7 @@ export interface QuotaSnapshot {
   perTask: Array<{ taskId: string; agents: number; sandboxes: number }>;
 }
 
-export interface AgentAcquireOptions {
-  taskMaxAgents: number;
-}
-
 export interface SandboxAcquireOptions {
-  taskMaxSandboxes: number;
   agentId?: string;
 }
 
@@ -95,12 +90,11 @@ export class QuotaManager {
     return this.lease(state, () => this.tasks.delete(taskId));
   }
 
-  acquireAgent(taskId: string, agentId: string, options: AgentAcquireOptions): QuotaLease {
+  acquireAgent(taskId: string, agentId: string): QuotaLease {
     assertTaskId(taskId);
     if (agentId.trim().length === 0) {
       throw new AttackgraphError("VALIDATION_ERROR", "agentId 不能为空");
     }
-    assertPositiveInteger(options.taskMaxAgents, "taskMaxAgents");
     const key = `${taskId}\u0000${agentId}`;
     if (this.agents.has(key)) {
       throw new AttackgraphError("CONFLICT", `agent 已在运行: ${agentId}`, {
@@ -108,9 +102,6 @@ export class QuotaManager {
         taskId,
         agentId,
       });
-    }
-    if (this.taskAgentCount(taskId) >= options.taskMaxAgents) {
-      throw this.exceeded("agent", taskId, options.taskMaxAgents, agentId);
     }
     if (this.agents.size >= this.limits.max_total_agents) {
       throw this.exceeded("agent", taskId, this.limits.max_total_agents, agentId);
@@ -120,12 +111,8 @@ export class QuotaManager {
     return this.lease(state, () => this.agents.delete(key));
   }
 
-  acquireSandbox(taskId: string, options: SandboxAcquireOptions): QuotaLease {
+  acquireSandbox(taskId: string, options: SandboxAcquireOptions = {}): QuotaLease {
     assertTaskId(taskId);
-    assertPositiveInteger(options.taskMaxSandboxes, "taskMaxSandboxes");
-    if (this.taskSandboxCount(taskId) >= options.taskMaxSandboxes) {
-      throw this.exceeded("sandbox", taskId, options.taskMaxSandboxes, options.agentId);
-    }
     if (this.sandboxes.size >= this.limits.max_total_sandboxes) {
       throw this.exceeded("sandbox", taskId, this.limits.max_total_sandboxes, options.agentId);
     }

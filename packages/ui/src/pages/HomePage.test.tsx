@@ -209,7 +209,7 @@ describe("HomePage", () => {
     expect(screen.queryByRole("heading", { name: "任务控制台" })).toBeNull();
   });
 
-  it("creates a task with explicit budget and concurrency", async () => {
+  it("creates a task without budget or concurrency limits", async () => {
     const api = fakeApi({ tasks: [] });
     render(<HomePage client={api} onSelectTask={() => undefined} taskPollIntervalMs={1_000_000} />);
 
@@ -228,8 +228,10 @@ describe("HomePage", () => {
       target: { value: "provider/model" },
     });
 
-    expect((within(create).getByLabelText("预算 USD") as HTMLInputElement).value).toBe("20");
-    expect((within(create).getByLabelText("最多 Agent") as HTMLInputElement).value).toBe("4");
+    expect(within(create).queryByLabelText("预算 USD")).toBeNull();
+    expect(within(create).queryByLabelText("最大轮次")).toBeNull();
+    expect(within(create).queryByLabelText("最多 Agent")).toBeNull();
+    expect(within(create).queryByLabelText("最多沙箱")).toBeNull();
 
     fireEvent.click(within(create).getByRole("button", { name: "创建任务" }));
 
@@ -241,8 +243,6 @@ describe("HomePage", () => {
         targets: ["https://one.example", "https://two.example"],
         mode: "single",
         model: "provider/model",
-        budget: { max_usd: 20, max_turns: 200 },
-        concurrency: { max_agents: 4, max_sandboxes: 2 },
       },
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

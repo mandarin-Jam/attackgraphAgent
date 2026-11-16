@@ -10,7 +10,7 @@
 
 - **接入层**：浏览器工作台与 CLI 共用同一套 HTTP/SSE API；工作台由后端同源托管，首屏不需要单独的 Vite 服务。
 - **首次启动**：`bootstrap` 创建 `~/.config/attackgraph/`，复制可编辑技能包，读取 `.env`，并在已配置 API Key 时写入、拉取默认沙箱镜像。
-- **任务编排**：`TaskService` / `TaskRegistry` 管理任务生命周期与运行目录，准入控制负责预算与并发配额，`AgentTaskExecutor` 启动单/多 Agent 运行时并在终态落盘报告。
+- **任务编排**：`TaskService` / `TaskRegistry` 管理任务生命周期与运行目录，准入控制负责全局并发配额，`AgentTaskExecutor` 启动单/多 Agent 运行时并在终态落盘报告。
 - **Agent 运行时**：模型密钥只留在宿主；root agent 通过 `create_agent` 按技能装配 subagent，`communicate` 负责跨 Agent 通信，检查点把当前图上下文注入每次模型调用。
 - **工具面**：图工具写入追加式事件日志；报告工具生成漏洞报告；动作工具通过 Docker exec 在容器内执行命令、读写文件和维护进程。`tools.json` 只作为提示词目录，不映射成 typed 工具。
 - **图与产物**：事件日志经投影得到 chains/nodes/edges，布局由固定版本 elkjs 计算并缓存；终态生成任务总结、漏洞报告、CSV/JSON/SARIF 与 coverage，并写入全局 SQLite 漏洞索引。
@@ -27,7 +27,7 @@ flowchart TB
   subgraph APP["AttackGraph 本地应用 · 单 Node.js 进程 · 仅监听 loopback"]
     HTTP["接入与配置<br/>HTTP API + SSE（仅 loopback）<br/>任务 CRUD · 暂停 / 恢复 / 取消<br/>图 / 布局 / SVG · 报告 · 漏洞检索<br/>同源托管 React 工作台<br/>Bootstrap：~/.config/attackgraph<br/>技能包 · .env · 默认镜像"]
     ORCH["任务编排<br/>TaskService · TaskRegistry<br/>创建即启动 · 暂停 / 恢复 / 取消<br/>准入与配额（任务 / Agent / 沙箱）<br/>AgentTaskExecutor · 终态落盘<br/>SSE Hub 实时推送"]
-    RUNTIME["Agent 运行时<br/>@openai/agents<br/>Single / Multi Agent · root + subagents<br/>Model Provider（Key 仅宿主）<br/>检查点 · 预算 · 注释只读讨论<br/>SkillRegistry 按技能装配"]
+    RUNTIME["Agent 运行时<br/>@openai/agents<br/>Single / Multi Agent · root + subagents<br/>Model Provider（Key 仅宿主）<br/>检查点 · 用量统计 · 注释只读讨论<br/>SkillRegistry 按技能装配"]
     TOOLS["工具面<br/>图：graph_add / update / link<br/>graph_observe / status / summary<br/>报告：create / list / get<br/>协作：create_agent / communicate<br/>动作：run_command / read_file / write_file<br/>exec_command / read_output<br/>write_stdin / stop_process<br/>tools.json 仅注入提示词"]
     DATA["图、报告与索引<br/>events.jsonl 追加日志<br/>→ 投影 chains / nodes / edges / refs<br/>→ elkjs 布局缓存 + 拖拽位置<br/>任务总结 · 漏洞报告<br/>Markdown / CSV / JSON / SARIF / coverage<br/>全局 SQLite 漏洞索引<br/>runs/&lt;task-id&gt;：run / spec / workspace"]
   end
@@ -72,18 +72,18 @@ flowchart TB
 
 ## 功能点对照
 
-| 功能                               | 实现位置                                                                                            |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------- |
-| 任务创建即启动、暂停 / 恢复 / 取消 | `packages/server/src/task-service.ts`、`packages/agent/src/agent-loop.ts`                           |
-| 预算与并发配额                     | `packages/agent/src/budget.ts`、`packages/sandbox/src/quota.ts`、`packages/server/src/admission.ts` |
-| 图记录与实时画布                   | `packages/core/src/event-log.ts`、`packages/core/src/projection.ts`、`packages/ui/src/canvas/`      |
-| 布局缓存、拖拽位置与 SVG 导出      | `packages/layout/`、`packages/server/src/http.ts`                                                   |
-| 任务总结与漏洞报告                 | `packages/reports/`                                                                                 |
-| 跨任务漏洞检索                     | `packages/server/src/vuln-index.ts`                                                                 |
-| 单 / 多 Agent 与技能装配           | `packages/agent/src/multi-agent.ts`、`packages/agent/src/skills.ts`                                 |
-| 沙箱动作工具与工具目录             | `packages/agent/src/shell-tools.ts`、`packages/agent/src/process-tools.ts`、`packages/sandbox/`     |
-| 首次启动配置与默认镜像拉取         | `packages/cli/src/bootstrap.ts`                                                                     |
-| CLI 与内置工作台                   | `packages/cli/src/`、`packages/server/src/static.ts`、`packages/ui/`                                |
+| 功能                               | 实现位置                                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 任务创建即启动、暂停 / 恢复 / 取消 | `packages/server/src/task-service.ts`、`packages/agent/src/agent-loop.ts`                          |
+| 用量统计与并发配额                 | `packages/agent/src/usage.ts`、`packages/sandbox/src/quota.ts`、`packages/server/src/admission.ts` |
+| 图记录与实时画布                   | `packages/core/src/event-log.ts`、`packages/core/src/projection.ts`、`packages/ui/src/canvas/`     |
+| 布局缓存、拖拽位置与 SVG 导出      | `packages/layout/`、`packages/server/src/http.ts`                                                  |
+| 任务总结与漏洞报告                 | `packages/reports/`                                                                                |
+| 跨任务漏洞检索                     | `packages/server/src/vuln-index.ts`                                                                |
+| 单 / 多 Agent 与技能装配           | `packages/agent/src/multi-agent.ts`、`packages/agent/src/skills.ts`                                |
+| 沙箱动作工具与工具目录             | `packages/agent/src/shell-tools.ts`、`packages/agent/src/process-tools.ts`、`packages/sandbox/`    |
+| 首次启动配置与默认镜像拉取         | `packages/cli/src/bootstrap.ts`                                                                    |
+| CLI 与内置工作台                   | `packages/cli/src/`、`packages/server/src/static.ts`、`packages/ui/`                               |
 
 ## 系统配置
 
@@ -91,14 +91,14 @@ flowchart TB
 
 ### 配置来源与优先级
 
-| 配置层       | 位置                                   | 说明                                                                      |
-| ------------ | -------------------------------------- | ------------------------------------------------------------------------- |
-| 进程环境变量 | 启动 `attackgraph` 的环境              | 优先级最高；已存在的变量不会被任何 `.env` 覆盖                            |
-| 项目 `.env`  | `<cwd>/.env`                           | CLI 启动时加载；适合仓库内本地开发凭据                                    |
-| 全局 `.env`  | `~/.config/attackgraph/.env`           | `serve` 启动时加载；首次启动生成，权限 `600`，是发布包的主要配置入口      |
-| CLI 参数     | `serve` / `task create` / `index scan` | 覆盖路径、端口等运行参数                                                  |
-| 任务配置     | `attackgraph-task.yaml`                | 任务级预算、并发、模型与沙箱；交互式确认值 > 任务 YAML > profile > 默认值 |
-| 全局配置     | `~/.config/attackgraph/config.yaml`    | 可复用 `profiles` 与跨任务 `limits`；缺失时使用默认值                     |
+| 配置层       | 位置                                   | 说明                                                                 |
+| ------------ | -------------------------------------- | -------------------------------------------------------------------- |
+| 进程环境变量 | 启动 `attackgraph` 的环境              | 优先级最高；已存在的变量不会被任何 `.env` 覆盖                       |
+| 项目 `.env`  | `<cwd>/.env`                           | CLI 启动时加载；适合仓库内本地开发凭据                               |
+| 全局 `.env`  | `~/.config/attackgraph/.env`           | `serve` 启动时加载；首次启动生成，权限 `600`，是发布包的主要配置入口 |
+| CLI 参数     | `serve` / `task create` / `index scan` | 覆盖路径、端口等运行参数                                             |
+| 任务配置     | `attackgraph-task.yaml`                | 任务模型、说明与沙箱；交互式确认值 > 任务 YAML > 默认值              |
+| 全局配置     | `~/.config/attackgraph/config.yaml`    | 跨任务 `limits`；缺失时使用默认值                                    |
 
 配置目录默认是 `~/.config/attackgraph`（其次 `$XDG_CONFIG_HOME/attackgraph`），可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
 
@@ -156,17 +156,13 @@ flowchart TB
 | `task.mode`                  | `single` / `multi`                                                  |
 | `task.model`                 | `deepseek/<model>`、`openai/<model>` 或 `openai-compatible/<model>` |
 | `task.description`           | 可选，最多 4000 字符；注入 start / resume 提示词                    |
-| `task.budget`                | `max_usd`（默认 20）、`max_turns`（默认 200）                       |
-| `task.concurrency`           | `max_agents`（默认 4）、`max_sandboxes`（默认 2）                   |
 | `task.sandbox.image`         | 覆盖默认镜像；优先于 `ATTACKGRAPH_TOOLSET_IMAGE`                    |
 | `task.sandbox.env`           | 注入沙箱容器的环境变量                                              |
 | `task.sandbox.extra_hosts`   | Docker `--add-host` 条目，例如 `host.docker.internal:host-gateway`  |
-| `profile`                    | 引用 `config.yaml` 中的 profile；不能内联定义                       |
 
-全局 `config.yaml` 提供可复用 profiles 与跨任务上限：
+全局 `config.yaml` 提供跨任务上限：
 
 ```yaml
-profiles: {}
 limits:
   max_concurrent_tasks: 2
   max_total_agents: 8

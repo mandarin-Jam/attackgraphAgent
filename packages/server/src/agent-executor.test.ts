@@ -31,7 +31,6 @@ const baseConfig: TaskConfigFile = {
     targets: ["https://example.com"],
     mode: "single",
     model: "fake/model",
-    budget: { max_usd: 10, max_turns: 5 },
   },
 };
 
@@ -202,11 +201,6 @@ describe("SVC-3 Agent runtime wiring", () => {
     expect(graph.nodes).toHaveLength(1);
     expect(graph.nodes[0]?.title).toBe("完成侦察");
 
-    const spec = JSON.parse(await readFile(join(task.runDir, "task-spec.json"), "utf8")) as {
-      budget?: { max_turns?: number };
-    };
-    expect(spec.budget?.max_turns).toBe(5);
-
     const summary = await readFile(join(task.runDir, "task_summary.md"), "utf8");
     expect(summary).toContain("安全评估报告：runtime.example");
     expect((await service.reports(task.id)).summary).toContain("执行摘要");
@@ -317,7 +311,6 @@ describe("SVC-3 Agent runtime wiring", () => {
         targets: ["https://example.com"],
         mode: "multi",
         model: "fake/model",
-        concurrency: { max_agents: 2, max_sandboxes: 1 },
         sandbox: { image: "fake-sandbox:latest" },
       },
     });
@@ -432,10 +425,10 @@ describe("SVC-3 Agent runtime wiring", () => {
     });
   });
 
-  it("records a budget violation as an error outcome", async () => {
+  it("completes runs with many turns", async () => {
     const executor = new AgentTaskExecutor({
       runnerFactory: () => ({
-        run: async () => ({ turns: 9, usage: { inputTokens: 1, outputTokens: 1 } }),
+        run: async () => ({ turns: 9_999, usage: { inputTokens: 1, outputTokens: 1 } }),
       }),
     });
     service = new TaskService({ runsRoot: root, executor });
@@ -445,8 +438,7 @@ describe("SVC-3 Agent runtime wiring", () => {
     await service.resumeTask(task.id);
     await waitFor(() => service?.getTask(task.id).status === "completed");
     const record = service.getTask(task.id);
-    expect(record.outcome).toBe("error");
-    expect(record.errorSummary).toContain("预算");
+    expect(record.outcome).toBe("success");
     await waitFor(() => service?.isExecuting(task.id) === false);
   });
 });

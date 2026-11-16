@@ -109,12 +109,6 @@ task:
     - https://example.com
   mode: single # single | multi
   model: deepseek/deepseek-flash
-  budget:
-    max_usd: 20
-    max_turns: 200
-  concurrency:
-    max_agents: 4
-    max_sandboxes: 2
   sandbox:
     image: attackgraph-toolset:dev
 ```
@@ -197,7 +191,6 @@ pnpm --filter @attackgraph/ui dev
 全局并发上限与默认配置位于 `~/.config/attackgraph/config.yaml`：
 
 ```yaml
-profiles: {}
 limits:
   max_concurrent_tasks: 2
   max_total_agents: 8
@@ -269,12 +262,12 @@ pnpm test:package  # 临时全局安装发布包并冒烟同源 UI/API
 
 - **任务快照**：当前工作目录下的 `runs/<task-id>/`，是任务数据的唯一真相，删除任务时整目录删除；
 - **全局漏洞索引**：`$XDG_DATA_HOME/attackgraph/attackgraph.db`（默认 `~/.local/share/attackgraph/attackgraph.db`，可用 `ATTACKGRAPH_DB_PATH` 或 `--db` 覆盖），只保存可重建的派生数据，用于跨任务/跨工作目录的漏洞检索与统计；
-- **全局配置**：`~/.config/attackgraph/config.yaml`，保存可复用的 profile 与全局 limits；同目录下的 `.env` 保存模型密钥与工具集镜像，`skills/` 是发布包首次启动时生成的技能包副本。配置目录可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
+- **全局配置**：`~/.config/attackgraph/config.yaml`，保存全局 limits；同目录下的 `.env` 保存模型密钥与工具集镜像，`skills/` 是发布包首次启动时生成的技能包副本。配置目录可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
 
 ```text
 runs/<task-id>/
   run.json                 # 任务记录与状态
-  task-spec.json           # 创建时的任务配置（预算/并发/沙箱）
+  task-spec.json           # 创建时的任务配置（模型/说明/沙箱）
   events.jsonl             # 追加式事件日志（所有画布）
   task_summary.md          # 四段式任务总结
   vulnerabilities.json     # 漏洞列表
@@ -288,4 +281,4 @@ runs/<task-id>/
 
 ## 状态
 
-M1–M9 已完成：核心图、布局、本地后端、单/多 Agent、报告、UI、集成与安全加固均已落地。`TaskService` 通过 `TaskExecutor` 直接驱动 Agent 运行时（暂停/恢复/取消、预算、沙箱命令与报告落盘），并通过全局 SQLite 索引提供跨工作目录的漏洞检索；`pnpm test`、`pnpm test:e2e` 与可选的 Docker 集成测试共同作为发布门禁。
+M1–M9 已完成：核心图、布局、本地后端、单/多 Agent、报告、UI、集成与安全加固均已落地。`TaskService` 通过 `TaskExecutor` 直接驱动 Agent 运行时（暂停/恢复/取消、用量统计、沙箱命令与报告落盘），并通过全局 SQLite 索引提供跨工作目录的漏洞检索；`pnpm test`、`pnpm test:e2e` 与可选的 Docker 集成测试共同作为发布门禁。

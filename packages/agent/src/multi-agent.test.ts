@@ -51,7 +51,6 @@ function setup(handler: (context: SubAgentExecutionContext) => Promise<SubAgentO
   const coordinator = new MultiAgentCoordinator({
     parentStore: store,
     executor,
-    maxAgents: 2,
     now: () => new Date("2026-05-06T07:08:09.000Z"),
   });
   return { store, executor, coordinator };
@@ -129,7 +128,7 @@ describe("MultiAgentCoordinator", () => {
     expect(second.chain).toBe("root.recon-2");
   });
 
-  it("rejects work beyond the concurrent agent limit", async () => {
+  it("runs any number of subagents concurrently", async () => {
     let release: (() => void) | undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -139,15 +138,15 @@ describe("MultiAgentCoordinator", () => {
       return { status: "completed" };
     });
 
-    const first = coordinator.create({ name: "a", task: "1" });
-    const second = coordinator.create({ name: "b", task: "2" });
-    await expect(coordinator.create({ name: "c", task: "3" })).rejects.toMatchObject({
-      code: "AGENT_ERROR",
-      message: expect.stringContaining("上限"),
-    });
+    const running = [
+      coordinator.create({ name: "a", task: "1" }),
+      coordinator.create({ name: "b", task: "2" }),
+      coordinator.create({ name: "c", task: "3" }),
+    ];
+    expect(coordinator.activeCount()).toBe(3);
 
     release?.();
-    await Promise.all([first, second]);
+    await Promise.all(running);
     expect(coordinator.activeCount()).toBe(0);
   });
 

@@ -198,7 +198,6 @@ describe("INT-2 multi-agent chains and refs", () => {
     const coordinator = new MultiAgentCoordinator({
       parentStore: store(events, "root"),
       executor,
-      maxAgents: 2,
       now: () => new Date("2026-11-14T00:00:00.000Z"),
     });
 

@@ -465,25 +465,16 @@ describe("SandboxManager quota integration", () => {
       max_total_agents: 4,
       max_total_sandboxes: 2,
     });
-    const manager = new SandboxManager({
-      docker,
-      defaultImage: "image:1",
-      quota,
-      taskMaxSandboxes: 1,
-    });
+    const manager = new SandboxManager({ docker, defaultImage: "image:1", quota });
     return { docker, quota, manager };
   }
 
-  it("admits containers up to the task and global limits", async () => {
+  it("admits containers up to the global limit", async () => {
     const { manager } = quotaSetup();
     await manager.create({ taskId: "task-1" });
+    await expect(manager.create({ taskId: "task-1" })).resolves.toBeDefined();
 
-    await expect(manager.create({ taskId: "task-1" })).rejects.toMatchObject({
-      code: "CONFLICT",
-    });
-
-    await manager.create({ taskId: "task-2" });
-    await expect(manager.create({ taskId: "task-3" })).rejects.toMatchObject({
+    await expect(manager.create({ taskId: "task-2" })).rejects.toMatchObject({
       code: "CONFLICT",
     });
   });

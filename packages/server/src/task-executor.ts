@@ -10,7 +10,7 @@ import type { TaskEventStore } from "./event-store.js";
 
 export interface TaskExecutionRequest {
   task: TaskRecord;
-  /** Parsed task config retained by the service (budget, concurrency, sandbox). */
+  /** Parsed task config retained by the service (model, description, sandbox). */
   spec?: TaskSpec;
   /** Event store bound to the task; tools append through `store`. */
   events: TaskEventStore;

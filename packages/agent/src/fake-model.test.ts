@@ -8,13 +8,7 @@ import {
   Usage,
 } from "@openai/agents";
 import { describe, expect, it } from "vitest";
-import {
-  BudgetTracker,
-  createTaskAgent,
-  type GraphToolStore,
-  SdkAgentRunner,
-  SingleAgentLoop,
-} from "./index.js";
+import { createTaskAgent, type GraphToolStore, SdkAgentRunner, SingleAgentLoop } from "./index.js";
 
 /**
  * AGT-8: drive the real `@openai/agents` Runner through a scripted fake model.
@@ -133,11 +127,7 @@ function setup(steps: readonly Step[]) {
     reports,
   });
   const runner = new SdkAgentRunner(agent, { modelProvider: provider, tracingDisabled: true });
-  const loop = new SingleAgentLoop({
-    runner,
-    budget: new BudgetTracker({ max_usd: 1, max_turns: 10 }),
-    prompt: "开始评估",
-  });
+  const loop = new SingleAgentLoop({ runner, prompt: "开始评估" });
   return { graph, reports, model, loop };
 }
 

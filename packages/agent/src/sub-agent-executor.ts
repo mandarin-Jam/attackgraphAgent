@@ -7,7 +7,6 @@ import {
   SdkAgentRunner,
   SingleAgentLoop,
 } from "./agent-loop.js";
-import type { BudgetTracker } from "./budget.js";
 import {
   type AgentMessageBus,
   type AgentPresence,
@@ -29,7 +28,6 @@ export interface LoopSubAgentExecutorOptions {
   model: string;
   /** Each subagent gets its own store bound to its chain and agent name. */
   storeFor: (context: SubAgentExecutionContext) => GraphToolStore;
-  budgetFor: (context: SubAgentExecutionContext) => BudgetTracker;
   modelProvider?: ModelProvider;
   /** Shared task-level report store; subagents can archive findings into it. */
   reports?: ReportStore;
@@ -104,7 +102,6 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
       });
       const loop = new SingleAgentLoop({
         runner,
-        budget: this.options.budgetFor(context),
         prompt: context.task,
         projection: () => store.projection(),
         ...(this.options.control === undefined ? {} : { control: this.options.control }),

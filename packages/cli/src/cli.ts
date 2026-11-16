@@ -25,7 +25,7 @@ export const HELP = `AttackGraph CLI
   ~/.config/attackgraph/              全局配置、API 密钥、技能包（首次启动创建）
   ~/.config/attackgraph/skills/       可编辑的技能包
 
-配置优先级（高 → 低）: CLI 交互值 > 任务 YAML > profile > 默认值
+配置优先级（高 → 低）: CLI 交互值 > 任务 YAML > 默认值
 `;
 
 export interface CliDependencies {

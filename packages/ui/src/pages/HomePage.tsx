@@ -1,9 +1,4 @@
-import {
-  DEFAULT_BUDGET,
-  DEFAULT_CONCURRENCY,
-  type TaskConfigFile,
-  type TaskRecord,
-} from "@attackgraph/shared";
+import type { TaskConfigFile, TaskRecord } from "@attackgraph/shared";
 import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { IndexedVulnerability, VulnListResult, VulnStats } from "../api/client.js";
 import { PocDocumentModal } from "../components/PocDocumentModal.js";
@@ -63,10 +58,6 @@ interface TaskFormState {
   mode: "single" | "multi";
   model: string;
   description: string;
-  maxUsd: string;
-  maxTurns: string;
-  maxAgents: string;
-  maxSandboxes: string;
 }
 
 const EMPTY_TASK_FORM: TaskFormState = {
@@ -75,10 +66,6 @@ const EMPTY_TASK_FORM: TaskFormState = {
   mode: "single",
   model: "",
   description: "",
-  maxUsd: String(DEFAULT_BUDGET.max_usd),
-  maxTurns: String(DEFAULT_BUDGET.max_turns),
-  maxAgents: String(DEFAULT_CONCURRENCY.max_agents),
-  maxSandboxes: String(DEFAULT_CONCURRENCY.max_sandboxes),
 };
 
 const DATE_FORMAT = new Intl.DateTimeFormat("zh-CN", {
@@ -90,17 +77,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function positiveNumber(value: string, label: string, integer = false): number {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    throw new Error(`${label}必须大于 0`);
-  }
-  if (integer && !Number.isInteger(parsed)) {
-    throw new Error(`${label}必须是整数`);
-  }
-  return parsed;
-}
-
 function parseTargets(text: string): string[] {
   return text
     .split(/[\n,]/)
@@ -108,7 +84,7 @@ function parseTargets(text: string): string[] {
     .filter((target) => target.length > 0);
 }
 
-/** Build a task config from the form; budget/concurrency are always explicit. */
+/** Build a task config from the form. */
 export function buildTaskConfig(form: TaskFormState): TaskConfigFile {
   const name = form.name.trim();
   if (name === "") throw new Error("任务名称不能为空");
@@ -126,14 +102,6 @@ export function buildTaskConfig(form: TaskFormState): TaskConfigFile {
       mode: form.mode,
       model,
       ...(description === "" ? {} : { description }),
-      budget: {
-        max_usd: positiveNumber(form.maxUsd, "预算上限"),
-        max_turns: positiveNumber(form.maxTurns, "最大轮次", true),
-      },
-      concurrency: {
-        max_agents: positiveNumber(form.maxAgents, "最多 Agent", true),
-        max_sandboxes: positiveNumber(form.maxSandboxes, "最多沙箱", true),
-      },
     },
   };
 }
@@ -435,46 +403,6 @@ export function HomePage({
                       value={form.description}
                       placeholder="凭据、范围、提示等上下文，会提供给 Agent"
                       onChange={(event) => setForm({ ...form, description: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>预算 USD</span>
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      value={form.maxUsd}
-                      onChange={(event) => setForm({ ...form, maxUsd: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>最大轮次</span>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={form.maxTurns}
-                      onChange={(event) => setForm({ ...form, maxTurns: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>最多 Agent</span>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={form.maxAgents}
-                      onChange={(event) => setForm({ ...form, maxAgents: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>最多沙箱</span>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={form.maxSandboxes}
-                      onChange={(event) => setForm({ ...form, maxSandboxes: event.target.value })}
                     />
                   </label>
                 </div>

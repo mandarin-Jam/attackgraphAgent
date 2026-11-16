@@ -188,7 +188,6 @@ describe("Web CTF lab", () => {
         targets: [labUrl],
         mode: "single",
         model: "fake/model",
-        budget: { max_usd: 1, max_turns: 5 },
       },
     };
     const task = await service.createTask(config);

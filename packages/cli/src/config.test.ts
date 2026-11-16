@@ -4,14 +4,11 @@ import { join } from "node:path";
 import type { TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  DEFAULT_BUDGET,
-  DEFAULT_CONCURRENCY,
   finalizeTaskConfig,
   loadGlobalConfig,
   loadTaskConfigFile,
   mergeTaskSpec,
   resolveConfigPath,
-  resolveProfile,
 } from "./config.js";
 
 let dir: string;
@@ -40,39 +37,22 @@ function taskFile(overrides: Partial<TaskConfigFile["task"]> = {}): TaskConfigFi
 describe("mergeTaskSpec", () => {
   it("applies defaults when nothing else is configured", () => {
     const spec = mergeTaskSpec();
-    expect(spec.budget).toEqual(DEFAULT_BUDGET);
-    expect(spec.concurrency).toEqual(DEFAULT_CONCURRENCY);
     expect(spec.mode).toBe("single");
+    expect(spec.name).toBe("");
+    expect(spec.targets).toEqual([]);
   });
 
-  it("merges budget and concurrency field by field in priority order", () => {
+  it("prefers task YAML over defaults and CLI over YAML", () => {
     const spec = mergeTaskSpec({
-      profile: {
-        budget: { max_usd: 10, max_turns: 300 },
-        concurrency: { max_agents: 3, max_sandboxes: 1 },
-      },
-      file: taskFile({ budget: { max_usd: 12, max_turns: 150 } }),
-      overrides: { budget: { max_usd: 15 } },
-    });
-
-    expect(spec.budget).toEqual({ max_usd: 15, max_turns: 150 });
-    expect(spec.concurrency).toEqual({ max_agents: 3, max_sandboxes: 1 });
-  });
-
-  it("prefers task YAML over the profile and CLI over both", () => {
-    const spec = mergeTaskSpec({
-      profile: { concurrency: { max_agents: 2, max_sandboxes: 2 } },
       file: taskFile({
         name: "from-yaml",
         targets: ["https://yaml.example"],
-        concurrency: { max_agents: 5, max_sandboxes: 2 },
       }),
       overrides: { name: "from-cli", targets: ["https://cli.example"] },
     });
 
     expect(spec.name).toBe("from-cli");
     expect(spec.targets).toEqual(["https://cli.example"]);
-    expect(spec.concurrency).toEqual({ max_agents: 5, max_sandboxes: 2 });
   });
 
   it("keeps an optional sandbox block from YAML unless overridden", () => {
@@ -81,6 +61,14 @@ describe("mergeTaskSpec", () => {
     expect(mergeTaskSpec({ file, overrides: { sandbox: { image: "custom:1" } } }).sandbox).toEqual({
       image: "custom:1",
     });
+  });
+
+  it("keeps the description from YAML unless overridden", () => {
+    const file = taskFile({ description: "from-yaml" });
+    expect(mergeTaskSpec({ file }).description).toBe("from-yaml");
+    expect(mergeTaskSpec({ file, overrides: { description: "from-cli" } }).description).toBe(
+      "from-cli",
+    );
   });
 });
 
@@ -101,7 +89,6 @@ describe("loadTaskConfigFile", () => {
       path,
       [
         "version: 1",
-        "profile: web-external",
         "task:",
         "  name: example",
         "  targets: [https://example.com]",
@@ -113,7 +100,6 @@ describe("loadTaskConfigFile", () => {
     );
     expect(await loadTaskConfigFile(path)).toMatchObject({
       version: 1,
-      profile: "web-external",
       task: { name: "example", mode: "single" },
     });
   });
@@ -142,44 +128,40 @@ describe("loadTaskConfigFile", () => {
     await expect(loadTaskConfigFile(path)).rejects.toThrow(/task\.targets/);
   });
 
-  it("rejects an inline profile definition", async () => {
-    const path = join(dir, "inline.yaml");
+  it("rejects budget and concurrency blocks", async () => {
+    const path = join(dir, "legacy.yaml");
     await writeFile(
       path,
       [
         "version: 1",
-        "profile:",
-        "  budget: { max_usd: 1, max_turns: 1 }",
         "task:",
         "  name: example",
         "  targets: [https://example.com]",
         "  mode: single",
         "  model: provider/model",
+        "  budget: { max_usd: 1, max_turns: 1 }",
+        "  concurrency: { max_agents: 1, max_sandboxes: 1 }",
         "",
       ].join("\n"),
       "utf8",
     );
-    await expect(loadTaskConfigFile(path)).rejects.toThrow(/profile/);
+    await expect(loadTaskConfigFile(path)).rejects.toThrow(/任务配置/);
   });
 });
 
-describe("loadGlobalConfig / resolveProfile", () => {
+describe("loadGlobalConfig", () => {
   it("falls back to defaults when the global config is absent", async () => {
     const config = await loadGlobalConfig(join(dir, "missing.yaml"));
-    expect(config.profiles).toEqual({});
     expect(config.limits.max_concurrent_tasks).toBe(2);
   });
 
-  it("loads profiles and resolves a known one", async () => {
+  it("loads global limits", async () => {
     const path = join(dir, "config.yaml");
     await writeFile(
       path,
       [
-        "profiles:",
-        "  web-external:",
-        "    budget: { max_usd: 30, max_turns: 400 }",
         "limits:",
-        "  max_concurrent_tasks: 2",
+        "  max_concurrent_tasks: 3",
         "  max_total_agents: 8",
         "  max_total_sandboxes: 4",
         "",
@@ -187,14 +169,7 @@ describe("loadGlobalConfig / resolveProfile", () => {
       "utf8",
     );
     const config = await loadGlobalConfig(path);
-    expect(resolveProfile(config, "web-external")).toEqual({
-      budget: { max_usd: 30, max_turns: 400 },
-    });
-  });
-
-  it("reports unknown profiles with the available names", async () => {
-    const config = await loadGlobalConfig(join(dir, "missing.yaml"));
-    expect(() => resolveProfile(config, "nope")).toThrow(/未知 profile/);
+    expect(config.limits.max_concurrent_tasks).toBe(3);
   });
 });
 
@@ -206,11 +181,13 @@ describe("finalizeTaskConfig", () => {
   });
 
   it("validates a complete config", () => {
-    const config = finalizeTaskConfig(
-      { name: "example", targets: ["https://example.com"], mode: "multi", model: "p/m" },
-      "web-external",
-    );
-    expect(config).toMatchObject({ version: 1, profile: "web-external" });
+    const config = finalizeTaskConfig({
+      name: "example",
+      targets: ["https://example.com"],
+      mode: "multi",
+      model: "p/m",
+    });
+    expect(config).toMatchObject({ version: 1, task: { mode: "multi" } });
   });
 });
 

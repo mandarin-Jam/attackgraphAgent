@@ -1428,18 +1428,11 @@ attackgraph task create      # CLI 交互式确认初始任务配置（目标、
 
 ```yaml
 version: 1
-profile: web-external # 只引用，不内联定义
 task:
   name: "example.com 外部评估"
   targets: ["https://example.com"]
   mode: single # single | multi
   model: "..." # provider/model
-  budget:
-    max_usd: 20
-    max_turns: 200
-  concurrency: # 每任务上限
-    max_agents: 4
-    max_sandboxes: 2
   sandbox:
     image: "attackgraph/pentest:latest"
 ```
@@ -1447,11 +1440,6 @@ task:
 全局配置（`~/.config/attackgraph/config.yaml`，示意）：
 
 ```yaml
-profiles:
-  web-external:
-    budget: { max_usd: 20, max_turns: 200 }
-    concurrency: { max_agents: 4, max_sandboxes: 2 }
-
 limits: # 全局总上限（跨任务）
   max_concurrent_tasks: 2
   max_total_agents: 8

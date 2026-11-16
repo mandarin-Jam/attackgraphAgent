@@ -1,4 +1,4 @@
-import { AttackgraphError, ChainNameSchema, DEFAULT_CONCURRENCY } from "@attackgraph/shared";
+import { AttackgraphError, ChainNameSchema } from "@attackgraph/shared";
 import { type FunctionTool, type ToolInputParameters, tool } from "@openai/agents";
 import { z } from "zod";
 import { GraphToolService, type GraphToolStore } from "./graph-tools.js";
@@ -60,8 +60,6 @@ export interface MultiAgentCoordinatorOptions {
   executor: SubAgentExecutor;
   /** When provided, `create_agent` requires a known skill name. */
   skills?: SkillCatalog;
-  /** Maximum concurrently running subagents (task `concurrency.max_agents`). */
-  maxAgents?: number;
   signal?: AbortSignal;
   now?: () => Date;
 }
@@ -100,7 +98,6 @@ export class MultiAgentCoordinator {
   readonly parentStore: GraphToolStore;
   private readonly executor: SubAgentExecutor;
   private readonly skills: SkillCatalog | undefined;
-  private readonly maxAgents: number;
   private readonly signal: AbortSignal | undefined;
   private readonly now: () => Date;
   private readonly agents = new Map<string, SubAgentRecord>();
@@ -112,13 +109,9 @@ export class MultiAgentCoordinator {
     this.parentStore = options.parentStore;
     this.executor = options.executor;
     this.skills = options.skills;
-    this.maxAgents = options.maxAgents ?? DEFAULT_CONCURRENCY.max_agents;
     this.signal = options.signal;
     this.now = options.now ?? (() => new Date());
     this.links = new GraphToolService(options.parentStore);
-    if (!Number.isInteger(this.maxAgents) || this.maxAgents <= 0) {
-      throw new AttackgraphError("VALIDATION_ERROR", "maxAgents 必须为正整数");
-    }
   }
 
   list(): SubAgentRecord[] {
@@ -148,11 +141,6 @@ export class MultiAgentCoordinator {
       request.skill === undefined ? undefined : this.skills?.require(request.skill.trim());
     if (this.signal?.aborted === true) {
       throw new AttackgraphError("AGENT_ERROR", "父任务已取消，不能创建 subagent");
-    }
-    if (this.activeCount() >= this.maxAgents) {
-      throw new AttackgraphError("AGENT_ERROR", `并发 subagent 已达到上限 ${this.maxAgents}`, {
-        maxAgents: this.maxAgents,
-      });
     }
 
     this.sequence += 1;

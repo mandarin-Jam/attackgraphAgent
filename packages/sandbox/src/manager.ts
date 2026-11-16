@@ -55,8 +55,6 @@ export interface CreateSandboxOptions {
   workingDir?: string;
   /** Host paths bind-mounted into the container. */
   mounts?: readonly SandboxMount[];
-  /** Per-task sandbox cap; overrides the manager default. */
-  taskMaxSandboxes?: number;
 }
 
 export interface SandboxMount {
@@ -81,8 +79,6 @@ export interface SandboxManagerOptions {
   now?: () => Date;
   /** SBX-5 admission control; when set, create/destroy manage leases. */
   quota?: QuotaManager;
-  /** Default per-task sandbox cap used with `quota` (default 4). */
-  taskMaxSandboxes?: number;
 }
 
 export function describeDockerFailure(operation: string, error: unknown): AttackgraphError {
@@ -206,7 +202,6 @@ export class SandboxManager {
   private readonly randomSuffix: () => string;
   private readonly now: () => Date;
   private readonly quota: QuotaManager | undefined;
-  private readonly taskMaxSandboxes: number;
   private readonly sandboxes = new Map<string, Sandbox>();
   private readonly leases = new Map<string, QuotaLease>();
 
@@ -220,7 +215,6 @@ export class SandboxManager {
     this.randomSuffix = options.randomSuffix ?? (() => randomBytes(4).toString("hex"));
     this.now = options.now ?? (() => new Date());
     this.quota = options.quota;
-    this.taskMaxSandboxes = options.taskMaxSandboxes ?? 4;
   }
 
   /** Verify the Docker daemon is reachable before a task starts. */
@@ -314,7 +308,6 @@ export class SandboxManager {
     const extraHosts = assertExtraHosts(options.extraHosts ?? this.extraHosts);
     const binds = assertMounts(options.mounts);
     const lease = this.quota?.acquireSandbox(taskId, {
-      taskMaxSandboxes: options.taskMaxSandboxes ?? this.taskMaxSandboxes,
       ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
     });
 

@@ -35,49 +35,46 @@ describe("QuotaManager tasks", () => {
 });
 
 describe("QuotaManager agents", () => {
-  it("enforces the per-task agent limit", () => {
-    const quota = manager();
-    const first = quota.acquireAgent("t1", "a1", { taskMaxAgents: 2 });
-    quota.acquireAgent("t1", "a2", { taskMaxAgents: 2 });
-
-    expect(() => quota.acquireAgent("t1", "a3", { taskMaxAgents: 2 })).toThrow(/agent并发/);
-    expect(quota.activeAgents("t1")).toBe(2);
-
-    first.release();
-    expect(() => quota.acquireAgent("t1", "a3", { taskMaxAgents: 2 })).not.toThrow();
+  it("does not impose a per-task agent limit", () => {
+    const quota = manager({ max_total_agents: 10 });
+    for (const agentId of ["a1", "a2", "a3", "a4", "a5"]) {
+      expect(() => quota.acquireAgent("t1", agentId)).not.toThrow();
+    }
+    expect(quota.activeAgents("t1")).toBe(5);
   });
 
   it("enforces the global agent limit across tasks", () => {
     const quota = manager({ max_total_agents: 2 });
-    quota.acquireAgent("t1", "a1", { taskMaxAgents: 9 });
-    quota.acquireAgent("t2", "a2", { taskMaxAgents: 9 });
+    quota.acquireAgent("t1", "a1");
+    quota.acquireAgent("t2", "a2");
 
-    expect(() => quota.acquireAgent("t3", "a3", { taskMaxAgents: 9 })).toThrow(/agent并发/);
+    expect(() => quota.acquireAgent("t3", "a3")).toThrow(/agent并发/);
     expect(quota.activeAgents()).toBe(2);
   });
 
   it("rejects a duplicate running agent", () => {
     const quota = manager();
-    quota.acquireAgent("t1", "a1", { taskMaxAgents: 5 });
-    expect(() => quota.acquireAgent("t1", "a1", { taskMaxAgents: 5 })).toThrow(/已在运行/);
+    quota.acquireAgent("t1", "a1");
+    expect(() => quota.acquireAgent("t1", "a1")).toThrow(/已在运行/);
   });
 });
 
 describe("QuotaManager sandboxes", () => {
-  it("enforces per-task and global sandbox limits", () => {
-    const quota = manager();
-    quota.acquireSandbox("t1", { taskMaxSandboxes: 1 });
-    expect(() => quota.acquireSandbox("t1", { taskMaxSandboxes: 1 })).toThrow(/沙箱并发/);
+  it("enforces the global sandbox limit without a per-task cap", () => {
+    const quota = manager({ max_total_sandboxes: 3 });
+    quota.acquireSandbox("t1");
+    quota.acquireSandbox("t1");
+    expect(quota.activeSandboxes("t1")).toBe(2);
 
-    quota.acquireSandbox("t2", { taskMaxSandboxes: 1 });
-    expect(() => quota.acquireSandbox("t3", { taskMaxSandboxes: 1 })).toThrow(/沙箱并发/);
-    expect(quota.activeSandboxes()).toBe(2);
+    quota.acquireSandbox("t2");
+    expect(() => quota.acquireSandbox("t3")).toThrow(/沙箱并发/);
+    expect(quota.activeSandboxes()).toBe(3);
   });
 
   it("reports per-task counts in snapshots", () => {
     const quota = manager();
-    const sandbox = quota.acquireSandbox("t1", { taskMaxSandboxes: 2, agentId: "a1" });
-    quota.acquireAgent("t1", "a1", { taskMaxAgents: 2 });
+    const sandbox = quota.acquireSandbox("t1", { agentId: "a1" });
+    quota.acquireAgent("t1", "a1");
 
     expect(quota.snapshot("t1")).toEqual({
       tasks: 0,
@@ -103,7 +100,6 @@ describe("QuotaManager validation", () => {
     ).toThrow(/max_concurrent_tasks/);
     const quota = manager();
     expect(() => quota.acquireTask(" ")).toThrow(/taskId/);
-    expect(() => quota.acquireAgent("t1", " ", { taskMaxAgents: 1 })).toThrow(/agentId/);
-    expect(() => quota.acquireSandbox("t1", { taskMaxSandboxes: 0 })).toThrow(/taskMaxSandboxes/);
+    expect(() => quota.acquireAgent("t1", " ")).toThrow(/agentId/);
   });
 });

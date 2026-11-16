@@ -1,15 +1,12 @@
 import { stringify } from "yaml";
 import { ApiClient, ApiError, DEFAULT_SERVER_URL, describeTransportError } from "./client.js";
 import {
-  DEFAULT_BUDGET,
-  DEFAULT_CONCURRENCY,
   defaultGlobalConfigPath,
   finalizeTaskConfig,
   loadGlobalConfig,
   loadTaskConfigFile,
   mergeTaskSpec,
   resolveConfigPath,
-  resolveProfile,
   type TaskOverrides,
 } from "./config.js";
 import { type Prompter, promptTaskOverrides, ReadlinePrompter } from "./prompt.js";
@@ -42,8 +39,8 @@ export interface TaskCreateOptions {
 }
 
 /**
- * CLI-2/CLI-3: resolve the effective task config (CLI > YAML > profile >
- * defaults), show it, and submit it to the local control plane.
+ * CLI-2/CLI-3: resolve the effective task config (CLI > YAML > defaults),
+ * show it, and submit it to the local control plane.
  */
 export async function runTaskCreate(
   options: TaskCreateOptions,
@@ -56,28 +53,20 @@ export async function runTaskCreate(
   let prompter: Prompter | undefined;
   let ownsPrompter = false;
   try {
-    const global = await loadGlobalConfig(globalConfigPath);
+    await loadGlobalConfig(globalConfigPath);
     const file = await loadTaskConfigFile(configPath, {
       required: options.configPath !== undefined,
     });
-    const profile = resolveProfile(global, file?.profile);
 
-    const base = mergeTaskSpec({ file: file ?? undefined, profile });
+    const base = mergeTaskSpec({ file: file ?? undefined });
     let overrides: TaskOverrides | undefined;
     if (options.interactive === true) {
       prompter = options.prompter ?? new ReadlinePrompter();
       ownsPrompter = options.prompter === undefined;
-      overrides = await promptTaskOverrides(prompter, {
-        ...base,
-        budget: base.budget ?? DEFAULT_BUDGET,
-        concurrency: base.concurrency ?? DEFAULT_CONCURRENCY,
-      });
+      overrides = await promptTaskOverrides(prompter, base);
     }
 
-    const config = finalizeTaskConfig(
-      mergeTaskSpec({ file: file ?? undefined, profile, overrides }),
-      file?.profile,
-    );
+    const config = finalizeTaskConfig(mergeTaskSpec({ file: file ?? undefined, overrides }));
 
     io.out("即将创建任务：");
     io.out(stringify(config).trimEnd());

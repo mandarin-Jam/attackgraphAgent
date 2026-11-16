@@ -9,12 +9,12 @@ import {
   Runner,
   RunState,
 } from "@openai/agents";
-import type { BudgetSnapshot, BudgetTracker, TokenUsage } from "./budget.js";
 import { createGraphContextFilter } from "./checkpoints.js";
 import { createGraphTools, type GraphToolStore } from "./graph-tools.js";
 import { buildSystemPrompt, type ToolCatalogEntry } from "./prompts.js";
 import { createReportTools } from "./report-tools.js";
 import type { AgentSkill, SkillSummary } from "./skills.js";
+import { type TokenUsage, UsageTracker } from "./usage.js";
 
 export type AgentControlState = "running" | "pause_requested" | "cancelled";
 
@@ -141,11 +141,13 @@ export interface AgentLoopSnapshot {
   status: LoopStatus;
   turns: number;
   usage: TokenUsage;
-  budget: BudgetSnapshot;
   statePresent: boolean;
   output?: string;
   error?: AgentLoopError;
 }
+
+/** The SDK runner still requires a turn count; there is no task-level ceiling. */
+export const UNLIMITED_TURNS = Number.MAX_SAFE_INTEGER;
 
 export interface AgentLoopResult extends AgentLoopSnapshot {
   status: TerminalStatus;
@@ -157,7 +159,6 @@ export const DEFAULT_RESUME_PROMPT =
 
 export interface SingleAgentLoopOptions {
   runner: AgentRunPort;
-  budget: BudgetTracker;
   /** Initial task prompt for a fresh run. */
   prompt: string;
   control?: AgentControl;
@@ -170,14 +171,14 @@ export interface SingleAgentLoopOptions {
 }
 
 /**
- * AGT-5: single-agent task loop. The loop owns status transitions, budget
+ * AGT-5: single-agent task loop. The loop owns status transitions, usage
  * accounting, and pause/resume/cancel checkpoints; the run port owns the SDK.
  */
 export class SingleAgentLoop {
   readonly control: AgentControl;
 
   private readonly runner: AgentRunPort;
-  private readonly budget: BudgetTracker;
+  private readonly usage = new UsageTracker();
   private readonly prompt: string;
   private readonly resumePrompt: string;
   private readonly baseFilter: CallModelInputFilter;
@@ -190,7 +191,6 @@ export class SingleAgentLoop {
 
   constructor(options: SingleAgentLoopOptions) {
     this.runner = options.runner;
-    this.budget = options.budget;
     this.prompt = options.prompt;
     this.control = options.control ?? new AgentControl();
     this.resumePrompt = options.resumePrompt ?? DEFAULT_RESUME_PROMPT;
@@ -206,16 +206,11 @@ export class SingleAgentLoop {
   }
 
   snapshot(): AgentLoopSnapshot {
-    const budget = this.budget.snapshot();
-    const usage: TokenUsage = {
-      inputTokens: budget.inputTokens,
-      outputTokens: budget.outputTokens,
-    };
+    const usage = this.usage.snapshot();
     return {
       status: this.status,
-      turns: budget.turns,
-      usage,
-      budget,
+      turns: usage.turns,
+      usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens },
       statePresent: this.serializedState !== undefined,
       ...(this.output === undefined ? {} : { output: this.output }),
       ...(this.error === undefined ? {} : { error: this.error }),
@@ -272,14 +267,6 @@ export class SingleAgentLoop {
   }
 
   private async execute(prompt: string): Promise<AgentLoopResult> {
-    const remaining = this.budget.remainingTurns();
-    if (remaining <= 0) {
-      return this.finish("error", {
-        code: "MAX_TURNS",
-        message: "任务已达到最大轮次预算",
-      });
-    }
-
     this.status = "running";
     this.error = undefined;
     this.emit();
@@ -290,18 +277,17 @@ export class SingleAgentLoop {
         serializedState: this.serializedState,
         inputFilter: createPauseAwareFilter(this.control, this.baseFilter),
         signal: this.control.signal,
-        maxTurns: remaining,
+        maxTurns: UNLIMITED_TURNS,
         control: this.control,
       });
 
       if (outcome.serializedState !== undefined) this.serializedState = outcome.serializedState;
       if (outcome.output !== undefined) this.output = outcome.output;
-      if (outcome.usage !== undefined) this.budget.recordUsage(outcome.usage);
-      if (outcome.turns !== undefined && outcome.turns > 0) this.budget.recordTurn(outcome.turns);
+      if (outcome.usage !== undefined) this.usage.recordUsage(outcome.usage);
+      if (outcome.turns !== undefined && outcome.turns > 0) this.usage.recordTurn(outcome.turns);
 
       if (this.control.cancelled) return this.finish("cancelled");
       if (this.control.pauseRequested) return this.finish("paused");
-      this.budget.assertWithinBudget();
       return this.finish("completed");
     } catch (error) {
       if (this.control.cancelled) return this.finish("cancelled");

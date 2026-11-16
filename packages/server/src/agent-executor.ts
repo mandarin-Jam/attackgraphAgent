@@ -6,7 +6,6 @@ import {
   AgentMessageBus,
   AgentPresence,
   type AgentRunPort,
-  BudgetTracker,
   buildTaskResumePrompt,
   buildTaskStartPrompt,
   createCommunicationTool,
@@ -61,8 +60,6 @@ import {
 } from "@attackgraph/sandbox";
 import {
   AttackgraphError,
-  DEFAULT_BUDGET,
-  DEFAULT_CONCURRENCY,
   type GlobalLimits,
   type TaskRecord,
   type TaskSpec,
@@ -335,9 +332,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
         ...(this.options.spec?.sandbox?.env === undefined
           ? {}
           : { env: this.options.spec.sandbox.env }),
-        ...(this.options.spec?.concurrency === undefined
-          ? {}
-          : { taskMaxSandboxes: this.options.spec.concurrency.max_sandboxes }),
       });
       sandboxId = sandbox.id;
       await this.manager.start(sandbox.id);
@@ -381,7 +375,6 @@ export class AgentTaskExecutor implements TaskExecutor {
     const now = this.options.now ?? (() => new Date());
     const control = new AgentControl();
     const reports = await loadReportBook(runDir);
-    const budget = new BudgetTracker(spec?.budget ?? DEFAULT_BUDGET);
 
     const configuredToolset = (
       this.options.toolsetImage ?? process.env.ATTACKGRAPH_TOOLSET_IMAGE
@@ -454,9 +447,6 @@ export class AgentTaskExecutor implements TaskExecutor {
         },
         model: modelName,
         storeFor,
-        // Subagents share the task budget; multi-agent runs cannot multiply
-        // the configured turn/USD ceiling.
-        budgetFor: () => budget,
         ...(resolved === undefined ? {} : { modelProvider: resolved }),
         reports,
         control,
@@ -467,9 +457,8 @@ export class AgentTaskExecutor implements TaskExecutor {
       });
       coordinator = new MultiAgentCoordinator({
         parentStore: rootStore,
-        executor: this.withAgentQuota(subagents, task.id, spec),
+        executor: this.withAgentQuota(subagents, task.id),
         skills: this.skills,
-        maxAgents: spec?.concurrency?.max_agents ?? DEFAULT_CONCURRENCY.max_agents,
         signal: control.signal,
         now,
       });
@@ -498,7 +487,6 @@ export class AgentTaskExecutor implements TaskExecutor {
       new SdkAgentRunner(agent, resolved === undefined ? {} : { modelProvider: resolved });
     const loop = new SingleAgentLoop({
       runner,
-      budget,
       prompt:
         request.resume === true
           ? buildTaskResumePrompt(taskPromptOptions(task, shell, spec?.description))
@@ -564,18 +552,12 @@ export class AgentTaskExecutor implements TaskExecutor {
   }
 
   /** SBX-5: bound subagents by both per-task and global ceilings. */
-  private withAgentQuota(
-    inner: SubAgentExecutor,
-    taskId: string,
-    spec: TaskSpec | undefined,
-  ): SubAgentExecutor {
+  private withAgentQuota(inner: SubAgentExecutor, taskId: string): SubAgentExecutor {
     const quota = this.quota;
     if (quota === undefined) return inner;
     return {
       run: async (context) => {
-        const lease = quota.acquireAgent(taskId, context.id, {
-          taskMaxAgents: spec?.concurrency?.max_agents ?? DEFAULT_CONCURRENCY.max_agents,
-        });
+        const lease = quota.acquireAgent(taskId, context.id);
         try {
           return await inner.run(context);
         } finally {

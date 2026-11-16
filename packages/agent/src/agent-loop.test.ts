@@ -8,13 +8,13 @@ import {
   type AgentRunOutcome,
   type AgentRunPort,
   type AgentRunRequest,
-  BudgetTracker,
   createPauseAwareFilter,
   createTaskAgent,
   DEFAULT_RESUME_PROMPT,
   PAUSE_INSTRUCTION,
   SdkAgentRunner,
   SingleAgentLoop,
+  UNLIMITED_TURNS,
 } from "./index.js";
 
 class FakeRunPort implements AgentRunPort {
@@ -31,10 +31,6 @@ class FakeRunPort implements AgentRunPort {
   }
 }
 
-function budget(maxTurns = 10): BudgetTracker {
-  return new BudgetTracker({ max_usd: 10, max_turns: maxTurns });
-}
-
 const success = (output = "完成"): AgentRunOutcome => ({
   output,
   usage: { inputTokens: 100, outputTokens: 20 },
@@ -45,7 +41,7 @@ const success = (output = "完成"): AgentRunOutcome => ({
 describe("SingleAgentLoop", () => {
   it("runs to completion and accounts turns and tokens", async () => {
     const port = new FakeRunPort(async () => success());
-    const loop = new SingleAgentLoop({ runner: port, budget: budget(), prompt: "开始" });
+    const loop = new SingleAgentLoop({ runner: port, prompt: "开始" });
     const result = await loop.start();
 
     expect(result.status).toBe("completed");
@@ -56,13 +52,13 @@ describe("SingleAgentLoop", () => {
     expect(port.calls[0]).toMatchObject({
       prompt: "开始",
       serializedState: undefined,
-      maxTurns: 10,
+      maxTurns: UNLIMITED_TURNS,
     });
   });
 
   it("pauses before the first run when requested while idle", async () => {
     const port = new FakeRunPort(async () => success());
-    const loop = new SingleAgentLoop({ runner: port, budget: budget(), prompt: "开始" });
+    const loop = new SingleAgentLoop({ runner: port, prompt: "开始" });
     expect(loop.requestPause()).toBe(true);
 
     const result = await loop.start();
@@ -81,7 +77,6 @@ describe("SingleAgentLoop", () => {
     });
     const loop = new SingleAgentLoop({
       runner: port,
-      budget: budget(),
       prompt: "开始",
       control,
     });
@@ -104,7 +99,6 @@ describe("SingleAgentLoop", () => {
     });
     const loop = new SingleAgentLoop({
       runner: port,
-      budget: budget(),
       prompt: "开始",
       control,
     });
@@ -134,7 +128,7 @@ describe("SingleAgentLoop", () => {
       await gate;
       return success();
     });
-    const loop = new SingleAgentLoop({ runner: port, budget: budget(), prompt: "开始" });
+    const loop = new SingleAgentLoop({ runner: port, prompt: "开始" });
 
     const running = loop.start();
     expect(loop.requestCancel("用户取消")).toBe(true);
@@ -154,7 +148,7 @@ describe("SingleAgentLoop", () => {
       request.signal.throwIfAborted();
       return success();
     });
-    const loop = new SingleAgentLoop({ runner: port, budget: budget(), prompt: "开始" });
+    const loop = new SingleAgentLoop({ runner: port, prompt: "开始" });
 
     const running = loop.start();
     expect(loop.requestPause()).toBe(true);
@@ -171,7 +165,7 @@ describe("SingleAgentLoop", () => {
       error.name = "AbortError";
       throw error;
     });
-    const loop = new SingleAgentLoop({ runner: port, budget: budget(), prompt: "开始" });
+    const loop = new SingleAgentLoop({ runner: port, prompt: "开始" });
 
     const result = await loop.start();
     expect(result.status).toBe("cancelled");
@@ -181,37 +175,16 @@ describe("SingleAgentLoop", () => {
     const port = new FakeRunPort(async () => {
       throw new Error("模型返回了非法工具调用");
     });
-    const loop = new SingleAgentLoop({ runner: port, budget: budget(), prompt: "开始" });
+    const loop = new SingleAgentLoop({ runner: port, prompt: "开始" });
     const result = await loop.start();
 
     expect(result.status).toBe("error");
     expect(result.error).toEqual({ code: "AGENT_ERROR", message: "模型返回了非法工具调用" });
   });
 
-  it("stops when the turn budget is exhausted", async () => {
-    const port = new FakeRunPort(async () => ({ ...success(), turns: 2 }));
-    const loop = new SingleAgentLoop({ runner: port, budget: budget(1), prompt: "开始" });
-    const result = await loop.start();
-
-    expect(result.status).toBe("error");
-    expect(result.error?.message).toContain("最大轮次");
-  });
-
-  it("does not call the runner when no turns remain", async () => {
-    const tracker = budget(1);
-    tracker.recordTurn();
-    const port = new FakeRunPort(async () => success());
-    const loop = new SingleAgentLoop({ runner: port, budget: tracker, prompt: "开始" });
-    const result = await loop.start();
-
-    expect(result.status).toBe("error");
-    expect(result.error?.code).toBe("MAX_TURNS");
-    expect(port.calls).toHaveLength(0);
-  });
-
   it("only resumes from paused and only starts once at a time", async () => {
     const port = new FakeRunPort(async () => success());
-    const loop = new SingleAgentLoop({ runner: port, budget: budget(), prompt: "开始" });
+    const loop = new SingleAgentLoop({ runner: port, prompt: "开始" });
     await expect(loop.resume()).rejects.toThrow(/paused/);
     await loop.start();
     await expect(loop.start()).rejects.toThrow(/已结束/);
@@ -223,7 +196,6 @@ describe("SingleAgentLoop", () => {
     const port = new FakeRunPort(async () => success());
     const loop = new SingleAgentLoop({
       runner: port,
-      budget: budget(),
       prompt: "开始",
       onSnapshot: (snapshot) => {
         statuses.push(snapshot.status);
@@ -234,7 +206,7 @@ describe("SingleAgentLoop", () => {
     await loop.start();
 
     expect(statuses).toEqual(["running", "completed"]);
-    expect(snapshots[1]?.budget.turns).toBe(1);
+    expect(snapshots[1]?.turns).toBe(1);
   });
 });
 
