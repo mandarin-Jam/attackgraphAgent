@@ -25,7 +25,7 @@ import type { Prompter } from "./prompt.js";
  * the config directory itself.
  */
 
-export const DEFAULT_TOOLSET_IMAGE = "attackgraph/attackgraph-toolset:latest";
+export const DEFAULT_TOOLSET_IMAGE = "gammer0/attackgraph-toolset:latest";
 
 export interface BootstrapIo {
   out: (line: string) => void;

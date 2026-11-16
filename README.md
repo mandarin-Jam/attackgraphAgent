@@ -146,7 +146,7 @@ model:
   api_key: sk-...
   base_url: https://api.deepseek.com/v1 # 可省略；openai-compatible 必填
 sandbox:
-  image: attackgraph/attackgraph-toolset:latest
+  image: gammer0/attackgraph-toolset:latest
 ```
 
 `model.provider` 必须与任务的 `task.model` 前缀一致；`base_url` 省略时使用 provider 的默认地址。之后的模型配置与默认镜像都直接编辑 `config.yaml`。`attackgraph serve --no-open` 适用于无图形界面的服务器。发布包不带镜像 tar，但沙箱会在首次创建容器时自动拉取默认镜像；可用 `config.yaml` 的 `sandbox.image` 或任务的 `task.sandbox.image` 覆盖，删除默认镜像可关闭沙箱。
@@ -172,12 +172,12 @@ sandbox:
 
 ### 工具集镜像
 
-`docker/toolset/` 构建工具集镜像。本地开发默认打标签 `attackgraph-toolset:dev`；发布到 Docker Hub 的默认镜像是 `attackgraph/attackgraph-toolset:latest`，首次启动会写入 `~/.config/attackgraph/config.yaml` 并拉取它：
+`docker/toolset/` 构建工具集镜像。本地开发默认打标签 `attackgraph-toolset:dev`；发布到 Docker Hub 的默认镜像是 `gammer0/attackgraph-toolset:latest`，首次启动会写入 `~/.config/attackgraph/config.yaml` 并拉取它：
 
 ```yaml
 # ~/.config/attackgraph/config.yaml
 sandbox:
-  image: attackgraph/attackgraph-toolset:latest
+  image: gammer0/attackgraph-toolset:latest
 ```
 
 - 基于固定版本 `ghcr.io/usestrix/strix-sandbox:1.3.0` 的薄层，不重复安装基座已有工具；清空基座 entrypoint，不启动 Caido，也不注入代理环境变量。
@@ -189,7 +189,7 @@ sandbox:
 ```bash
 pnpm build:toolset   # 构建本地 attackgraph-toolset:dev
 pnpm test:toolset    # --network none 下运行镜像内自检
-pnpm publish:toolset # 构建并推送 attackgraph/attackgraph-toolset:latest（需先 docker login）
+pnpm publish:toolset # 构建并推送 gammer0/attackgraph-toolset:latest（需先 docker login）
 ```
 
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
@@ -252,7 +252,7 @@ pnpm test:coverage
 pnpm test:e2e     # 构建后运行 Playwright（含 axe 可访问性检查）
 pnpm test:docker  # 可选：本机 Docker 沙箱集成测试（需要 alpine 镜像或指定 ATTACKGRAPH_DOCKER_IMAGE）
 pnpm build:toolset # 构建默认工具集镜像 attackgraph-toolset:dev（可用参数覆盖 tag）
-pnpm publish:toolset # 构建并推送 attackgraph/attackgraph-toolset:latest（需先 docker login）
+pnpm publish:toolset # 构建并推送 gammer0/attackgraph-toolset:latest（需先 docker login）
 pnpm test:toolset  # 在 --network none 容器内运行工具集自检
 pnpm package       # 构建可全局安装的 tgz 发布包
 pnpm test:package  # 临时全局安装发布包并冒烟同源 UI/API

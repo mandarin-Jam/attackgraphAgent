@@ -33,7 +33,7 @@ flowchart TB
   end
 
   MODEL["模型 API<br/>DeepSeek / OpenAI<br/>OpenAI-compatible"]
-  REGISTRY["镜像仓库<br/>默认 attackgraph-toolset:latest"]
+  REGISTRY["镜像仓库<br/>默认 gammer0/attackgraph-toolset:latest"]
   TARGET["目标网络"]
 
   subgraph BOX["Docker 沙箱 · 每任务独立容器"]
@@ -108,7 +108,7 @@ model:
   api_key: sk-...
   base_url: https://api.deepseek.com/v1 # 可省略；openai-compatible 必填
 sandbox:
-  image: attackgraph/attackgraph-toolset:latest
+  image: gammer0/attackgraph-toolset:latest
 ```
 
 `model.provider` 必须与任务的 `task.model` 前缀一致；`base_url` 省略时使用 provider 默认地址。删除 `sandbox.image`（或整个文件）表示不使用默认镜像，任务需显式提供 `task.sandbox.image` 才有动作工具。
@@ -124,13 +124,13 @@ sandbox:
 
 ### 运行环境
 
-| 依赖     | 要求                                                                  |
-| -------- | --------------------------------------------------------------------- |
-| 操作系统 | Linux x64（发布包约束）                                               |
-| Node.js  | `>= 22.13.0`（使用 `node:sqlite`）                                    |
-| Docker   | 执行沙箱任务时需要；容器是唯一的命令执行边界                          |
-| 模型 API | DeepSeek / OpenAI / OpenAI-compatible，密钥只保留在宿主进程           |
-| 沙箱镜像 | 默认 `attackgraph/attackgraph-toolset:latest`，可替换为自建工具集镜像 |
+| 依赖     | 要求                                                              |
+| -------- | ----------------------------------------------------------------- |
+| 操作系统 | Linux x64（发布包约束）                                           |
+| Node.js  | `>= 22.13.0`（使用 `node:sqlite`）                                |
+| Docker   | 执行沙箱任务时需要；容器是唯一的命令执行边界                      |
+| 模型 API | DeepSeek / OpenAI / OpenAI-compatible，密钥只保留在宿主进程       |
+| 沙箱镜像 | 默认 `gammer0/attackgraph-toolset:latest`，可替换为自建工具集镜像 |
 
 ### 环境变量
 

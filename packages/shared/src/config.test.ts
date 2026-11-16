@@ -24,7 +24,7 @@ describe("global config file", () => {
         api_key: "sk-test",
         base_url: "https://api.deepseek.com/v1",
       },
-      sandbox: { image: "attackgraph/attackgraph-toolset:latest" },
+      sandbox: { image: "gammer0/attackgraph-toolset:latest" },
     });
 
     expect(toModelProviderSettings(parsed.model)).toEqual({

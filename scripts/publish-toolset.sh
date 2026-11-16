@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-image="${1:-${ATTACKGRAPH_TOOLSET_IMAGE:-attackgraph/attackgraph-toolset:latest}}"
+image="${1:-${ATTACKGRAPH_TOOLSET_IMAGE:-gammer0/attackgraph-toolset:latest}}"
 
 case "$image" in
   */*) ;;
