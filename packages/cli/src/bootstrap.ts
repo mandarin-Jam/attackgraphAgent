@@ -145,7 +145,7 @@ async function configureInteractive(
   const keyLabel = provider === "deepseek" ? "DEEPSEEK_API_KEY" : "OPENAI_API_KEY";
   let apiKey = "";
   while (apiKey.length === 0) {
-    apiKey = await prompter.text(`${keyLabel}（必填）`);
+    apiKey = await prompter.secret(`${keyLabel}（必填，输入不回显）`);
   }
   const baseUrl = await prompter.text("模型 API Base URL（可选，回车跳过）");
   const image = await prompter.text(

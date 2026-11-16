@@ -134,7 +134,7 @@ attackgraph serve                 # 首次启动完成配置，随后自动打�
 
 1. 创建 `~/.config/attackgraph/`（可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖）；
 2. 将内置技能包复制到 `~/.config/attackgraph/skills/`，之后可直接编辑，已存在的技能不会被覆盖；
-3. 交互式配置模型 API Key 与 Base URL，写入 `~/.config/attackgraph/.env`（权限 600）；沙箱镜像写入 `~/.config/attackgraph/config.yaml`；
+3. 交互式配置模型 API Key（终端不回显）与 Base URL，写入 `~/.config/attackgraph/.env`（权限 600）；沙箱镜像写入 `~/.config/attackgraph/config.yaml`；
 4. 配置了 API Key 但 `config.yaml` 不存在时（包括升级后的首次启动），写入默认镜像 `attackgraph/attackgraph-toolset:latest` 并尝试拉取。拉取失败不会阻止启动，任务执行前仍会重试。
 
 之后的密钥与 Base URL 编辑 `~/.config/attackgraph/.env`，默认镜像编辑 `~/.config/attackgraph/config.yaml`。`attackgraph serve --no-open` 适用于无图形界面的服务器。发布包不带镜像 tar，但沙箱会在首次创建容器时自动拉取默认镜像；可用 `config.yaml` 的 `sandbox.image` 或任务的 `task.sandbox.image` 覆盖，删除默认镜像可关闭沙箱。

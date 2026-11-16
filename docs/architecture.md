@@ -117,7 +117,7 @@ sandbox:
 
 1. 创建配置目录（`0700`）与 `skills/`，并从内置技能包复制可编辑副本；已存在的技能不覆盖。
 2. 依次加载 `<cwd>/.env` 与 `~/.config/attackgraph/.env`，不覆盖已有进程环境变量。
-3. 没有检测到 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 时：TTY 下交互式询问 provider、密钥、Base URL 与镜像；密钥写入 `.env`，镜像写入 `config.yaml`；非 TTY 只打印提示。
+3. 没有检测到 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 时：TTY 下交互式询问 provider、密钥（输入不回显）、Base URL 与镜像；密钥写入 `.env`，镜像写入 `config.yaml`；非 TTY 只打印提示。
 4. 已有密钥但 `config.yaml` 不存在时（包括升级后的首次启动），写入默认镜像 `attackgraph/attackgraph-toolset:latest` 并尝试 `docker pull`。拉取失败不阻止启动，任务执行前会重试。`config.yaml` 已存在但没有 `sandbox.image` 时视为显式关闭沙箱，不会自动补默认镜像。
 
 ### 运行环境

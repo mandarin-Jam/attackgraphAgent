@@ -44,13 +44,21 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function prompter(): Prompter {
-  const texts = ["sk-test", "https://api.example/v1", "example/toolset:latest"];
+function prompter(): { prompter: Prompter; secretLabels: string[] } {
+  const texts = ["https://api.example/v1", "example/toolset:latest"];
+  const secretLabels: string[] = [];
   return {
-    text: async () => texts.shift() ?? "",
-    list: async (_label, defaults) => defaults,
-    choice: async (_label, _choices, fallback) => fallback,
-    confirm: async (_label, fallback) => fallback,
+    secretLabels,
+    prompter: {
+      text: async () => texts.shift() ?? "",
+      secret: async (label) => {
+        secretLabels.push(label);
+        return "sk-test";
+      },
+      list: async (_label, defaults) => defaults,
+      choice: async (_label, _choices, fallback) => fallback,
+      confirm: async (_label, fallback) => fallback,
+    },
   };
 }
 
@@ -92,11 +100,12 @@ describe("bootstrap", () => {
 
   it("configures the API key and pulls the image interactively", async () => {
     const pulled: string[] = [];
+    const fake = prompter();
     const result = await bootstrap({
       configDir,
       bundledSkillsDir: bundled,
       interactive: true,
-      prompter: prompter(),
+      prompter: fake.prompter,
       imagePuller: async (image) => {
         pulled.push(image);
       },
@@ -112,6 +121,7 @@ describe("bootstrap", () => {
     expect(config).toContain("image: example/toolset:latest");
     expect(pulled).toEqual(["example/toolset:latest"]);
     expect(result.toolsetImage).toBe("example/toolset:latest");
+    expect(fake.secretLabels).toEqual(["DEEPSEEK_API_KEY（必填，输入不回显）"]);
     expect((await stat(result.envFile)).mode & 0o777).toBe(0o600);
     expect(hasModelApiKey()).toBe(true);
   });

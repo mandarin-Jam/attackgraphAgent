@@ -88,6 +88,11 @@ class FakePrompter implements Prompter {
     return this.answers.text?.[label] ?? defaultValue ?? "";
   }
 
+  async secret(label: string): Promise<string> {
+    this.seen.push(`${label}|secret`);
+    return "";
+  }
+
   async list(_label: string, defaults: string[]): Promise<string[]> {
     return this.answers.targets ?? defaults;
   }
