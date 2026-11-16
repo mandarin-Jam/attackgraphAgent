@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TaskConfigFileSchema } from "./config.js";
+import { GlobalConfigSchema, TaskConfigFileSchema, toModelProviderSettings } from "./config.js";
 
 const taskConfig = {
   version: 1,
@@ -15,6 +15,40 @@ const taskConfig = {
     },
   },
 };
+
+describe("global config file", () => {
+  it("parses the model and sandbox blocks", () => {
+    const parsed = GlobalConfigSchema.parse({
+      model: {
+        provider: "deepseek",
+        api_key: "sk-test",
+        base_url: "https://api.deepseek.com/v1",
+      },
+      sandbox: { image: "attackgraph/attackgraph-toolset:latest" },
+    });
+
+    expect(toModelProviderSettings(parsed.model)).toEqual({
+      provider: "deepseek",
+      apiKey: "sk-test",
+      baseUrl: "https://api.deepseek.com/v1",
+    });
+    expect(parsed.model).toBeDefined();
+  });
+
+  it("requires a base URL for openai-compatible", () => {
+    const result = GlobalConfigSchema.safeParse({
+      model: { provider: "openai-compatible", api_key: "sk-test" },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects unknown model providers", () => {
+    const result = GlobalConfigSchema.safeParse({
+      model: { provider: "anthropic", api_key: "sk-test" },
+    });
+    expect(result.success).toBe(false);
+  });
+});
 
 describe("task config file", () => {
   it("parses the documented example", () => {

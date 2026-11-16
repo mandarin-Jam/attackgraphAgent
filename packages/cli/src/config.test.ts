@@ -87,6 +87,37 @@ describe("global config", () => {
     expect((await stat(path)).mode & 0o777).toBe(0o600);
   });
 
+  it("reads and writes the model connection", async () => {
+    const path = join(dir, "config.yaml");
+    await writeGlobalConfig(path, {
+      model: {
+        provider: "deepseek",
+        api_key: "sk-test",
+        base_url: "https://api.deepseek.com/v1",
+      },
+      sandbox: { image: "example/toolset:latest" },
+    });
+
+    await expect(loadGlobalConfig(path)).resolves.toEqual({
+      model: {
+        provider: "deepseek",
+        api_key: "sk-test",
+        base_url: "https://api.deepseek.com/v1",
+      },
+      sandbox: { image: "example/toolset:latest" },
+    });
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+  });
+
+  it("requires base_url for openai-compatible", async () => {
+    const path = join(dir, "config.yaml");
+    await expect(
+      writeGlobalConfig(path, {
+        model: { provider: "openai-compatible", api_key: "sk-test" },
+      }),
+    ).rejects.toThrow(/base_url/);
+  });
+
   it("rejects unknown fields", async () => {
     const path = join(dir, "config.yaml");
     await writeFile(path, "sandbox:\n  image: img:1\nextra: true\n", "utf8");

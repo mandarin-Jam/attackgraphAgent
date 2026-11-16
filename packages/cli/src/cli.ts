@@ -21,9 +21,9 @@ export const HELP = `AttackGraph CLI
 数据位置:
   runs/<task-id>/                     当前工作目录下的任务快照
   <XDG_DATA_HOME>/attackgraph/*.db    跨工作目录的全局漏洞索引
-  ~/.config/attackgraph/              config.yaml、API 密钥、技能包（首次启动创建）
+  ~/.config/attackgraph/              config.yaml、技能包（首次启动创建）
   ~/.config/attackgraph/skills/       可编辑的技能包
-  ~/.config/attackgraph/config.yaml   默认工具集镜像 sandbox.image
+  ~/.config/attackgraph/config.yaml   模型 API 配置 model.*、默认镜像 sandbox.image
 
 配置优先级（高 → 低）: CLI 交互值 > 任务 YAML > 默认值
 `;
@@ -181,6 +181,7 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
             ? {}
             : { toolsFile: resolve(cwd, parsed.values.get("tools-file") as string) }),
           ...(prepared.toolsetImage === undefined ? {} : { toolsetImage: prepared.toolsetImage }),
+          ...(prepared.model === undefined ? {} : { modelConfig: prepared.model }),
           ...uiOption(parsed.values.get("ui-dir"), cwd),
           ...(skills.skillsDir === undefined ? { skillsDir: prepared.skillsDir } : skills),
           open: !parsed.flags.has("no-open"),

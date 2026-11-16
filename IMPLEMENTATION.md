@@ -167,7 +167,7 @@ runs/<task-id>/
 
 - `runs/<task-id>/`（当前工作目录）：任务快照与唯一真相，删除任务时整目录删除；
 - `$XDG_DATA_HOME/attackgraph/attackgraph.db`：派生漏洞索引，支持跨任务/跨工作目录检索，可由 run 目录重建；
-- `~/.config/attackgraph/`：`.env`、`config.yaml` 与技能包等用户配置。
+- `~/.config/attackgraph/`：`config.yaml`（模型 API 与默认镜像）与技能包等用户配置。
 
 ## 3. 接口契约
 

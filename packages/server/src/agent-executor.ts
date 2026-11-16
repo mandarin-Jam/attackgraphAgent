@@ -56,7 +56,12 @@ import {
   TOOL_CATALOG_CONTAINER_PATH,
   type ToolCatalog,
 } from "@attackgraph/sandbox";
-import { AttackgraphError, type TaskRecord, type TaskSpec } from "@attackgraph/shared";
+import {
+  AttackgraphError,
+  type ModelProviderSettings,
+  type TaskRecord,
+  type TaskSpec,
+} from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
 import {
   createEventGraphToolStore,
@@ -75,6 +80,8 @@ import {
 export interface AgentTaskExecutorOptions {
   /** Optional model provider override; otherwise built from `task.model`. */
   modelProvider?: ModelProvider;
+  /** `model` block from `~/.config/attackgraph/config.yaml`. */
+  modelConfig?: ModelProviderSettings;
   /** Fake run port injection for tests. */
   runnerFactory?: (agent: Agent, request: TaskExecutionRequest) => AgentRunPort;
   /** Docker port override; defaults to the real daemon on first command. */
@@ -386,7 +393,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     const providerBundle =
       this.options.modelProvider === undefined
         ? this.options.runnerFactory === undefined
-          ? createModelProvider(task.model)
+          ? createModelProvider(task.model, this.options.modelConfig)
           : undefined
         : { provider: this.options.modelProvider, modelName: parseModelRef(task.model).model };
     const modelName = providerBundle?.modelName ?? parseModelRef(task.model).model;

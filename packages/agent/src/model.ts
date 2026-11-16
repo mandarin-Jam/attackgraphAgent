@@ -1,5 +1,15 @@
-import { AttackgraphError, type ModelCatalog, type ModelCatalogEntry } from "@attackgraph/shared";
+import {
+  AttackgraphError,
+  DEEPSEEK_BASE_URL,
+  defaultModelBaseUrl,
+  type ModelCatalog,
+  type ModelCatalogEntry,
+  type ModelProviderSettings,
+  OPENAI_BASE_URL,
+} from "@attackgraph/shared";
 import { type Model, type ModelProvider, OpenAIProvider } from "@openai/agents";
+
+export { DEEPSEEK_BASE_URL, OPENAI_BASE_URL };
 
 /** Parsed `provider/model` reference from the task config. */
 export interface ModelRef {
@@ -8,14 +18,22 @@ export interface ModelRef {
 }
 
 export const DEFAULT_MODEL_PROVIDER = "openai";
-export const DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
-export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 
-export interface ModelProviderEnv {
-  OPENAI_API_KEY?: string | undefined;
-  DEEPSEEK_API_KEY?: string | undefined;
-  OPENAI_BASE_URL?: string | undefined;
-  ATTACKGRAPH_MODEL_BASE_URL?: string | undefined;
+function requireSettings(settings: ModelProviderSettings | undefined): ModelProviderSettings {
+  if (settings === undefined || settings.apiKey.trim().length === 0) {
+    throw new AttackgraphError(
+      "AGENT_ERROR",
+      "未配置模型 API Key，请在 ~/.config/attackgraph/config.yaml 设置 model.api_key",
+    );
+  }
+  return settings;
+}
+
+function resolvedBaseUrl(settings: ModelProviderSettings): string | undefined {
+  const configured = settings.baseUrl?.trim();
+  return configured === undefined || configured.length === 0
+    ? defaultModelBaseUrl(settings.provider)
+    : configured;
 }
 
 /**
@@ -54,23 +72,23 @@ export interface ModelProviderBundle {
  */
 export function createModelProvider(
   modelRef: string,
-  env: ModelProviderEnv = process.env,
+  settings: ModelProviderSettings | undefined,
 ): ModelProviderBundle {
   const ref = parseModelRef(modelRef);
-  const baseURL = env.ATTACKGRAPH_MODEL_BASE_URL ?? env.OPENAI_BASE_URL;
+  const configured = requireSettings(settings);
+  if (ref.provider !== configured.provider) {
+    throw new AttackgraphError(
+      "AGENT_ERROR",
+      `任务模型 provider ${ref.provider} 与 config.yaml 的 model.provider ${configured.provider} 不一致`,
+      { taskProvider: ref.provider, configuredProvider: configured.provider },
+    );
+  }
+  const baseURL = resolvedBaseUrl(configured);
 
   switch (ref.provider) {
     case "openai": {
-      const apiKey = env.OPENAI_API_KEY;
-      if (apiKey === undefined || apiKey.length === 0) {
-        throw new AttackgraphError(
-          "AGENT_ERROR",
-          "OPENAI_API_KEY 未设置，无法初始化模型 provider",
-          { provider: ref.provider },
-        );
-      }
       const provider = new OpenAIProvider({
-        apiKey,
+        apiKey: configured.apiKey,
         ...(baseURL === undefined ? {} : { baseURL }),
         useResponses: true,
       });
@@ -78,23 +96,15 @@ export function createModelProvider(
     }
     case "openai-compatible": {
       const provider = new OpenAIProvider({
-        apiKey: env.OPENAI_API_KEY ?? "not-needed",
+        apiKey: configured.apiKey,
         ...(baseURL === undefined ? {} : { baseURL }),
         useResponses: false,
       });
       return { provider, modelName: ref.model, ref, useResponses: false };
     }
     case "deepseek": {
-      const apiKey = env.DEEPSEEK_API_KEY ?? env.OPENAI_API_KEY;
-      if (apiKey === undefined || apiKey.length === 0) {
-        throw new AttackgraphError(
-          "AGENT_ERROR",
-          "DEEPSEEK_API_KEY 未设置，无法初始化模型 provider",
-          { provider: ref.provider },
-        );
-      }
       const provider = new OpenAIProvider({
-        apiKey,
+        apiKey: configured.apiKey,
         baseURL: baseURL ?? DEEPSEEK_BASE_URL,
         useResponses: false,
       });
@@ -111,28 +121,11 @@ export function createModelProvider(
 /** Resolve the concrete SDK model object for a task model reference. */
 export async function resolveModel(
   modelRef: string,
-  env: ModelProviderEnv = process.env,
+  settings: ModelProviderSettings | undefined,
 ): Promise<{ model: Model; bundle: ModelProviderBundle }> {
-  const bundle = createModelProvider(modelRef, env);
+  const bundle = createModelProvider(modelRef, settings);
   const model = await bundle.provider.getModel(bundle.modelName);
   return { model, bundle };
-}
-
-/**
- * Infer the provider from a configured base URL. Custom gateways are treated
- * as `openai-compatible`, which is the provider `createModelProvider` uses for
- * Chat Completions endpoints that are not DeepSeek or OpenAI itself.
- */
-export function inferModelProvider(baseUrl: string): string {
-  let host: string;
-  try {
-    host = new URL(baseUrl).hostname.toLowerCase();
-  } catch {
-    return "openai-compatible";
-  }
-  if (host === "api.deepseek.com" || host.endsWith(".deepseek.com")) return "deepseek";
-  if (host === "api.openai.com") return "openai";
-  return "openai-compatible";
 }
 
 export interface ModelProviderTarget {
@@ -142,35 +135,21 @@ export interface ModelProviderTarget {
 }
 
 /**
- * Providers to query for `GET /models`, derived from the configured address
- * (and API keys when no address is set). Mirrors `createModelProvider` key
- * resolution so the listed models are usable by tasks.
+ * Providers to query for `GET /models`, derived from the single model block
+ * in `config.yaml`. Mirrors `createModelProvider` resolution so listed models
+ * are usable by tasks.
  */
-export function modelProviderTargets(env: ModelProviderEnv): ModelProviderTarget[] {
-  const configuredBaseUrl = (env.ATTACKGRAPH_MODEL_BASE_URL ?? env.OPENAI_BASE_URL)?.trim();
-  if (configuredBaseUrl !== undefined && configuredBaseUrl.length > 0) {
-    const provider = inferModelProvider(configuredBaseUrl);
-    const apiKey =
-      provider === "deepseek" ? (env.DEEPSEEK_API_KEY ?? env.OPENAI_API_KEY) : env.OPENAI_API_KEY;
-    return [{ provider, baseUrl: configuredBaseUrl, apiKey }];
-  }
-
-  const targets: ModelProviderTarget[] = [];
-  if (env.OPENAI_API_KEY !== undefined && env.OPENAI_API_KEY.length > 0) {
-    targets.push({ provider: "openai", baseUrl: OPENAI_BASE_URL, apiKey: env.OPENAI_API_KEY });
-  }
-  if (env.DEEPSEEK_API_KEY !== undefined && env.DEEPSEEK_API_KEY.length > 0) {
-    targets.push({
-      provider: "deepseek",
-      baseUrl: DEEPSEEK_BASE_URL,
-      apiKey: env.DEEPSEEK_API_KEY,
-    });
-  }
-  return targets;
+export function modelProviderTargets(
+  settings: ModelProviderSettings | undefined,
+): ModelProviderTarget[] {
+  if (settings === undefined || settings.apiKey.trim().length === 0) return [];
+  const baseUrl = resolvedBaseUrl(settings);
+  if (baseUrl === undefined) return [];
+  return [{ provider: settings.provider, baseUrl, apiKey: settings.apiKey }];
 }
 
 export interface ModelDiscoveryOptions {
-  env?: ModelProviderEnv;
+  config?: ModelProviderSettings;
   /** Test seam; defaults to the global `fetch`. */
   fetch?: typeof fetch;
   timeoutMs?: number;
@@ -198,10 +177,9 @@ function parseModelIds(body: unknown): string[] {
  * models from the others.
  */
 export async function discoverModels(options: ModelDiscoveryOptions = {}): Promise<ModelCatalog> {
-  const env = options.env ?? process.env;
   const fetchImpl = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
-  const targets = modelProviderTargets(env);
+  const targets = modelProviderTargets(options.config);
   const models: ModelCatalogEntry[] = [];
   const errors: ModelCatalog["errors"] = [];
 
@@ -216,18 +194,6 @@ export async function discoverModels(options: ModelDiscoveryOptions = {}): Promi
   await Promise.all(
     targets.map(async (target) => {
       const apiKey = target.apiKey;
-      if (
-        (apiKey === undefined || apiKey.length === 0) &&
-        target.provider !== "openai-compatible"
-      ) {
-        const keyName = target.provider === "deepseek" ? "DEEPSEEK_API_KEY" : "OPENAI_API_KEY";
-        errors.push({
-          provider: target.provider,
-          baseUrl: target.baseUrl,
-          message: `${keyName} 未设置`,
-        });
-        return;
-      }
       try {
         const response = await fetchImpl(`${target.baseUrl.replace(/\/+$/, "")}/models`, {
           ...(apiKey === undefined || apiKey.length === 0

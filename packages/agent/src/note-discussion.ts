@@ -1,6 +1,7 @@
 import {
   AttackgraphError,
   type GraphProjection,
+  type ModelProviderSettings,
   type NoteDiscussionMessage,
 } from "@attackgraph/shared";
 import { Agent, type Model, type ModelProvider, Runner } from "@openai/agents";
@@ -9,7 +10,7 @@ import {
   type CommunicationPeer,
   createCommunicationTool,
 } from "./communication.js";
-import { type ModelProviderEnv, resolveModel } from "./model.js";
+import { resolveModel } from "./model.js";
 
 /**
  * Read-only note discussion: freeze the annotation context once, then answer
@@ -293,7 +294,7 @@ export interface NoteDiscussant {
 }
 
 export interface UserProxyDiscussantOptions {
-  env?: ModelProviderEnv;
+  config?: ModelProviderSettings;
   tracingDisabled?: boolean;
 }
 
@@ -354,7 +355,7 @@ export function createUserProxyDiscussant(
   });
 
   const resolve = (): Promise<{ model: Model; provider: ModelProvider; runner: Runner }> => {
-    resolved ??= resolveModel(modelRef, options.env ?? process.env).then(({ model, bundle }) => ({
+    resolved ??= resolveModel(modelRef, options.config).then(({ model, bundle }) => ({
       model,
       provider: bundle.provider,
       runner: new Runner({

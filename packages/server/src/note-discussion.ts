@@ -13,6 +13,7 @@ import {
 import {
   AttackgraphError,
   type GraphProjection,
+  type ModelProviderSettings,
   NOTE_DISCUSSION_MAX_MESSAGES,
   type NoteDiscussionMessage,
   type NoteDiscussionMessageInput,
@@ -28,8 +29,11 @@ import {
 export type NoteDiscussantFactory = (task: TaskRecord, wiring: UserProxyWiring) => NoteDiscussant;
 
 /** Default runtime wiring: one user-proxy discussant bound to the task model. */
-export function createModelNoteDiscussantFactory(): NoteDiscussantFactory {
-  return (task, wiring) => createUserProxyDiscussant(task.model, wiring);
+export function createModelNoteDiscussantFactory(
+  config?: ModelProviderSettings,
+): NoteDiscussantFactory {
+  return (task, wiring) =>
+    createUserProxyDiscussant(task.model, wiring, config === undefined ? {} : { config });
 }
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000;

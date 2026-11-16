@@ -12,6 +12,7 @@ import {
   TaskService,
   VulnIndex,
 } from "@attackgraph/server";
+import type { ModelProviderSettings } from "@attackgraph/shared";
 import { ApiClient, DEFAULT_SERVER_URL } from "./client.js";
 
 export interface ServeOptions {
@@ -24,6 +25,8 @@ export interface ServeOptions {
   toolsFile?: string;
   /** Default toolset image from `~/.config/attackgraph/config.yaml`. */
   toolsetImage?: string;
+  /** `model` block from `~/.config/attackgraph/config.yaml`. */
+  modelConfig?: ModelProviderSettings;
   /** Built UI directory served from the same origin as `/api`. */
   uiDir?: string;
   /** Skill pack directory; defaults to the agent package's bundled skills. */
@@ -87,6 +90,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
           toolsFile,
           ...(options.skillsDir === undefined ? {} : { skillsDir: options.skillsDir }),
           ...(options.toolsetImage === undefined ? {} : { toolsetImage: options.toolsetImage }),
+          ...(options.modelConfig === undefined ? {} : { modelConfig: options.modelConfig }),
         }));
   const vulnDbPath = options.vulnDbPath ?? defaultVulnDbPath();
   const vulnIndex = new VulnIndex({ dbPath: vulnDbPath });
@@ -97,7 +101,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
       ? {}
       : {
           executor,
-          noteDiscussantFactory: createModelNoteDiscussantFactory(),
+          noteDiscussantFactory: createModelNoteDiscussantFactory(options.modelConfig),
         }),
   });
   try {
@@ -113,6 +117,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
       port: options.port,
       ...(options.host === undefined ? {} : { host: options.host }),
       ...(uiDir === undefined ? {} : { uiDir }),
+      ...(options.modelConfig === undefined ? {} : { modelConfig: options.modelConfig }),
     });
   } catch (error) {
     await service.stop();
@@ -206,6 +211,7 @@ export interface RunServeOptions {
   toolsFile?: string;
   uiDir?: string;
   skillsDir?: string;
+  modelConfig?: ModelProviderSettings;
   cwd?: string;
   /** Open the workbench after startup; defaults to true when a UI is present. */
   open?: boolean;

@@ -44,9 +44,62 @@ export const GlobalSandboxConfigSchema = z.strictObject({
 
 export type GlobalSandboxConfig = z.infer<typeof GlobalSandboxConfigSchema>;
 
+export const MODEL_PROVIDERS = ["deepseek", "openai", "openai-compatible"] as const;
+export const ModelProviderNameSchema = z.enum(MODEL_PROVIDERS);
+export type ModelProviderName = z.infer<typeof ModelProviderNameSchema>;
+
+export const DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
+export const OPENAI_BASE_URL = "https://api.openai.com/v1";
+
+export function defaultModelBaseUrl(provider: string): string | undefined {
+  if (provider === "deepseek") return DEEPSEEK_BASE_URL;
+  if (provider === "openai") return OPENAI_BASE_URL;
+  return undefined;
+}
+
+/** `model:` block of `~/.config/attackgraph/config.yaml`. */
+export const GlobalModelConfigSchema = z
+  .strictObject({
+    provider: ModelProviderNameSchema,
+    /** Secret stored only in the per-user config file (mode 0600). */
+    api_key: z.string().trim().min(1).max(8192),
+    /** Gateway address; defaults to the selected provider's public endpoint. */
+    base_url: z.string().trim().url().max(2048).optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.provider === "openai-compatible" && value.base_url === undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["base_url"],
+        message: "openai-compatible provider 必须配置 base_url",
+      });
+    }
+  });
+
+export type GlobalModelConfig = z.infer<typeof GlobalModelConfigSchema>;
+
+/** Runtime-facing model settings, independent of the YAML field names. */
+export interface ModelProviderSettings {
+  provider: string;
+  apiKey: string;
+  baseUrl?: string | undefined;
+}
+
+export function toModelProviderSettings(
+  config: GlobalModelConfig | undefined,
+): ModelProviderSettings | undefined {
+  if (config === undefined) return undefined;
+  return {
+    provider: config.provider,
+    apiKey: config.api_key,
+    ...(config.base_url === undefined ? {} : { baseUrl: config.base_url }),
+  };
+}
+
 /** Per-user application config (`~/.config/attackgraph/config.yaml`). */
 export const GlobalConfigSchema = z.strictObject({
   sandbox: GlobalSandboxConfigSchema.optional(),
+  model: GlobalModelConfigSchema.optional(),
 });
 
 export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;

@@ -1823,7 +1823,7 @@ Agent 运行时候选：
 实现细节（按默认执行，不阻塞）：
 
 1. 任务 YAML 默认文件名：工作目录下 `attackgraph-task.yaml`（可被 CLI 参数覆盖）；
-2. 全局配置目录：`~/.config/attackgraph/`（`.env`、`config.yaml` 与技能包）；
+2. 全局配置目录：`~/.config/attackgraph/`（`config.yaml` 与技能包）；
 3. 删除任务即删除 run 目录与索引条目；不提供“保留快照”的部分删除。
 
 > 设计决策已冻结，可进入实现拆分。

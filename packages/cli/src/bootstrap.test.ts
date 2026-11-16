@@ -1,13 +1,12 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  type BootstrapResult,
   bootstrap,
   DEFAULT_TOOLSET_IMAGE,
-  hasModelApiKey,
-  loadConfigEnv,
-  writeEnvFile,
+  hasModelConfig,
 } from "./bootstrap.js";
 import { loadGlobalConfig } from "./config.js";
 import type { Prompter } from "./prompt.js";
@@ -21,6 +20,7 @@ const MANAGED_ENV = [
   "DEEPSEEK_API_KEY",
   "OPENAI_API_KEY",
   "ATTACKGRAPH_MODEL_BASE_URL",
+  "OPENAI_BASE_URL",
   "ATTACKGRAPH_TOOLSET_IMAGE",
   "ATTACKGRAPH_BUNDLED_SKILLS_DIR",
 ];
@@ -44,33 +44,57 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function prompter(): { prompter: Prompter; secretLabels: string[] } {
-  const texts = ["https://api.example/v1", "example/toolset:latest"];
+function prompter(
+  options: { provider?: string; apiKey?: string; baseUrl?: string; image?: string } = {},
+): { prompter: Prompter; secretLabels: string[] } {
   const secretLabels: string[] = [];
   return {
     secretLabels,
     prompter: {
-      text: async () => texts.shift() ?? "",
+      text: async (label, defaultValue) => {
+        if (label.includes("Base URL")) return options.baseUrl ?? defaultValue ?? "";
+        if (label.startsWith("沙箱镜像")) return options.image ?? defaultValue ?? "";
+        return defaultValue ?? "";
+      },
       secret: async (label) => {
         secretLabels.push(label);
-        return "sk-test";
+        return options.apiKey ?? "sk-test";
       },
       list: async (_label, defaults) => defaults,
-      choice: async (_label, _choices, fallback) => fallback,
+      choice: async <T extends string>(
+        _label: string,
+        choices: readonly T[],
+        fallback: T,
+      ): Promise<T> => {
+        const wanted = options.provider;
+        return wanted !== undefined && choices.includes(wanted as T) ? (wanted as T) : fallback;
+      },
       confirm: async (_label, fallback) => fallback,
     },
   };
 }
 
+async function writeConfig(contents: string): Promise<void> {
+  await mkdir(configDir, { recursive: true });
+  await writeFile(join(configDir, "config.yaml"), contents, "utf8");
+}
+
+async function run(
+  overrides: Partial<Parameters<typeof bootstrap>[0]> = {},
+): Promise<BootstrapResult> {
+  return bootstrap({
+    configDir,
+    bundledSkillsDir: bundled,
+    interactive: false,
+    out: () => undefined,
+    err: () => undefined,
+    ...overrides,
+  });
+}
+
 describe("bootstrap", () => {
   it("creates the config directory and seeds editable skills on first run", async () => {
-    const result = await bootstrap({
-      configDir,
-      bundledSkillsDir: bundled,
-      interactive: false,
-      out: () => undefined,
-      err: () => undefined,
-    });
+    const result = await run();
 
     expect(result.firstRun).toBe(true);
     expect(result.configDir).toBe(configDir);
@@ -84,13 +108,7 @@ describe("bootstrap", () => {
     await mkdir(join(configDir, "skills", "web-recon"), { recursive: true });
     await writeFile(join(configDir, "skills", "web-recon", "SKILL.md"), "# edited\n");
 
-    const result = await bootstrap({
-      configDir,
-      bundledSkillsDir: bundled,
-      interactive: false,
-      out: () => undefined,
-      err: () => undefined,
-    });
+    const result = await run();
 
     expect(result.firstRun).toBe(false);
     await expect(
@@ -98,138 +116,144 @@ describe("bootstrap", () => {
     ).resolves.toBe("# edited\n");
   });
 
-  it("configures the API key and pulls the image interactively", async () => {
+  it("configures the model and image in config.yaml interactively", async () => {
     const pulled: string[] = [];
-    const fake = prompter();
-    const result = await bootstrap({
-      configDir,
-      bundledSkillsDir: bundled,
+    const fake = prompter({ apiKey: "sk-test", image: "example/toolset:latest" });
+    const result = await run({
       interactive: true,
       prompter: fake.prompter,
       imagePuller: async (image) => {
         pulled.push(image);
       },
-      out: () => undefined,
-      err: () => undefined,
     });
 
-    const env = await readFile(result.envFile, "utf8");
-    expect(env).toContain('DEEPSEEK_API_KEY="sk-test"');
-    expect(env).toContain('ATTACKGRAPH_MODEL_BASE_URL="https://api.example/v1"');
-    expect(env).not.toContain("ATTACKGRAPH_TOOLSET_IMAGE");
     const config = await readFile(result.globalConfigFile, "utf8");
+    expect(config).toContain("provider: deepseek");
+    expect(config).toContain("api_key: sk-test");
+    expect(config).toContain("base_url: https://api.deepseek.com/v1");
     expect(config).toContain("image: example/toolset:latest");
+    expect(config).not.toContain("DEEPSEEK_API_KEY");
     expect(pulled).toEqual(["example/toolset:latest"]);
+    expect(result.model).toEqual({
+      provider: "deepseek",
+      apiKey: "sk-test",
+      baseUrl: "https://api.deepseek.com/v1",
+    });
     expect(result.toolsetImage).toBe("example/toolset:latest");
-    expect(fake.secretLabels).toEqual(["DEEPSEEK_API_KEY（必填，输入不回显）"]);
-    expect((await stat(result.envFile)).mode & 0o777).toBe(0o600);
-    expect(hasModelApiKey()).toBe(true);
+    expect(fake.secretLabels).toEqual(["deepseek API Key（必填，输入不回显）"]);
+    expect((await stat(result.globalConfigFile)).mode & 0o777).toBe(0o600);
+    await expect(readFile(join(configDir, ".env"), "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(hasModelConfig(await loadGlobalConfig(result.globalConfigFile))).toBe(true);
   });
 
-  it("pulls and persists the default image when an API key is already configured", async () => {
-    process.env.DEEPSEEK_API_KEY = "sk-existing";
-    const pulled: string[] = [];
-    const result = await bootstrap({
-      configDir,
-      bundledSkillsDir: bundled,
-      interactive: false,
-      imagePuller: async (image) => {
-        pulled.push(image);
-      },
-      out: () => undefined,
-      err: () => undefined,
+  it("requires a base URL for an openai-compatible endpoint", async () => {
+    const fake = prompter({
+      provider: "openai-compatible",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      image: "",
+    });
+    const result = await run({
+      interactive: true,
+      prompter: fake.prompter,
+      imagePuller: async () => undefined,
     });
 
-    expect(pulled).toEqual([DEFAULT_TOOLSET_IMAGE]);
+    expect(result.model).toEqual({
+      provider: "openai-compatible",
+      apiKey: "sk-test",
+      baseUrl: "http://127.0.0.1:11434/v1",
+    });
+    expect(result.toolsetImage).toBeUndefined();
     const config = await readFile(result.globalConfigFile, "utf8");
-    expect(config).toContain(`image: ${DEFAULT_TOOLSET_IMAGE}`);
-    expect(result.toolsetImage).toBe(DEFAULT_TOOLSET_IMAGE);
-    await expect(readFile(result.envFile, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(config).not.toContain("sandbox:");
   });
 
-  it("seeds the default config for an existing install without config.yaml", async () => {
-    process.env.DEEPSEEK_API_KEY = "sk-existing";
-    await mkdir(join(configDir, "skills"), { recursive: true });
-    const pulled: string[] = [];
-    const result = await bootstrap({
-      configDir,
-      bundledSkillsDir: bundled,
-      interactive: false,
-      imagePuller: async (image) => {
-        pulled.push(image);
-      },
-      out: () => undefined,
-      err: () => undefined,
-    });
+  it("reads the model connection only from config.yaml", async () => {
+    process.env.DEEPSEEK_API_KEY = "sk-from-env";
+    process.env.OPENAI_API_KEY = "sk-openai-env";
+    await writeConfig(["model:", "  provider: openai", "  api_key: sk-from-config", ""].join("\n"));
 
-    expect(result.firstRun).toBe(false);
-    expect(pulled).toEqual([DEFAULT_TOOLSET_IMAGE]);
-    await expect(loadGlobalConfig(result.globalConfigFile)).resolves.toEqual({
-      sandbox: { image: DEFAULT_TOOLSET_IMAGE },
-    });
+    const result = await run();
+
+    expect(result.model).toEqual({ provider: "openai", apiKey: "sk-from-config" });
+    expect(result.toolsetImage).toBeUndefined();
+  });
+
+  it("does not read credentials from a .env file", async () => {
+    await mkdir(configDir, { recursive: true });
+    await writeFile(join(configDir, ".env"), "DEEPSEEK_API_KEY=sk-dotenv\n", "utf8");
+
+    const result = await run();
+
+    expect(result.model).toBeUndefined();
+    expect(process.env.DEEPSEEK_API_KEY).toBeUndefined();
   });
 
   it("treats a config without sandbox.image as a sandbox opt-out", async () => {
-    process.env.DEEPSEEK_API_KEY = "sk-existing";
-    await mkdir(configDir, { recursive: true });
-    await writeFile(join(configDir, "config.yaml"), "{}\n");
+    await writeConfig(["model:", "  provider: openai", "  api_key: sk-existing", ""].join("\n"));
     const pulled: string[] = [];
-    const result = await bootstrap({
-      configDir,
-      bundledSkillsDir: bundled,
-      interactive: false,
+    const result = await run({
       imagePuller: async (image) => {
         pulled.push(image);
       },
-      out: () => undefined,
-      err: () => undefined,
+    });
+
+    expect(pulled).toEqual([]);
+    expect(result.toolsetImage).toBeUndefined();
+    expect(result.model?.apiKey).toBe("sk-existing");
+  });
+
+  it("preserves an existing sandbox image", async () => {
+    await writeConfig(
+      [
+        "model:",
+        "  provider: openai",
+        "  api_key: sk-existing",
+        "sandbox:",
+        "  image: custom/toolset:1",
+        "",
+      ].join("\n"),
+    );
+
+    const result = await run();
+
+    expect(result.toolsetImage).toBe("custom/toolset:1");
+    expect(result.model?.provider).toBe("openai");
+  });
+
+  it("ignores ATTACKGRAPH_TOOLSET_IMAGE", async () => {
+    process.env.ATTACKGRAPH_TOOLSET_IMAGE = "env/ignored:latest";
+    await writeConfig(["model:", "  provider: openai", "  api_key: sk-existing", ""].join("\n"));
+    const pulled: string[] = [];
+    const result = await run({
+      imagePuller: async (image) => {
+        pulled.push(image);
+      },
     });
 
     expect(pulled).toEqual([]);
     expect(result.toolsetImage).toBeUndefined();
   });
 
-  it("ignores ATTACKGRAPH_TOOLSET_IMAGE", async () => {
-    process.env.DEEPSEEK_API_KEY = "sk-existing";
-    process.env.ATTACKGRAPH_TOOLSET_IMAGE = "env/ignored:latest";
+  it("seeds the default image during interactive first-run", async () => {
     const pulled: string[] = [];
-    const result = await bootstrap({
-      configDir,
-      bundledSkillsDir: bundled,
-      interactive: false,
+    const fake = prompter({ image: DEFAULT_TOOLSET_IMAGE });
+    const result = await run({
+      interactive: true,
+      prompter: fake.prompter,
       imagePuller: async (image) => {
         pulled.push(image);
       },
-      out: () => undefined,
-      err: () => undefined,
     });
 
     expect(pulled).toEqual([DEFAULT_TOOLSET_IMAGE]);
     expect(result.toolsetImage).toBe(DEFAULT_TOOLSET_IMAGE);
-    const config = await readFile(result.globalConfigFile, "utf8");
-    expect(config).not.toContain("env/ignored:latest");
   });
 
-  it("keeps existing .env values and comments when updating", async () => {
-    await mkdir(configDir, { recursive: true });
-    const envFile = join(configDir, ".env");
-    await writeFile(envFile, "# keep\nOPENAI_API_KEY=old\n");
-    await chmod(envFile, 0o600);
-
-    await writeEnvFile(envFile, { OPENAI_API_KEY: "new" });
-
-    const env = await readFile(envFile, "utf8");
-    expect(env).toContain("# keep");
-    expect(env).toContain('OPENAI_API_KEY="new"');
-    expect(env).not.toContain("OPENAI_API_KEY=old");
-  });
-
-  it("loads global env without overriding process env", async () => {
-    await mkdir(configDir, { recursive: true });
-    await writeFile(join(configDir, ".env"), "DEEPSEEK_API_KEY=from-file\n");
-    process.env.DEEPSEEK_API_KEY = "from-process";
-
-    expect(loadConfigEnv(configDir)).toBe(true);
-    expect(process.env.DEEPSEEK_API_KEY).toBe("from-process");
+  it("rejects an invalid config.yaml", async () => {
+    await writeConfig("model:\n  provider: deepseek\n");
+    await expect(run()).rejects.toThrow(/全局配置/);
   });
 });

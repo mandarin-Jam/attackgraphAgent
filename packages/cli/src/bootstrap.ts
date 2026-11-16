@@ -1,7 +1,15 @@
-import { chmod, cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDockerPort, SandboxManager } from "@attackgraph/sandbox";
+import {
+  defaultModelBaseUrl,
+  type GlobalConfig,
+  type GlobalModelConfig,
+  MODEL_PROVIDERS,
+  type ModelProviderSettings,
+  toModelProviderSettings,
+} from "@attackgraph/shared";
 import {
   DEFAULT_GLOBAL_CONFIG_FILENAME,
   defaultConfigDir,
@@ -12,8 +20,9 @@ import type { Prompter } from "./prompt.js";
 
 /**
  * First-run bootstrap: create `~/.config/attackgraph`, seed editable skill
- * packs, load the global `.env`, configure a model key, and pull the sandbox
- * image once. Everything is best-effort except the config directory itself.
+ * packs, configure the model connection and default sandbox image in
+ * `config.yaml`, and pull the image once. Everything is best-effort except
+ * the config directory itself.
  */
 
 export const DEFAULT_TOOLSET_IMAGE = "attackgraph/attackgraph-toolset:latest";
@@ -35,8 +44,9 @@ export interface BootstrapOptions extends BootstrapIo {
 export interface BootstrapResult {
   configDir: string;
   skillsDir: string;
-  envFile: string;
   globalConfigFile: string;
+  /** Configured model connection; omitted when no API key is configured. */
+  model?: ModelProviderSettings;
   /** Default toolset image; omitted when the sandbox is disabled. */
   toolsetImage?: string;
   firstRun: boolean;
@@ -61,27 +71,8 @@ async function directoryExists(path: string): Promise<boolean> {
   }
 }
 
-async function fileExists(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
-  }
-}
-
-/** Load `<configDir>/.env`; existing process env always wins. */
-export function loadConfigEnv(configDir: string): boolean {
-  try {
-    process.loadEnvFile(join(configDir, ".env"));
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
-}
-
-export function hasModelApiKey(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (env.DEEPSEEK_API_KEY ?? "").length > 0 || (env.OPENAI_API_KEY ?? "").length > 0;
+export function hasModelConfig(config: GlobalConfig): boolean {
+  return config.model !== undefined;
 }
 
 async function copySkills(source: string, target: string, io: BootstrapIo): Promise<boolean> {
@@ -100,66 +91,44 @@ async function copySkills(source: string, target: string, io: BootstrapIo): Prom
   }
 }
 
-function quoteEnvValue(value: string): string {
-  return JSON.stringify(value);
-}
-
-/** Merge `KEY=value` pairs into an existing `.env` without dropping comments. */
-export async function writeEnvFile(
-  path: string,
-  values: Readonly<Record<string, string>>,
-): Promise<void> {
-  let existing = "";
-  try {
-    existing = await readFile(path, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  const keys = new Set(Object.keys(values));
-  const lines = existing.split(/\r?\n/).filter((line) => {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
-    return match === null || !keys.has(match[1] ?? "");
-  });
-  for (const [key, value] of Object.entries(values)) {
-    lines.push(`${key}=${quoteEnvValue(value)}`);
-  }
-  const text = `${lines.join("\n").replace(/\n+$/, "")}\n`;
-  await writeFile(path, text, { mode: 0o600 });
-  await chmod(path, 0o600);
-}
-
 async function configureInteractive(
   prompter: Prompter,
-  envFile: string,
   globalConfigFile: string,
-  configuredImage: string | undefined,
+  existing: GlobalConfig,
   io: BootstrapIo,
   imagePuller: (image: string) => Promise<void>,
 ): Promise<void> {
-  io.out("首次启动：配置模型 API 与沙箱镜像（密钥写入本地 .env，镜像写入 config.yaml）。");
-  const provider = await prompter.choice(
-    "模型 provider",
-    ["deepseek", "openai", "openai-compatible"] as const,
-    "deepseek",
-  );
-  const keyLabel = provider === "deepseek" ? "DEEPSEEK_API_KEY" : "OPENAI_API_KEY";
+  io.out("首次启动：配置模型 API 与沙箱镜像（均写入 config.yaml，权限 600）。");
+  const provider = await prompter.choice("模型 provider", MODEL_PROVIDERS, "deepseek");
   let apiKey = "";
   while (apiKey.length === 0) {
-    apiKey = await prompter.secret(`${keyLabel}（必填，输入不回显）`);
+    apiKey = (await prompter.secret(`${provider} API Key（必填，输入不回显）`)).trim();
   }
-  const baseUrl = await prompter.text("模型 API Base URL（可选，回车跳过）");
+
+  const providerDefault = defaultModelBaseUrl(provider);
+  let baseUrl = "";
+  if (provider === "openai-compatible") {
+    while (baseUrl.length === 0) {
+      baseUrl = (await prompter.text("模型 API Base URL（必填）")).trim();
+    }
+  } else {
+    baseUrl = (await prompter.text("模型 API Base URL（回车使用默认）", providerDefault)).trim();
+  }
   const image = await prompter.text(
     "沙箱镜像（回车使用默认；留空表示不使用沙箱）",
-    configuredImage ?? DEFAULT_TOOLSET_IMAGE,
+    existing.sandbox?.image ?? DEFAULT_TOOLSET_IMAGE,
   );
 
-  const values: Record<string, string> = { [keyLabel]: apiKey };
-  if (baseUrl.length > 0) values.ATTACKGRAPH_MODEL_BASE_URL = baseUrl;
-  await writeEnvFile(envFile, values);
-  for (const [key, value] of Object.entries(values)) process.env[key] = value;
-  await writeGlobalConfig(globalConfigFile, image.length === 0 ? {} : { sandbox: { image } });
-  io.out(`已保存密钥: ${envFile}`);
-  io.out(`已保存镜像配置: ${globalConfigFile}`);
+  const model: GlobalModelConfig = {
+    provider,
+    api_key: apiKey,
+    ...(baseUrl.length === 0 ? {} : { base_url: baseUrl }),
+  };
+  await writeGlobalConfig(globalConfigFile, {
+    model,
+    ...(image.length === 0 ? {} : { sandbox: { image } }),
+  });
+  io.out(`已保存模型与镜像配置: ${globalConfigFile}`);
 
   if (image.length > 0) {
     io.out(`首次启动：检查/拉取沙箱镜像 ${image}（可能需要数分钟）...`);
@@ -182,32 +151,6 @@ export async function pullDockerImage(image: string): Promise<void> {
 }
 
 /**
- * With an API key but no `config.yaml`, seed the built-in default image and
- * pull it. An existing config without `sandbox.image` is an explicit sandbox
- * opt-out and is never overwritten.
- */
-async function configureDefaultImage(
-  globalConfigFile: string,
-  io: BootstrapIo,
-  imagePuller: (image: string) => Promise<void>,
-): Promise<void> {
-  const image = DEFAULT_TOOLSET_IMAGE;
-  await writeGlobalConfig(globalConfigFile, { sandbox: { image } });
-  io.out(`已配置默认沙箱镜像: ${image}（${globalConfigFile}）`);
-  io.out(`检查/拉取沙箱镜像 ${image}（可能需要数分钟）...`);
-  try {
-    await imagePuller(image);
-    io.out(`沙箱镜像已就绪: ${image}`);
-  } catch (error) {
-    io.err(
-      `沙箱镜像拉取失败（不影响启动，任务执行前会再次尝试）: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-  }
-}
-
-/**
  * Prepare per-user state before `serve`. A missing config directory is created
  * on first start; skills are copied only when `skills/` does not exist yet so
  * user edits always win.
@@ -215,14 +158,11 @@ async function configureDefaultImage(
 export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
   const configDir = options.configDir ?? defaultConfigDir();
   const skillsDir = join(configDir, "skills");
-  const envFile = join(configDir, ".env");
   const globalConfigFile = join(configDir, DEFAULT_GLOBAL_CONFIG_FILENAME);
 
   await mkdir(configDir, { recursive: true, mode: 0o700 });
   const firstRun = !(await directoryExists(skillsDir));
 
-  loadConfigEnv(configDir);
-  const configExists = await fileExists(globalConfigFile);
   let globalConfig = await loadGlobalConfig(globalConfigFile);
 
   const bundledSkillsDir = options.bundledSkillsDir ?? defaultBundledSkillsDir();
@@ -234,16 +174,15 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     }
   }
 
-  if (!hasModelApiKey()) {
+  if (!hasModelConfig(globalConfig)) {
     if (options.interactive) {
       const prompter = options.prompter;
       if (prompter !== undefined) {
         try {
           await configureInteractive(
             prompter,
-            envFile,
             globalConfigFile,
-            globalConfig.sandbox?.image,
+            globalConfig,
             options,
             options.imagePuller ?? pullDockerImage,
           );
@@ -254,20 +193,18 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
       }
     } else {
       options.err(
-        `未检测到模型 API Key。请在 ${envFile} 写入 DEEPSEEK_API_KEY 或 OPENAI_API_KEY，或交互式运行 attackgraph serve 完成首次配置。`,
+        `未检测到模型 API Key。请在 ${globalConfigFile} 写入 model.provider 与 model.api_key，或交互式运行 attackgraph serve 完成首次配置。`,
       );
     }
-  } else if (!configExists) {
-    await configureDefaultImage(globalConfigFile, options, options.imagePuller ?? pullDockerImage);
-    globalConfig = await loadGlobalConfig(globalConfigFile);
   }
 
+  const model = toModelProviderSettings(globalConfig.model);
   const toolsetImage = globalConfig.sandbox?.image;
   return {
     configDir,
     skillsDir,
-    envFile,
     globalConfigFile,
+    ...(model === undefined ? {} : { model }),
     ...(toolsetImage === undefined ? {} : { toolsetImage }),
     firstRun,
   };

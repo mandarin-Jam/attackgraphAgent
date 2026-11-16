@@ -134,20 +134,24 @@ attackgraph serve                 # 首次启动完成配置，随后自动打�
 
 1. 创建 `~/.config/attackgraph/`（可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖）；
 2. 将内置技能包复制到 `~/.config/attackgraph/skills/`，之后可直接编辑，已存在的技能不会被覆盖；
-3. 交互式配置模型 API Key（终端不回显）与 Base URL，写入 `~/.config/attackgraph/.env`（权限 600）；沙箱镜像写入 `~/.config/attackgraph/config.yaml`；
-4. 配置了 API Key 但 `config.yaml` 不存在时（包括升级后的首次启动），写入默认镜像 `attackgraph/attackgraph-toolset:latest` 并尝试拉取。拉取失败不会阻止启动，任务执行前仍会重试。
+3. 交互式配置模型 provider、API Key（终端不回显）与 Base URL，以及沙箱镜像；模型与镜像都写入 `~/.config/attackgraph/config.yaml`（权限 600）；
+4. `config.yaml` 已存在但没有 `sandbox.image` 时视为显式关闭沙箱；否则尝试拉取配置的镜像，拉取失败不阻止启动，任务执行前仍会重试。
 
-之后的密钥与 Base URL 编辑 `~/.config/attackgraph/.env`，默认镜像编辑 `~/.config/attackgraph/config.yaml`。`attackgraph serve --no-open` 适用于无图形界面的服务器。发布包不带镜像 tar，但沙箱会在首次创建容器时自动拉取默认镜像；可用 `config.yaml` 的 `sandbox.image` 或任务的 `task.sandbox.image` 覆盖，删除默认镜像可关闭沙箱。
+模型连接只从 `~/.config/attackgraph/config.yaml` 读取，不再读取环境变量或 `.env`：
 
-凭据放在仓库根目录的 `.env`（已被 gitignore，参考 `.env.example`），CLI 启动时自动加载：
-
-```bash
-cp .env.example .env
-# 编辑 .env，填入自己的 DEEPSEEK_API_KEY（或 OPENAI_API_KEY）
-# 自建网关可用 ATTACKGRAPH_MODEL_BASE_URL 覆盖 https://api.deepseek.com/v1
+```yaml
+# ~/.config/attackgraph/config.yaml
+model:
+  provider: deepseek # deepseek | openai | openai-compatible
+  api_key: sk-...
+  base_url: https://api.deepseek.com/v1 # 可省略；openai-compatible 必填
+sandbox:
+  image: attackgraph/attackgraph-toolset:latest
 ```
 
-`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。首次启动会在 `~/.config/attackgraph/config.yaml` 配置默认镜像 `attackgraph/attackgraph-toolset:latest`；配置了 `task.sandbox.image`（或 `config.yaml` 的 `sandbox.image`）时，Agent 获得容器内的动作工具：shell/文件/进程。镜像内安装的 CLI 通过 `tools.json` 声明，启动时渲染进系统提示词，模型用 `run_command` 组合调用。每个任务创建独立的非 internal bridge 网络，容器直接出网。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
+`model.provider` 必须与任务的 `task.model` 前缀一致；`base_url` 省略时使用 provider 的默认地址。之后的模型配置与默认镜像都直接编辑 `config.yaml`。`attackgraph serve --no-open` 适用于无图形界面的服务器。发布包不带镜像 tar，但沙箱会在首次创建容器时自动拉取默认镜像；可用 `config.yaml` 的 `sandbox.image` 或任务的 `task.sandbox.image` 覆盖，删除默认镜像可关闭沙箱。
+
+`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或 `config.yaml` 的 `sandbox.image`）时，Agent 获得容器内的动作工具：shell/文件/进程。镜像内安装的 CLI 通过 `tools.json` 声明，启动时渲染进系统提示词，模型用 `run_command` 组合调用。每个任务创建独立的非 internal bridge 网络，容器直接出网。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
 
 镜像用 `tools.json` 描述自带的 CLI。默认读取镜像内 `/opt/attackgraph/tools.json`；操作者也可以在工作目录放置 `.attackgraph/tools.json`（或用 `serve --tools-file <path>` 指定），该文件对所有任务生效，并在每个任务创建时以只读 bind mount 覆盖镜像内目录：
 
@@ -260,7 +264,7 @@ pnpm test:package  # 临时全局安装发布包并冒烟同源 UI/API
 
 - **任务快照**：当前工作目录下的 `runs/<task-id>/`，是任务数据的唯一真相，删除任务时整目录删除；
 - **全局漏洞索引**：`$XDG_DATA_HOME/attackgraph/attackgraph.db`（默认 `~/.local/share/attackgraph/attackgraph.db`，可用 `ATTACKGRAPH_DB_PATH` 或 `--db` 覆盖），只保存可重建的派生数据，用于跨任务/跨工作目录的漏洞检索与统计；
-- **全局配置**：`~/.config/attackgraph/` 下的 `.env` 保存模型密钥与网关地址，`config.yaml` 保存默认工具集镜像，`skills/` 是发布包首次启动时生成的技能包副本。配置目录可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
+- **全局配置**：`~/.config/attackgraph/config.yaml` 保存模型 API 配置与默认工具集镜像，`skills/` 是发布包首次启动时生成的技能包副本。配置目录可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
 
 ```text
 runs/<task-id>/

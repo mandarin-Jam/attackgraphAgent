@@ -6,6 +6,7 @@ import {
   formatZodError,
   isAttackgraphError,
   type ModelCatalog,
+  type ModelProviderSettings,
   TaskConfigFileSchema,
 } from "@attackgraph/shared";
 import { SSE_HEARTBEAT_MS, type SseHub, type SseSink } from "./sse.js";
@@ -27,6 +28,8 @@ export interface HttpServerOptions {
   port?: number;
   /** Built UI directory served from the same origin; `/api` always wins. */
   uiDir?: string;
+  /** `model` block from `~/.config/attackgraph/config.yaml`. */
+  modelConfig?: ModelProviderSettings;
   /** Model discovery override; defaults to the configured provider address. */
   modelCatalog?: () => Promise<ModelCatalog>;
 }
@@ -476,7 +479,9 @@ export async function startHttpServer(
     service,
     service.hub,
     uiDir,
-    options.modelCatalog ?? discoverModels,
+    options.modelCatalog ??
+      (() =>
+        discoverModels(options.modelConfig === undefined ? {} : { config: options.modelConfig })),
   );
   const host = options.host ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
