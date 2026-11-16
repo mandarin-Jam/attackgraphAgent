@@ -2,7 +2,12 @@ import { chmod, cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDockerPort, SandboxManager } from "@attackgraph/sandbox";
-import { defaultConfigDir } from "./config.js";
+import {
+  DEFAULT_GLOBAL_CONFIG_FILENAME,
+  defaultConfigDir,
+  loadGlobalConfig,
+  writeGlobalConfig,
+} from "./config.js";
 import type { Prompter } from "./prompt.js";
 
 /**
@@ -31,6 +36,9 @@ export interface BootstrapResult {
   configDir: string;
   skillsDir: string;
   envFile: string;
+  globalConfigFile: string;
+  /** Default toolset image; omitted when the sandbox is disabled. */
+  toolsetImage?: string;
   firstRun: boolean;
 }
 
@@ -48,6 +56,14 @@ export function defaultBundledSkillsDir(): string | undefined {
 async function directoryExists(path: string): Promise<boolean> {
   try {
     return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
   } catch {
     return false;
   }
@@ -115,10 +131,12 @@ export async function writeEnvFile(
 async function configureInteractive(
   prompter: Prompter,
   envFile: string,
+  globalConfigFile: string,
+  configuredImage: string | undefined,
   io: BootstrapIo,
   imagePuller: (image: string) => Promise<void>,
 ): Promise<void> {
-  io.out("首次启动：配置模型 API 与沙箱镜像（密钥写入本地 .env，权限 600）。");
+  io.out("首次启动：配置模型 API 与沙箱镜像（密钥写入本地 .env，镜像写入 config.yaml）。");
   const provider = await prompter.choice(
     "模型 provider",
     ["deepseek", "openai", "openai-compatible"] as const,
@@ -131,16 +149,17 @@ async function configureInteractive(
   }
   const baseUrl = await prompter.text("模型 API Base URL（可选，回车跳过）");
   const image = await prompter.text(
-    "沙箱镜像（回车使用默认；留空可稍后再配置）",
-    process.env.ATTACKGRAPH_TOOLSET_IMAGE ?? DEFAULT_TOOLSET_IMAGE,
+    "沙箱镜像（回车使用默认；留空表示不使用沙箱）",
+    configuredImage ?? DEFAULT_TOOLSET_IMAGE,
   );
 
   const values: Record<string, string> = { [keyLabel]: apiKey };
   if (baseUrl.length > 0) values.ATTACKGRAPH_MODEL_BASE_URL = baseUrl;
-  if (image.length > 0) values.ATTACKGRAPH_TOOLSET_IMAGE = image;
   await writeEnvFile(envFile, values);
   for (const [key, value] of Object.entries(values)) process.env[key] = value;
-  io.out(`已保存配置: ${envFile}`);
+  await writeGlobalConfig(globalConfigFile, image.length === 0 ? {} : { sandbox: { image } });
+  io.out(`已保存密钥: ${envFile}`);
+  io.out(`已保存镜像配置: ${globalConfigFile}`);
 
   if (image.length > 0) {
     io.out(`首次启动：检查/拉取沙箱镜像 ${image}（可能需要数分钟）...`);
@@ -163,24 +182,19 @@ export async function pullDockerImage(image: string): Promise<void> {
 }
 
 /**
- * First run with an API key but no image configured: fall back to the built-in
- * image, persist it for later runs, and pull it. An explicitly empty
- * `ATTACKGRAPH_TOOLSET_IMAGE` opts out of the sandbox.
+ * With an API key but no `config.yaml`, seed the built-in default image and
+ * pull it. An existing config without `sandbox.image` is an explicit sandbox
+ * opt-out and is never overwritten.
  */
 async function configureDefaultImage(
-  envFile: string,
+  globalConfigFile: string,
   io: BootstrapIo,
   imagePuller: (image: string) => Promise<void>,
 ): Promise<void> {
-  const configured = process.env.ATTACKGRAPH_TOOLSET_IMAGE;
-  if (configured !== undefined && configured.trim().length === 0) return;
-  const image = (configured ?? "").trim() || DEFAULT_TOOLSET_IMAGE;
-  if (configured === undefined) {
-    await writeEnvFile(envFile, { ATTACKGRAPH_TOOLSET_IMAGE: image });
-    process.env.ATTACKGRAPH_TOOLSET_IMAGE = image;
-    io.out(`已配置默认沙箱镜像: ${image}`);
-  }
-  io.out(`首次启动：检查/拉取沙箱镜像 ${image}（可能需要数分钟）...`);
+  const image = DEFAULT_TOOLSET_IMAGE;
+  await writeGlobalConfig(globalConfigFile, { sandbox: { image } });
+  io.out(`已配置默认沙箱镜像: ${image}（${globalConfigFile}）`);
+  io.out(`检查/拉取沙箱镜像 ${image}（可能需要数分钟）...`);
   try {
     await imagePuller(image);
     io.out(`沙箱镜像已就绪: ${image}`);
@@ -202,11 +216,14 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const configDir = options.configDir ?? defaultConfigDir();
   const skillsDir = join(configDir, "skills");
   const envFile = join(configDir, ".env");
+  const globalConfigFile = join(configDir, DEFAULT_GLOBAL_CONFIG_FILENAME);
 
   await mkdir(configDir, { recursive: true, mode: 0o700 });
   const firstRun = !(await directoryExists(skillsDir));
 
   loadConfigEnv(configDir);
+  const configExists = await fileExists(globalConfigFile);
+  let globalConfig = await loadGlobalConfig(globalConfigFile);
 
   const bundledSkillsDir = options.bundledSkillsDir ?? defaultBundledSkillsDir();
   if (firstRun) {
@@ -225,9 +242,12 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
           await configureInteractive(
             prompter,
             envFile,
+            globalConfigFile,
+            globalConfig.sandbox?.image,
             options,
             options.imagePuller ?? pullDockerImage,
           );
+          globalConfig = await loadGlobalConfig(globalConfigFile);
         } finally {
           prompter.close?.();
         }
@@ -237,9 +257,18 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
         `未检测到模型 API Key。请在 ${envFile} 写入 DEEPSEEK_API_KEY 或 OPENAI_API_KEY，或交互式运行 attackgraph serve 完成首次配置。`,
       );
     }
-  } else if (firstRun) {
-    await configureDefaultImage(envFile, options, options.imagePuller ?? pullDockerImage);
+  } else if (!configExists) {
+    await configureDefaultImage(globalConfigFile, options, options.imagePuller ?? pullDockerImage);
+    globalConfig = await loadGlobalConfig(globalConfigFile);
   }
 
-  return { configDir, skillsDir, envFile, firstRun };
+  const toolsetImage = globalConfig.sandbox?.image;
+  return {
+    configDir,
+    skillsDir,
+    envFile,
+    globalConfigFile,
+    ...(toolsetImage === undefined ? {} : { toolsetImage }),
+    firstRun,
+  };
 }

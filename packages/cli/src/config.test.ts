@@ -1,13 +1,15 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   finalizeTaskConfig,
+  loadGlobalConfig,
   loadTaskConfigFile,
   mergeTaskSpec,
   resolveConfigPath,
+  writeGlobalConfig,
 } from "./config.js";
 
 let dir: string;
@@ -68,6 +70,27 @@ describe("mergeTaskSpec", () => {
     expect(mergeTaskSpec({ file, overrides: { description: "from-cli" } }).description).toBe(
       "from-cli",
     );
+  });
+});
+
+describe("global config", () => {
+  it("treats a missing config file as an empty config", async () => {
+    await expect(loadGlobalConfig(join(dir, "missing.yaml"))).resolves.toEqual({});
+  });
+
+  it("reads and writes sandbox.image", async () => {
+    const path = join(dir, "config.yaml");
+    await writeGlobalConfig(path, { sandbox: { image: "example/toolset:latest" } });
+    await expect(loadGlobalConfig(path)).resolves.toEqual({
+      sandbox: { image: "example/toolset:latest" },
+    });
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+  });
+
+  it("rejects unknown fields", async () => {
+    const path = join(dir, "config.yaml");
+    await writeFile(path, "sandbox:\n  image: img:1\nextra: true\n", "utf8");
+    await expect(loadGlobalConfig(path)).rejects.toThrow(/全局配置/);
   });
 });
 

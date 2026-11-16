@@ -9,6 +9,7 @@ import {
   loadConfigEnv,
   writeEnvFile,
 } from "./bootstrap.js";
+import { loadGlobalConfig } from "./config.js";
 import type { Prompter } from "./prompt.js";
 
 let dir: string;
@@ -106,8 +107,11 @@ describe("bootstrap", () => {
     const env = await readFile(result.envFile, "utf8");
     expect(env).toContain('DEEPSEEK_API_KEY="sk-test"');
     expect(env).toContain('ATTACKGRAPH_MODEL_BASE_URL="https://api.example/v1"');
-    expect(env).toContain('ATTACKGRAPH_TOOLSET_IMAGE="example/toolset:latest"');
+    expect(env).not.toContain("ATTACKGRAPH_TOOLSET_IMAGE");
+    const config = await readFile(result.globalConfigFile, "utf8");
+    expect(config).toContain("image: example/toolset:latest");
     expect(pulled).toEqual(["example/toolset:latest"]);
+    expect(result.toolsetImage).toBe("example/toolset:latest");
     expect((await stat(result.envFile)).mode & 0o777).toBe(0o600);
     expect(hasModelApiKey()).toBe(true);
   });
@@ -127,16 +131,40 @@ describe("bootstrap", () => {
     });
 
     expect(pulled).toEqual([DEFAULT_TOOLSET_IMAGE]);
-    const env = await readFile(result.envFile, "utf8");
-    expect(env).toContain(`ATTACKGRAPH_TOOLSET_IMAGE=${JSON.stringify(DEFAULT_TOOLSET_IMAGE)}`);
-    expect(env).not.toContain("DEEPSEEK_API_KEY");
+    const config = await readFile(result.globalConfigFile, "utf8");
+    expect(config).toContain(`image: ${DEFAULT_TOOLSET_IMAGE}`);
+    expect(result.toolsetImage).toBe(DEFAULT_TOOLSET_IMAGE);
+    await expect(readFile(result.envFile, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("treats an explicitly empty image as a sandbox opt-out", async () => {
+  it("seeds the default config for an existing install without config.yaml", async () => {
     process.env.DEEPSEEK_API_KEY = "sk-existing";
-    process.env.ATTACKGRAPH_TOOLSET_IMAGE = "";
+    await mkdir(join(configDir, "skills"), { recursive: true });
     const pulled: string[] = [];
-    await bootstrap({
+    const result = await bootstrap({
+      configDir,
+      bundledSkillsDir: bundled,
+      interactive: false,
+      imagePuller: async (image) => {
+        pulled.push(image);
+      },
+      out: () => undefined,
+      err: () => undefined,
+    });
+
+    expect(result.firstRun).toBe(false);
+    expect(pulled).toEqual([DEFAULT_TOOLSET_IMAGE]);
+    await expect(loadGlobalConfig(result.globalConfigFile)).resolves.toEqual({
+      sandbox: { image: DEFAULT_TOOLSET_IMAGE },
+    });
+  });
+
+  it("treats a config without sandbox.image as a sandbox opt-out", async () => {
+    process.env.DEEPSEEK_API_KEY = "sk-existing";
+    await mkdir(configDir, { recursive: true });
+    await writeFile(join(configDir, "config.yaml"), "{}\n");
+    const pulled: string[] = [];
+    const result = await bootstrap({
       configDir,
       bundledSkillsDir: bundled,
       interactive: false,
@@ -148,6 +176,28 @@ describe("bootstrap", () => {
     });
 
     expect(pulled).toEqual([]);
+    expect(result.toolsetImage).toBeUndefined();
+  });
+
+  it("ignores ATTACKGRAPH_TOOLSET_IMAGE", async () => {
+    process.env.DEEPSEEK_API_KEY = "sk-existing";
+    process.env.ATTACKGRAPH_TOOLSET_IMAGE = "env/ignored:latest";
+    const pulled: string[] = [];
+    const result = await bootstrap({
+      configDir,
+      bundledSkillsDir: bundled,
+      interactive: false,
+      imagePuller: async (image) => {
+        pulled.push(image);
+      },
+      out: () => undefined,
+      err: () => undefined,
+    });
+
+    expect(pulled).toEqual([DEFAULT_TOOLSET_IMAGE]);
+    expect(result.toolsetImage).toBe(DEFAULT_TOOLSET_IMAGE);
+    const config = await readFile(result.globalConfigFile, "utf8");
+    expect(config).not.toContain("env/ignored:latest");
   });
 
   it("keeps existing .env values and comments when updating", async () => {
@@ -156,7 +206,7 @@ describe("bootstrap", () => {
     await writeFile(envFile, "# keep\nOPENAI_API_KEY=old\n");
     await chmod(envFile, 0o600);
 
-    await writeEnvFile(envFile, { OPENAI_API_KEY: "new", ATTACKGRAPH_TOOLSET_IMAGE: "img:1" });
+    await writeEnvFile(envFile, { OPENAI_API_KEY: "new" });
 
     const env = await readFile(envFile, "utf8");
     expect(env).toContain("# keep");

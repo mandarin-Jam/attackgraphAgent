@@ -22,6 +22,8 @@ export interface ServeOptions {
   vulnDbPath?: string;
   /** Working-directory tool catalog override; defaults to `.attackgraph/tools.json`. */
   toolsFile?: string;
+  /** Default toolset image from `~/.config/attackgraph/config.yaml`. */
+  toolsetImage?: string;
   /** Built UI directory served from the same origin as `/api`. */
   uiDir?: string;
   /** Skill pack directory; defaults to the agent package's bundled skills. */
@@ -84,6 +86,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
         new AgentTaskExecutor({
           toolsFile,
           ...(options.skillsDir === undefined ? {} : { skillsDir: options.skillsDir }),
+          ...(options.toolsetImage === undefined ? {} : { toolsetImage: options.toolsetImage }),
         }));
   const vulnDbPath = options.vulnDbPath ?? defaultVulnDbPath();
   const vulnIndex = new VulnIndex({ dbPath: vulnDbPath });

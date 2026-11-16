@@ -1,17 +1,20 @@
-import { readFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   formatZodError,
+  type GlobalConfig,
+  GlobalConfigSchema,
   type SandboxConfig,
   type TaskConfigFile,
   TaskConfigFileSchema,
   type TaskMode,
   type TaskSpec,
 } from "@attackgraph/shared";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 export const DEFAULT_TASK_CONFIG_FILENAME = "attackgraph-task.yaml";
+export const DEFAULT_GLOBAL_CONFIG_FILENAME = "config.yaml";
 
 /** Per-user AttackGraph home (`~/.config/attackgraph` unless overridden). */
 export function defaultConfigDir(home: string = homedir()): string {
@@ -19,6 +22,11 @@ export function defaultConfigDir(home: string = homedir()): string {
     process.env.ATTACKGRAPH_CONFIG_DIR ??
     join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "attackgraph")
   );
+}
+
+/** Per-user application config file (sandbox defaults, etc.). */
+export function defaultGlobalConfigPath(home: string = homedir()): string {
+  return join(defaultConfigDir(home), DEFAULT_GLOBAL_CONFIG_FILENAME);
 }
 
 /** Values confirmed interactively in `task create` (highest priority). */
@@ -86,6 +94,34 @@ async function readYamlFile(path: string): Promise<unknown> {
   } catch (error) {
     throw yamlError(path, error);
   }
+}
+
+/** Read `config.yaml`; a missing file is an empty config. */
+export async function loadGlobalConfig(path: string): Promise<GlobalConfig> {
+  let raw: unknown;
+  try {
+    raw = await readYamlFile(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+
+  const parsed = GlobalConfigSchema.safeParse(raw ?? {});
+  if (!parsed.success) {
+    throw new Error(`全局配置 ${path} 无效: ${formatZodError(parsed.error)}`);
+  }
+  return parsed.data;
+}
+
+/** Persist `config.yaml`, creating the config directory when needed. */
+export async function writeGlobalConfig(path: string, config: GlobalConfig): Promise<void> {
+  const parsed = GlobalConfigSchema.safeParse(config);
+  if (!parsed.success) {
+    throw new Error(`全局配置 ${path} 无效: ${formatZodError(parsed.error)}`);
+  }
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await writeFile(path, stringifyYaml(parsed.data), { mode: 0o600 });
+  await chmod(path, 0o600);
 }
 
 /**

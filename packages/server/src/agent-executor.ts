@@ -363,11 +363,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     const control = new AgentControl();
     const reports = await loadReportBook(runDir);
 
-    const configuredToolset = (
-      this.options.toolsetImage ?? process.env.ATTACKGRAPH_TOOLSET_IMAGE
-    )?.trim();
-    const sandboxImage =
-      spec?.sandbox?.image ?? (configuredToolset === "" ? undefined : configuredToolset);
+    const sandboxImage = spec?.sandbox?.image ?? this.options.toolsetImage;
     const shell =
       sandboxImage === undefined
         ? undefined

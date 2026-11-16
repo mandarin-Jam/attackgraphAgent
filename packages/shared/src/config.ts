@@ -35,3 +35,18 @@ export const TaskConfigFileSchema = z.strictObject({
 });
 
 export type TaskConfigFile = z.infer<typeof TaskConfigFileSchema>;
+
+/** `sandbox:` block of `~/.config/attackgraph/config.yaml`. */
+export const GlobalSandboxConfigSchema = z.strictObject({
+  /** Default toolset image; omitted means tasks without `sandbox.image` get no sandbox. */
+  image: z.string().min(1).max(512).optional(),
+});
+
+export type GlobalSandboxConfig = z.infer<typeof GlobalSandboxConfigSchema>;
+
+/** Per-user application config (`~/.config/attackgraph/config.yaml`). */
+export const GlobalConfigSchema = z.strictObject({
+  sandbox: GlobalSandboxConfigSchema.optional(),
+});
+
+export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
