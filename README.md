@@ -77,17 +77,18 @@ flowchart TB
 
 ## 包结构
 
-| 包                     | 职责                                             |
-| ---------------------- | ------------------------------------------------ |
-| `@attackgraph/shared`  | 类型、zod schema、常量、错误模型                 |
-| `@attackgraph/core`    | 事件日志、投影、本体、refs、规则、summary        |
-| `@attackgraph/layout`  | elkjs 封装、布局缓存                             |
-| `@attackgraph/reports` | 任务总结、漏洞报告、CSV/JSON/SARIF、coverage     |
-| `@attackgraph/sandbox` | Docker、shell、文件/进程、每任务网络、工作区挂载 |
-| `@attackgraph/agent`   | Agent 运行时、单/多 Agent、工具、提示词          |
-| `@attackgraph/server`  | 任务管理、HTTP/SSE、本地后端与漏洞索引           |
-| `@attackgraph/ui`      | React + React Flow + 任务控制台                  |
-| `@attackgraph/cli`     | `serve` / `task create`                          |
+| 包                     | 职责                                               |
+| ---------------------- | -------------------------------------------------- |
+| `@attackgraph/shared`  | 类型、zod schema、常量、错误模型                   |
+| `@attackgraph/core`    | 事件日志、投影、本体、refs、规则、summary          |
+| `@attackgraph/layout`  | elkjs 封装、布局缓存                               |
+| `@attackgraph/reports` | 任务总结、漏洞报告、CSV/JSON/SARIF、coverage       |
+| `@attackgraph/sandbox` | Docker、shell、文件/进程、每任务网络、工作区挂载   |
+| `@attackgraph/agent`   | Agent 运行时、单/多 Agent、工具、提示词            |
+| `@attackgraph/server`  | 任务管理、HTTP/SSE、本地后端与漏洞索引             |
+| `@attackgraph/ui`      | React + React Flow + 任务控制台                    |
+| `@attackgraph/cli`     | `serve` / `task create`                            |
+| `@attackgraph/release` | 发布包构建：单文件 bundle + UI/skills + `npm pack` |
 
 依赖方向以 `IMPLEMENTATION.md` §1 为准，禁止反向或循环依赖。
 
@@ -126,7 +127,24 @@ node packages/cli/dist/main.js serve --port 8787 --runs-dir ./runs
 node packages/cli/dist/main.js task create --config ./attackgraph-task.yaml --yes
 ```
 
-`serve` 启动时会创建 runs 根目录；`POST /api/tasks` 创建任务后立即启动单/多 Agent 循环，不再需要单独的启动步骤；`resume` 只用于恢复已暂停的任务。`task.model` 支持 `deepseek/<model>`、`openai/<model>` 与 `openai-compatible/<model>`。
+`serve` 启动时会创建 runs 根目录；`POST /api/tasks` 创建任务后立即启动单/多 Agent 循环，不再需要单独的启动步骤；`resume` 只用于恢复已暂停的任务。`task.model` 支持 `deepseek/<model>`、`openai/<model>` 与 `openai-compatible/<model>`。`serve` 同时同源提供构建好的前端，默认在终端为 TTY 时自动打开浏览器；`--no-open` 可关闭。
+
+### 全局安装（发布包）
+
+```bash
+pnpm package                      # 构建 UI + 后端 bundle，产出 packages/release/dist/attackgraph-<version>.tgz
+npm install -g packages/release/dist/attackgraph-0.1.0.tgz
+attackgraph serve                 # 首次启动完成配置，随后自动打开工作台
+```
+
+发布包要求 Linux x64 与 Node.js >= 22.13.0。首次启动会：
+
+1. 创建 `~/.config/attackgraph/`（可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖）；
+2. 将内置技能包复制到 `~/.config/attackgraph/skills/`，之后可直接编辑，已存在的技能不会被覆盖；
+3. 交互式配置模型 API Key、Base URL 与沙箱镜像，写入 `~/.config/attackgraph/.env`（权限 600）；
+4. 尝试拉取配置的沙箱镜像。拉取失败不会阻止启动，任务执行前仍会重试。
+
+之后的密钥与镜像配置直接编辑 `~/.config/attackgraph/.env`。`attackgraph serve --no-open` 适用于无图形界面的服务器。发布包不带沙箱镜像；仍需要通过 `ATTACKGRAPH_TOOLSET_IMAGE` 或任务的 `task.sandbox.image` 指定可用镜像。
 
 凭据放在仓库根目录的 `.env`（已被 gitignore，参考 `.env.example`），CLI 启动时自动加载：
 
@@ -240,6 +258,8 @@ pnpm test:e2e     # 构建后运行 Playwright（含 axe 可访问性检查）
 pnpm test:docker  # 可选：本机 Docker 沙箱集成测试（需要 alpine 镜像或指定 ATTACKGRAPH_DOCKER_IMAGE）
 pnpm build:toolset # 构建默认工具集镜像 attackgraph-toolset:dev（可用参数覆盖 tag）
 pnpm test:toolset  # 在 --network none 容器内运行工具集自检
+pnpm package       # 构建可全局安装的 tgz 发布包
+pnpm test:package  # 临时全局安装发布包并冒烟同源 UI/API
 ```
 
 ## 运行期目录
@@ -248,7 +268,7 @@ pnpm test:toolset  # 在 --network none 容器内运行工具集自检
 
 - **任务快照**：当前工作目录下的 `runs/<task-id>/`，是任务数据的唯一真相，删除任务时整目录删除；
 - **全局漏洞索引**：`$XDG_DATA_HOME/attackgraph/attackgraph.db`（默认 `~/.local/share/attackgraph/attackgraph.db`，可用 `ATTACKGRAPH_DB_PATH` 或 `--db` 覆盖），只保存可重建的派生数据，用于跨任务/跨工作目录的漏洞检索与统计；
-- **全局配置**：`~/.config/attackgraph/config.yaml`，保存可复用的 profile 与全局 limits。
+- **全局配置**：`~/.config/attackgraph/config.yaml`，保存可复用的 profile 与全局 limits；同目录下的 `.env` 保存模型密钥与工具集镜像，`skills/` 是发布包首次启动时生成的技能包副本。配置目录可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
 
 ```text
 runs/<task-id>/
