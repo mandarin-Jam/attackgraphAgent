@@ -7,7 +7,7 @@
 - Linux x64
 - Node.js >= 22.13.0
 - Docker（执行沙箱任务时需要）
-- 沙箱镜像：首次启动会提示配置并尝试拉取；也可通过 `ATTACKGRAPH_TOOLSET_IMAGE` 或任务的 `task.sandbox.image` 指定
+- 沙箱镜像：首次启动会使用默认镜像 `ghcr.io/usestrix/strix-sandbox:1.3.0` 并尝试拉取；可用 `ATTACKGRAPH_TOOLSET_IMAGE` 或任务的 `task.sandbox.image` 覆盖
 
 ## 安装与启动
 
@@ -20,8 +20,8 @@ attackgraph serve
 
 1. 创建 `~/.config/attackgraph/`；
 2. 把内置技能包复制到 `~/.config/attackgraph/skills/`（已存在则不覆盖，方便手工修改）；
-3. 首次启动时交互式配置模型 API Key 与沙箱镜像，写入 `~/.config/attackgraph/.env`（权限 600）；
-4. 启动后端，并在终端为 TTY 时打开默认浏览器访问工作台。
+3. 首次启动时交互式配置模型 API Key 与沙箱镜像，写入 `~/.config/attackgraph/.env`（权限 600）；已配置 Key 但未指定镜像时自动使用默认镜像；
+4. 尝试拉取沙箱镜像，随后启动后端，并在终端为 TTY 时打开默认浏览器访问工作台。
 
 常用选项：
 

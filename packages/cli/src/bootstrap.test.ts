@@ -2,7 +2,13 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { bootstrap, hasModelApiKey, loadConfigEnv, writeEnvFile } from "./bootstrap.js";
+import {
+  bootstrap,
+  DEFAULT_TOOLSET_IMAGE,
+  hasModelApiKey,
+  loadConfigEnv,
+  writeEnvFile,
+} from "./bootstrap.js";
 import type { Prompter } from "./prompt.js";
 
 let dir: string;
@@ -105,6 +111,44 @@ describe("bootstrap", () => {
     expect(pulled).toEqual(["example/toolset:latest"]);
     expect((await stat(result.envFile)).mode & 0o777).toBe(0o600);
     expect(hasModelApiKey()).toBe(true);
+  });
+
+  it("pulls and persists the default image when an API key is already configured", async () => {
+    process.env.DEEPSEEK_API_KEY = "sk-existing";
+    const pulled: string[] = [];
+    const result = await bootstrap({
+      configDir,
+      bundledSkillsDir: bundled,
+      interactive: false,
+      imagePuller: async (image) => {
+        pulled.push(image);
+      },
+      out: () => undefined,
+      err: () => undefined,
+    });
+
+    expect(pulled).toEqual([DEFAULT_TOOLSET_IMAGE]);
+    const env = await readFile(result.envFile, "utf8");
+    expect(env).toContain(`ATTACKGRAPH_TOOLSET_IMAGE=${JSON.stringify(DEFAULT_TOOLSET_IMAGE)}`);
+    expect(env).not.toContain("DEEPSEEK_API_KEY");
+  });
+
+  it("treats an explicitly empty image as a sandbox opt-out", async () => {
+    process.env.DEEPSEEK_API_KEY = "sk-existing";
+    process.env.ATTACKGRAPH_TOOLSET_IMAGE = "";
+    const pulled: string[] = [];
+    await bootstrap({
+      configDir,
+      bundledSkillsDir: bundled,
+      interactive: false,
+      imagePuller: async (image) => {
+        pulled.push(image);
+      },
+      out: () => undefined,
+      err: () => undefined,
+    });
+
+    expect(pulled).toEqual([]);
   });
 
   it("keeps existing .env values and comments when updating", async () => {

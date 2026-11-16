@@ -142,9 +142,9 @@ attackgraph serve                 # 首次启动完成配置，随后自动打�
 1. 创建 `~/.config/attackgraph/`（可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖）；
 2. 将内置技能包复制到 `~/.config/attackgraph/skills/`，之后可直接编辑，已存在的技能不会被覆盖；
 3. 交互式配置模型 API Key、Base URL 与沙箱镜像，写入 `~/.config/attackgraph/.env`（权限 600）；
-4. 尝试拉取配置的沙箱镜像。拉取失败不会阻止启动，任务执行前仍会重试。
+4. 配置了 API Key 但未指定镜像时，写入默认镜像 `ghcr.io/usestrix/strix-sandbox:1.3.0` 并尝试拉取。拉取失败不会阻止启动，任务执行前仍会重试。
 
-之后的密钥与镜像配置直接编辑 `~/.config/attackgraph/.env`。`attackgraph serve --no-open` 适用于无图形界面的服务器。发布包不带沙箱镜像；仍需要通过 `ATTACKGRAPH_TOOLSET_IMAGE` 或任务的 `task.sandbox.image` 指定可用镜像。
+之后的密钥与镜像配置直接编辑 `~/.config/attackgraph/.env`。`attackgraph serve --no-open` 适用于无图形界面的服务器。发布包不带镜像 tar，但沙箱会在首次创建容器时自动拉取默认镜像；可用 `ATTACKGRAPH_TOOLSET_IMAGE` 或任务的 `task.sandbox.image` 覆盖，显式设置空值可关闭沙箱。
 
 凭据放在仓库根目录的 `.env`（已被 gitignore，参考 `.env.example`），CLI 启动时自动加载：
 
@@ -154,7 +154,7 @@ cp .env.example .env
 # 自建网关可用 ATTACKGRAPH_MODEL_BASE_URL 覆盖 https://api.deepseek.com/v1
 ```
 
-`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的动作工具：shell/文件/进程。镜像内安装的 CLI 通过 `tools.json` 声明，启动时渲染进系统提示词，模型用 `run_command` 组合调用。每个任务创建独立的非 internal bridge 网络，容器直接出网。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
+`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。首次启动会配置默认镜像 `ghcr.io/usestrix/strix-sandbox:1.3.0`；配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的动作工具：shell/文件/进程。镜像内安装的 CLI 通过 `tools.json` 声明，启动时渲染进系统提示词，模型用 `run_command` 组合调用。每个任务创建独立的非 internal bridge 网络，容器直接出网。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
 
 镜像用 `tools.json` 描述自带的 CLI。默认读取镜像内 `/opt/attackgraph/tools.json`；操作者也可以在工作目录放置 `.attackgraph/tools.json`（或用 `serve --tools-file <path>` 指定），该文件对所有任务生效，并在每个任务创建时以只读 bind mount 覆盖镜像内目录：
 

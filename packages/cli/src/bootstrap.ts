@@ -163,6 +163,37 @@ export async function pullDockerImage(image: string): Promise<void> {
 }
 
 /**
+ * First run with an API key but no image configured: fall back to the built-in
+ * image, persist it for later runs, and pull it. An explicitly empty
+ * `ATTACKGRAPH_TOOLSET_IMAGE` opts out of the sandbox.
+ */
+async function configureDefaultImage(
+  envFile: string,
+  io: BootstrapIo,
+  imagePuller: (image: string) => Promise<void>,
+): Promise<void> {
+  const configured = process.env.ATTACKGRAPH_TOOLSET_IMAGE;
+  if (configured !== undefined && configured.trim().length === 0) return;
+  const image = (configured ?? "").trim() || DEFAULT_TOOLSET_IMAGE;
+  if (configured === undefined) {
+    await writeEnvFile(envFile, { ATTACKGRAPH_TOOLSET_IMAGE: image });
+    process.env.ATTACKGRAPH_TOOLSET_IMAGE = image;
+    io.out(`已配置默认沙箱镜像: ${image}`);
+  }
+  io.out(`首次启动：检查/拉取沙箱镜像 ${image}（可能需要数分钟）...`);
+  try {
+    await imagePuller(image);
+    io.out(`沙箱镜像已就绪: ${image}`);
+  } catch (error) {
+    io.err(
+      `沙箱镜像拉取失败（不影响启动，任务执行前会再次尝试）: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
+/**
  * Prepare per-user state before `serve`. A missing config directory is created
  * on first start; skills are copied only when `skills/` does not exist yet so
  * user edits always win.
@@ -206,17 +237,8 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
         `未检测到模型 API Key。请在 ${envFile} 写入 DEEPSEEK_API_KEY 或 OPENAI_API_KEY，或交互式运行 attackgraph serve 完成首次配置。`,
       );
     }
-  } else if (firstRun && (process.env.ATTACKGRAPH_TOOLSET_IMAGE ?? "").length > 0) {
-    const image = process.env.ATTACKGRAPH_TOOLSET_IMAGE as string;
-    options.out(`首次启动：检查/拉取沙箱镜像 ${image}...`);
-    try {
-      if (options.imagePuller === undefined) await pullDockerImage(image);
-      else await options.imagePuller(image);
-    } catch (error) {
-      options.err(
-        `沙箱镜像拉取失败（不影响启动）: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+  } else if (firstRun) {
+    await configureDefaultImage(envFile, options, options.imagePuller ?? pullDockerImage);
   }
 
   return { configDir, skillsDir, envFile, firstRun };
