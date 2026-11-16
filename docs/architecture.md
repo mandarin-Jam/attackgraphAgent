@@ -2,6 +2,8 @@
 
 基于当前实现绘制的系统架构图。每个方框对应一个实现层或运行期组件，框内列出该层的关键模块与功能点；箭头表示主要的调用、数据或控制流。
 
+提示词可控功能面与优化索引见 [`prompt-optimization.md`](./prompt-optimization.md)。
+
 ![AttackGraph 系统架构](./architecture.png)
 
 ## 分层说明
