@@ -1,4 +1,3 @@
-export * from "./admission.js";
 export * from "./agent-executor.js";
 export * from "./event-store.js";
 export * from "./http.js";

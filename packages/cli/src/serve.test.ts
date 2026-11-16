@@ -22,7 +22,6 @@ function serveOptions() {
   return {
     port: 0,
     runsDir: join(dir, "runs"),
-    globalConfigPath: join(dir, "missing-config.yaml"),
     vulnDbPath: join(dir, "attackgraph.db"),
     // No real Agent/Docker in these tests; creation still transitions to
     // `running`, but no loop is launched.

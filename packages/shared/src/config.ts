@@ -35,27 +35,3 @@ export const TaskConfigFileSchema = z.strictObject({
 });
 
 export type TaskConfigFile = z.infer<typeof TaskConfigFileSchema>;
-
-/** Global cross-task limits (DESIGN F.2.3). */
-export const GlobalLimitsSchema = z.strictObject({
-  max_concurrent_tasks: z.number().int().positive(),
-  max_total_agents: z.number().int().positive(),
-  max_total_sandboxes: z.number().int().positive(),
-});
-
-export type GlobalLimits = z.infer<typeof GlobalLimitsSchema>;
-
-export const GlobalConfigSchema = z.strictObject({
-  limits: GlobalLimitsSchema,
-});
-
-export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
-
-/** Defaults for `~/.config/attackgraph/config.yaml`. */
-export const DEFAULT_GLOBAL_CONFIG: GlobalConfig = Object.freeze({
-  limits: {
-    max_concurrent_tasks: 2,
-    max_total_agents: 8,
-    max_total_sandboxes: 4,
-  },
-});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GlobalConfigSchema, TaskConfigFileSchema } from "./config.js";
+import { TaskConfigFileSchema } from "./config.js";
 
 const taskConfig = {
   version: 1,
@@ -78,33 +78,6 @@ describe("task config file", () => {
       task: {
         ...taskConfig.task,
         sandbox: { ...taskConfig.task.sandbox, extra_hosts: ["bad host"] },
-      },
-    });
-
-    expect(result.success).toBe(false);
-  });
-});
-
-describe("global config", () => {
-  it("parses limits", () => {
-    const parsed = GlobalConfigSchema.parse({
-      limits: {
-        max_concurrent_tasks: 2,
-        max_total_agents: 8,
-        max_total_sandboxes: 4,
-      },
-    });
-
-    expect(parsed.limits.max_concurrent_tasks).toBe(2);
-  });
-
-  it("rejects removed profile definitions", () => {
-    const result = GlobalConfigSchema.safeParse({
-      profiles: { "web-external": {} },
-      limits: {
-        max_concurrent_tasks: 2,
-        max_total_agents: 8,
-        max_total_sandboxes: 4,
       },
     });
 

@@ -59,18 +59,11 @@ describe("runCli", () => {
   });
 
   it("starts and gracefully stops the service", async () => {
-    const code = await runCli(
-      [
-        "serve",
-        "--port",
-        "0",
-        "--runs-dir",
-        join(dir, "runs"),
-        "--config",
-        join(dir, "missing.yaml"),
-      ],
-      { ...io, cwd: dir, waitForSignal: async () => "SIGTERM" },
-    );
+    const code = await runCli(["serve", "--port", "0", "--runs-dir", join(dir, "runs")], {
+      ...io,
+      cwd: dir,
+      waitForSignal: async () => "SIGTERM",
+    });
 
     expect(code).toBe(0);
     expect(out.some((line) => line.includes("AttackGraph 已就绪"))).toBe(true);

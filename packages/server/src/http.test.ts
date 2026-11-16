@@ -1,7 +1,7 @@
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { GlobalLimits, TaskConfigFile } from "@attackgraph/shared";
+import type { TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type StartedHttpServer, startHttpServer } from "./http.js";
 import { TaskService } from "./task-service.js";
@@ -17,12 +17,6 @@ let root: string;
 let service: TaskService;
 let started: StartedHttpServer;
 let id: number;
-
-const limits: GlobalLimits = {
-  max_concurrent_tasks: 2,
-  max_total_agents: 8,
-  max_total_sandboxes: 4,
-};
 
 const config: TaskConfigFile = {
   version: 1,
@@ -66,7 +60,6 @@ beforeEach(async () => {
     runsRoot: root,
     now: () => new Date("2026-11-14T00:00:00.000Z"),
     idFactory: () => `task-${++id}`,
-    limits,
   });
   started = await startHttpServer(service, { port: 0 });
 });

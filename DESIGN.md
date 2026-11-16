@@ -1403,7 +1403,7 @@ patterns:
 
 ```text
 attackgraph serve            # CLI 启动/维护常驻服务：任务管理 + Agent 运行时 + 图/布局 + UI 推送
-attackgraph task create      # CLI 交互式确认初始任务配置（目标、范围、单/多 Agent、模型、预算…）
+attackgraph task create      # CLI 交互式确认初始任务配置（目标、范围、单/多 Agent、模型…）
   → 服务创建 Task，启动 Agent
   → UI 任务控制台接管：查看、暂停、恢复、取消、打开画布、查看产出物
 ```
@@ -1420,7 +1420,6 @@ attackgraph task create      # CLI 交互式确认初始任务配置（目标、
   - `completed.outcome`：`success / partial / error`，用 `error` 承载失败信息与错误摘要；
   - `cancelled.reason`：用户取消原因；
 - **初始任务配置文件**：YAML，放在**工作目录**（例如 `./attackgraph-task.yaml`）；CLI 交互值优先级高于配置文件；
-- **profile 不允许内联在任务文件**：profile 定义在全局配置目录，任务文件只用 `profile: <name>` 引用；
 - **UI 任务管理**：支持用已有配置文件/已有任务配置新建任务；删除任务时**同时删除 run 目录与全局漏洞索引中该任务的条目**（不存在“保留快照”的删除语义，避免重启扫描后任务复活）；
 - **定位**：AttackGraph 是一个本地应用，浏览器是它的客户端，不是对外服务；本地后端仅监听 loopback，Web 客户端与 CLI 都通过它访问。
 
@@ -1437,20 +1436,11 @@ task:
     image: "attackgraph/pentest:latest"
 ```
 
-全局配置（`~/.config/attackgraph/config.yaml`，示意）：
-
-```yaml
-limits: # 全局总上限（跨任务）
-  max_concurrent_tasks: 2
-  max_total_agents: 8
-  max_total_sandboxes: 4
-```
-
-配置优先级（高 → 低）：**CLI 交互值 > 任务 YAML > profile > 全局默认**。
+配置优先级（高 → 低）：**CLI 交互值 > 任务 YAML > 默认值**。
 
 对前端的影响：
 
-- 需要“任务列表/控制台”视图：状态、目标、模式、预算、开始/结束时间、暂停原因/完成结果、产出物入口；
+- 需要“任务列表/控制台”视图：状态、目标、模式、开始/结束时间、暂停原因/完成结果、产出物入口；
 - 任务是画布的上层分组；打开任务 → 查看其画布/多画布；
 - 任务运行中实时更新画布；任务结束后保留只读结果；
 - UI 负责新建（从已有配置）、暂停/恢复/取消、删除（连同 run 目录与索引条目）；图本身仍只读。
@@ -1481,7 +1471,6 @@ runs/<task-id>/
 | ------------ | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------- |
 | 任务快照     | 当前工作目录 `<cwd>/runs/<task-id>/`                                                                                      | 唯一真相：事件、产出物、workspace、报告文件；Docker bind mount 来源；可整目录导出 | 随任务创建；删除任务时整目录删除              |
 | 全局漏洞索引 | `$XDG_DATA_HOME/attackgraph/attackgraph.db`（默认 `~/.local/share/attackgraph/`，可用 `ATTACKGRAPH_DB_PATH`/`--db` 覆盖） | 派生读模型：跨任务、跨工作目录的漏洞检索/筛选/统计；**不是唯一真相**              | 可随时从 run 目录重建；删除库文件不丢任务数据 |
-| 全局配置     | `~/.config/attackgraph/config.yaml`                                                                                       | 可复用的 profile、全局 limits 与默认值                                            | 用户维护，与任务数据无关                      |
 
 - 任务列表与漏洞管理都只展示**当前工作目录**的 `runs/`：UI 查询漏洞时固定带 `scope=current`，不会显示其他工作目录的任务名或漏洞。全局索引仍保留跨目录数据，供 API (`scope=all`) 与 `attackgraph index scan` 等显式全局查询使用。
 - 索引写入：任务完成后从 `vulnerabilities.json` 同步；后端启动时重扫当前工作目录并清理已不存在的 run 目录；`attackgraph index scan` 可手动导入其他工作目录。
@@ -1810,8 +1799,7 @@ Agent 运行时候选：
 
 - 定位：**垂直渗透 Agent**，不追求通用；
 - 运行形态：**CLI 启动/维护常驻服务；任务管理全部由 UI 接管**；CLI 只在任务启动时用交互式流程确定初始配置；
-- 配置文件：**YAML**，放在**工作目录**；优先级 **CLI 交互值 > 任务 YAML > profile > 全局默认**；
-- **profile 不允许内联在任务文件**；profile 定义在全局配置 `~/.config/attackgraph/config.yaml`；
+- 配置文件：**YAML**，放在**工作目录**；优先级 **CLI 交互值 > 任务 YAML > 默认值**；
 - UI 任务管理：支持从已有配置/已有任务配置新建；支持删除任务，删除时同时移除 run 目录与全局漏洞索引条目；
 - 运行模式：**默认单 Agent；多 Agent 在任务配置中显式开启**；
 - 任务状态：**`pending / running / paused / completed / cancelled`**；删除 `interrupted` 与 `failed`：
@@ -1828,14 +1816,14 @@ Agent 运行时候选：
 - Agent 运行时：**`@openai/agents`（TS）**，参考 Strix 实现；
 - 前端：**React + React Flow**；
 - 沙箱：**自研 Docker（dockerode）**；
-- 并发/预算：写在任务配置里；**每任务上限 + 全局总上限**（`limits.max_concurrent_tasks/max_total_agents/max_total_sandboxes`）；可用 profile；
+- 并发/预算：**不设运行期上限**；任务、agent 与沙箱数量由用户与宿主资源自行控制；
 - 产出物：任务总结 + 漏洞报告列表；**字段不裁剪**；**CSV/SARIF 首期就做**；参考 Strix（Apache-2.0）结构，独立实现；
 - 版权：项目级 `THIRD_PARTY_NOTICES.md`。
 
 实现细节（按默认执行，不阻塞）：
 
 1. 任务 YAML 默认文件名：工作目录下 `attackgraph-task.yaml`（可被 CLI 参数覆盖）；
-2. 全局配置/profile：`~/.config/attackgraph/config.yaml`；
+2. 全局配置目录：`~/.config/attackgraph/`（`.env` 与技能包）；
 3. 删除任务即删除 run 目录与索引条目；不提供“保留快照”的部分删除。
 
 > 设计决策已冻结，可进入实现拆分。

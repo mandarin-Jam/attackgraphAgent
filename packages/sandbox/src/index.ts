@@ -2,7 +2,6 @@ export * from "./docker.js";
 export * from "./files.js";
 export * from "./manager.js";
 export * from "./process.js";
-export * from "./quota.js";
 export * from "./shell.js";
 export * from "./stream.js";
 export * from "./tar.js";

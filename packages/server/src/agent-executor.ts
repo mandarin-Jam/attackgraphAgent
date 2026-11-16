@@ -25,7 +25,6 @@ import {
   SingleAgentLoop,
   type SkillCatalog,
   SkillRegistry,
-  type SubAgentExecutor,
 } from "@attackgraph/agent";
 import {
   buildTaskSummary,
@@ -49,7 +48,6 @@ import {
   type ProcessStopResult,
   type ProcessWriteResult,
   parseToolCatalog,
-  QuotaManager,
   SANDBOX_WORKSPACE_DIR,
   SandboxManager,
   ShellProcessManager,
@@ -58,12 +56,7 @@ import {
   TOOL_CATALOG_CONTAINER_PATH,
   type ToolCatalog,
 } from "@attackgraph/sandbox";
-import {
-  AttackgraphError,
-  type GlobalLimits,
-  type TaskRecord,
-  type TaskSpec,
-} from "@attackgraph/shared";
+import { AttackgraphError, type TaskRecord, type TaskSpec } from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
 import {
   createEventGraphToolStore,
@@ -88,8 +81,6 @@ export interface AgentTaskExecutorOptions {
   docker?: DockerPort;
   language?: string;
   now?: () => Date;
-  /** Global agent/sandbox ceilings (SVC-5, SBX-5). */
-  limits?: GlobalLimits;
   /**
    * Toolset image used when a task omits `sandbox.image`. Setting this makes
    * all action tools run in the container instead of the host process.
@@ -153,7 +144,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
       spec?: TaskSpec;
       image: string;
       docker: DockerPort;
-      quota?: QuotaManager;
       toolsFile?: string;
     },
   ) {
@@ -163,7 +153,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
       ...(options.spec?.sandbox?.extra_hosts === undefined
         ? {}
         : { extraHosts: options.spec.sandbox.extra_hosts }),
-      ...(options.quota === undefined ? {} : { quota: options.quota }),
     });
     this.runner = new ShellRunner(options.docker);
     this.files = new FileReader(options.docker);
@@ -361,11 +350,9 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
 }
 
 export class AgentTaskExecutor implements TaskExecutor {
-  private readonly quota: QuotaManager | undefined;
   private readonly skills: SkillCatalog;
 
   constructor(private readonly options: AgentTaskExecutorOptions = {}) {
-    this.quota = options.limits === undefined ? undefined : new QuotaManager(options.limits);
     this.skills = options.skills ?? new SkillRegistry(options.skillsDir);
   }
 
@@ -389,7 +376,6 @@ export class AgentTaskExecutor implements TaskExecutor {
             ...(spec === undefined ? {} : { spec }),
             image: sandboxImage,
             docker: this.options.docker ?? createDockerPort(),
-            ...(this.quota === undefined ? {} : { quota: this.quota }),
             ...(this.options.toolsFile === undefined ? {} : { toolsFile: this.options.toolsFile }),
           });
     // No sandbox image means no action tools at all. Every command and network
@@ -457,7 +443,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       });
       coordinator = new MultiAgentCoordinator({
         parentStore: rootStore,
-        executor: this.withAgentQuota(subagents, task.id),
+        executor: subagents,
         skills: this.skills,
         signal: control.signal,
         now,
@@ -522,7 +508,6 @@ export class AgentTaskExecutor implements TaskExecutor {
     shell: TaskShellSession | undefined,
     now: () => Date,
   ): Promise<TaskExecutionOutcome> {
-    const taskLease = this.quota?.acquireTask(request.task.id);
     try {
       const result = await loop.start();
       if (
@@ -547,24 +532,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       };
     } finally {
       await shell?.close();
-      taskLease?.release();
     }
-  }
-
-  /** SBX-5: bound subagents by both per-task and global ceilings. */
-  private withAgentQuota(inner: SubAgentExecutor, taskId: string): SubAgentExecutor {
-    const quota = this.quota;
-    if (quota === undefined) return inner;
-    return {
-      run: async (context) => {
-        const lease = quota.acquireAgent(taskId, context.id);
-        try {
-          return await inner.run(context);
-        } finally {
-          lease.release();
-        }
-      },
-    };
   }
 
   private async persistReports(

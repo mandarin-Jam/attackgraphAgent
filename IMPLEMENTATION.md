@@ -148,14 +148,6 @@ task:
     image: "attackgraph/pentest:latest"
 ```
 
-```yaml
-# ~/.config/attackgraph/config.yaml
-limits:
-  max_concurrent_tasks: 2
-  max_total_agents: 8
-  max_total_sandboxes: 4
-```
-
 ### 2.6 产出物目录
 
 ```text
@@ -175,7 +167,7 @@ runs/<task-id>/
 
 - `runs/<task-id>/`（当前工作目录）：任务快照与唯一真相，删除任务时整目录删除；
 - `$XDG_DATA_HOME/attackgraph/attackgraph.db`：派生漏洞索引，支持跨任务/跨工作目录检索，可由 run 目录重建；
-- `~/.config/attackgraph/config.yaml`：profile 与全局 limits。
+- `~/.config/attackgraph/`：`.env` 与技能包等用户配置。
 
 ## 3. 接口契约
 
@@ -213,7 +205,7 @@ event: artifact.ready   data: { kind, path }
 ### 3.3 CLI
 
 ```bash
-attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml] [--db <path>]
+attackgraph serve [--port 8787] [--db <path>]
 attackgraph task create [--config ./attackgraph-task.yaml]
 attackgraph index scan [--runs-dir ./runs] [--db <path>]
 ```
@@ -278,7 +270,6 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | SVC-2 | 事件单写者、seq、SSE 推送                    | 写入/通知 | CORE-1, SVC-1       |
 | SVC-3 | 本地 HTTP API（§3.1）                        | API       | SVC-1, LAY-4, RPT-1 |
 | SVC-4 | 启动/停止/重启恢复（running→paused/restart） | 生命周期  | SVC-1..3            |
-| SVC-5 | 并发上限/预算/资源配额执行                   | 准入控制  | SVC-1, AGT-1        |
 | SVC-6 | 删除任务（run 目录 + 索引条目）与产出物索引  | 任务管理  | SVC-3               |
 | SVC-7 | 契约测试（HTTP/SSE/错误码）                  | 测试      | SVC-3               |
 
@@ -286,7 +277,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
 | ID    | 任务                                                        | 交付        | 依赖          |
 | ----- | ----------------------------------------------------------- | ----------- | ------------- |
-| AGT-1 | `@openai/agents` 初始化、模型 provider、预算/轮次           | Agent 骨架  | INF-2         |
+| AGT-1 | `@openai/agents` 初始化、模型 provider、用量统计            | Agent 骨架  | INF-2         |
 | AGT-2 | 系统提示词（绘图纪律/记录判定/总结/禁止项）                 | prompt 模块 | AGT-1, CORE-5 |
 | AGT-3 | 图工具（graph_add/update/summary/link）                     | 工具集      | CORE-2..5     |
 | AGT-4 | 记录检查点（软提醒）与上下文注入                            | 中间件      | AGT-2, CORE-3 |
@@ -297,14 +288,13 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
 ### 4.6 沙箱（SBX）
 
-| ID    | 任务                               | 交付     | 依赖         |
-| ----- | ---------------------------------- | -------- | ------------ |
-| SBX-1 | Docker 容器生命周期、清理          | 沙箱核心 | INF-2        |
-| SBX-2 | shell 工具、工作目录、文件回传     | 动作能力 | SBX-1        |
-| SBX-3 | 浏览器工具（Playwright）可选       | 动作能力 | SBX-1        |
-| SBX-4 | 每任务独立 bridge 网络、直接出网   | 沙箱网络 | SBX-1..3     |
-| SBX-5 | 每任务/每 agent 并发上限与全局配额 | 并发     | SBX-1, SVC-5 |
-| SBX-6 | 沙箱集成测试（本地镜像）           | 测试     | SBX-1..5     |
+| ID    | 任务                             | 交付     | 依赖     |
+| ----- | -------------------------------- | -------- | -------- |
+| SBX-1 | Docker 容器生命周期、清理        | 沙箱核心 | INF-2    |
+| SBX-2 | shell 工具、工作目录、文件回传   | 动作能力 | SBX-1    |
+| SBX-3 | 浏览器工具（Playwright）可选     | 动作能力 | SBX-1    |
+| SBX-4 | 每任务独立 bridge 网络、直接出网 | 沙箱网络 | SBX-1..3 |
+| SBX-6 | 沙箱集成测试（本地镜像）         | 测试     | SBX-1..5 |
 
 ### 4.7 报告与产出物（RPT）
 
@@ -362,10 +352,10 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | **M2 Layout**               | LAY-1..6                            | 200 节点布局可缓存；SVG 逐字节稳定；交叉明显减少                      |
 | **M3 Service + Task + CLI** | SVC-1..4, RPT-1, CLI-1..4           | CLI serve/task create；任务状态机；SSE；重启语义                      |
 | **M4 单 Agent**             | AGT-1..5, SBX-1..2                  | 假模型下完成一次任务并实时写图；沙箱 shell                            |
-| **M5 多 Agent**             | AGT-6, SBX-5                        | root + 2 subagents、独立画布、refs、并发上限                          |
+| **M5 多 Agent**             | AGT-6                               | root + 2 subagents、独立画布、refs 交接                               |
 | **M6 报告**                 | RPT-2..7, AGT-7..8                  | 全字段漏洞报告 + 总结 + CSV/JSON/SARIF + coverage；Agent 报告工具可用 |
 | **M7 前端**                 | UI-1..8                             | 任务控制台 + 多画布 + 只读交互 + 报告查看                             |
-| **M8 集成/硬化**            | INT-1..7, SVC-5..7, SBX-3..4, SBX-6 | 端到端、安全、性能、重启、浏览器/范围/沙箱测试                        |
+| **M8 集成/硬化**            | INT-1..7, SVC-6..7, SBX-3..4, SBX-6 | 端到端、安全、性能、重启、浏览器/范围/沙箱测试                        |
 | **M9 收尾**                 | 文档、发布                          | v1.0 可运行                                                           |
 
 ## 6. 测试策略
@@ -388,7 +378,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | ELK 增量布局不稳定/节点跳动    | 旧坐标 hints；结构指纹；动画；全量重排仅显式               |
 | 全栈重写周期长                 | 按 M0–M9 分里程碑，每步可验收；Python 仅作行为参考         |
 | Docker 逃逸/范围外访问         | 独立镜像与任务网络；容器是唯一隔离边界（无运行期范围强制） |
-| 多 Agent token 成本            | 默认单 Agent；显式开启；全局配额                           |
+| 多 Agent token 成本            | 默认单 Agent；显式开启；按用量统计观察                     |
 | 实时更新抖动                   | 秒级批量、防抖、缓存、transition                           |
 | 报告字段多、质量不稳定         | 全字段 schema + 必填校验 + 模板/提示词；黄金报告样例       |
 | 版权                           | 项目级 `THIRD_PARTY_NOTICES.md`；独立实现；复用即保留许可  |

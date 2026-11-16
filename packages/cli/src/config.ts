@@ -2,10 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  DEFAULT_GLOBAL_CONFIG,
   formatZodError,
-  type GlobalConfig,
-  GlobalConfigSchema,
   type SandboxConfig,
   type TaskConfigFile,
   TaskConfigFileSchema,
@@ -13,8 +10,6 @@ import {
   type TaskSpec,
 } from "@attackgraph/shared";
 import { parse as parseYaml } from "yaml";
-
-export { DEFAULT_GLOBAL_CONFIG };
 
 export const DEFAULT_TASK_CONFIG_FILENAME = "attackgraph-task.yaml";
 
@@ -24,10 +19,6 @@ export function defaultConfigDir(home: string = homedir()): string {
     process.env.ATTACKGRAPH_CONFIG_DIR ??
     join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "attackgraph")
   );
-}
-
-export function defaultGlobalConfigPath(home: string = homedir()): string {
-  return join(defaultConfigDir(home), "config.yaml");
 }
 
 /** Values confirmed interactively in `task create` (highest priority). */
@@ -95,24 +86,6 @@ async function readYamlFile(path: string): Promise<unknown> {
   } catch (error) {
     throw yamlError(path, error);
   }
-}
-
-export async function loadGlobalConfig(path: string): Promise<GlobalConfig> {
-  let raw: unknown;
-  try {
-    raw = await readYamlFile(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { limits: { ...DEFAULT_GLOBAL_CONFIG.limits } };
-    }
-    throw error;
-  }
-
-  const parsed = GlobalConfigSchema.safeParse(raw ?? {});
-  if (!parsed.success) {
-    throw new Error(`全局配置 ${path} 无效: ${formatZodError(parsed.error)}`);
-  }
-  return parsed.data;
 }
 
 /**

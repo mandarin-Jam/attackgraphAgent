@@ -16,7 +16,6 @@ import { listTaskArtifacts, writeJsonAtomic } from "@attackgraph/reports";
 import {
   AttackgraphError,
   formatZodError,
-  type GlobalLimits,
   type GraphNode,
   type GraphProjection,
   NoteDiscussionMessageInputSchema,
@@ -31,7 +30,6 @@ import {
   type TaskState,
   UserNodeAddSchema,
 } from "@attackgraph/shared";
-import { assertTaskCapacity } from "./admission.js";
 import { TaskEventStore } from "./event-store.js";
 import { type NoteDiscussantFactory, NoteDiscussionService } from "./note-discussion.js";
 import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
@@ -78,8 +76,6 @@ export interface TaskServiceOptions {
   now?: () => Date;
   idFactory?: (now: Date) => string;
   hub?: SseHub;
-  /** SVC-5: global limits; task admission uses `max_concurrent_tasks`. */
-  limits?: GlobalLimits;
   /** SVC-3 / AGT-5: starts the Agent runtime on resume. */
   executor?: TaskExecutor;
   /** Global cross-task vulnerability index; optional in focused unit tests. */
@@ -153,7 +149,6 @@ export class TaskService {
   private readonly runtimePromises = new Map<string, Promise<TaskRuntime>>();
   private readonly executions = new Map<string, ActiveExecution>();
   private readonly specs = new Map<string, TaskSpec>();
-  private readonly limits: GlobalLimits | undefined;
   private readonly executor: TaskExecutor | undefined;
   private readonly noteDiscussions: NoteDiscussionService | undefined;
   private initialized = false;
@@ -168,7 +163,6 @@ export class TaskService {
       ...(options.idFactory === undefined ? {} : { idFactory: options.idFactory }),
     });
     this.hub = options.hub ?? new SseHub();
-    this.limits = options.limits;
     this.executor = options.executor;
     this.noteDiscussions =
       options.noteDiscussantFactory === undefined
@@ -239,7 +233,6 @@ export class TaskService {
 
   async createTask(config: TaskConfigFile): Promise<TaskRecord> {
     const parsed = TaskConfigFileSchema.parse(config);
-    this.assertCapacity();
     const record = await this.registry.create({
       name: parsed.task.name,
       targets: [...parsed.task.targets],
@@ -287,7 +280,6 @@ export class TaskService {
         status: current.status,
       });
     }
-    this.assertCapacity(id);
     const record = await this.registry.transition(id, "running");
     this.publishTaskStatus(record);
     await this.launch(record, current.status === "paused");
@@ -704,15 +696,6 @@ export class TaskService {
   /** Current task.status SSE payload for a new subscriber. */
   taskStatusFrame(id: string): string {
     return formatTaskStatusEvent(this.getTask(id));
-  }
-
-  private assertCapacity(excludeId?: string): void {
-    if (this.limits === undefined) return;
-    assertTaskCapacity({
-      maxConcurrentTasks: this.limits.max_concurrent_tasks,
-      tasks: this.registry.list(),
-      ...(excludeId === undefined ? {} : { excludeId }),
-    });
   }
 
   private async assertChain(id: string, chain: string): Promise<void> {

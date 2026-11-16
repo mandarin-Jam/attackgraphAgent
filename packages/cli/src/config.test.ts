@@ -5,7 +5,6 @@ import type { TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   finalizeTaskConfig,
-  loadGlobalConfig,
   loadTaskConfigFile,
   mergeTaskSpec,
   resolveConfigPath,
@@ -146,30 +145,6 @@ describe("loadTaskConfigFile", () => {
       "utf8",
     );
     await expect(loadTaskConfigFile(path)).rejects.toThrow(/任务配置/);
-  });
-});
-
-describe("loadGlobalConfig", () => {
-  it("falls back to defaults when the global config is absent", async () => {
-    const config = await loadGlobalConfig(join(dir, "missing.yaml"));
-    expect(config.limits.max_concurrent_tasks).toBe(2);
-  });
-
-  it("loads global limits", async () => {
-    const path = join(dir, "config.yaml");
-    await writeFile(
-      path,
-      [
-        "limits:",
-        "  max_concurrent_tasks: 3",
-        "  max_total_agents: 8",
-        "  max_total_sandboxes: 4",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-    const config = await loadGlobalConfig(path);
-    expect(config.limits.max_concurrent_tasks).toBe(3);
   });
 });
 

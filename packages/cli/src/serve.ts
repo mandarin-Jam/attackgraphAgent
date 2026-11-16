@@ -13,13 +13,11 @@ import {
   VulnIndex,
 } from "@attackgraph/server";
 import { ApiClient, DEFAULT_SERVER_URL } from "./client.js";
-import { defaultGlobalConfigPath, loadGlobalConfig } from "./config.js";
 
 export interface ServeOptions {
   port: number;
   host?: string;
   runsDir: string;
-  globalConfigPath?: string;
   /** Fixed global database; defaults to the per-user data directory. */
   vulnDbPath?: string;
   /** Working-directory tool catalog override; defaults to `.attackgraph/tools.json`. */
@@ -76,8 +74,6 @@ export function resolveToolsFile(cwd: string, requested?: string): string {
 
 /** Start the local control plane and verify it answers `/api/health`. */
 export async function startServe(options: ServeOptions): Promise<RunningServe> {
-  const globalConfigPath = options.globalConfigPath ?? defaultGlobalConfigPath();
-  const global = await loadGlobalConfig(globalConfigPath);
   const toolsFile = options.toolsFile ?? resolveToolsFile(options.cwd ?? process.cwd());
   const uiDir = await presentUiDir(options.uiDir);
 
@@ -86,7 +82,6 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
       ? undefined
       : (options.executor ??
         new AgentTaskExecutor({
-          limits: global.limits,
           toolsFile,
           ...(options.skillsDir === undefined ? {} : { skillsDir: options.skillsDir }),
         }));
@@ -94,7 +89,6 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
   const vulnIndex = new VulnIndex({ dbPath: vulnDbPath });
   const service = new TaskService({
     runsRoot: options.runsDir,
-    limits: global.limits,
     vulnIndex,
     ...(executor === undefined
       ? {}
@@ -205,7 +199,6 @@ export interface RunServeOptions {
   port: number;
   host?: string;
   runsDir: string;
-  globalConfigPath?: string;
   vulnDbPath?: string;
   toolsFile?: string;
   uiDir?: string;

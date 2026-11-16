@@ -162,8 +162,7 @@
 
 以下位置适合做硬约束：
 
-- 用量统计与并发：[`packages/agent/src/usage.ts`](../packages/agent/src/usage.ts)
-- 准入控制：[`packages/server/src/admission.ts`](../packages/server/src/admission.ts)
+- 用量统计：[`packages/agent/src/usage.ts`](../packages/agent/src/usage.ts)
 - 图事件 schema 与 projection：[`packages/core/src/event-log.ts`](../packages/core/src/event-log.ts)、[`packages/core/src/projection.ts`](../packages/core/src/projection.ts)
 - CVSS / 严重度计算：[`packages/reports/src/vulnerability.ts:84`](../packages/reports/src/vulnerability.ts#L84)
 - 沙箱隔离与工具目录：[`packages/sandbox/src/`](../packages/sandbox/src/)

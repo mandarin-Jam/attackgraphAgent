@@ -1,9 +1,7 @@
 import { stringify } from "yaml";
 import { ApiClient, ApiError, DEFAULT_SERVER_URL, describeTransportError } from "./client.js";
 import {
-  defaultGlobalConfigPath,
   finalizeTaskConfig,
-  loadGlobalConfig,
   loadTaskConfigFile,
   mergeTaskSpec,
   resolveConfigPath,
@@ -27,7 +25,6 @@ export interface TaskCreateOptions {
   cwd: string;
   /** `--config`; when omitted the default working-directory file is optional. */
   configPath?: string;
-  globalConfigPath?: string;
   serverUrl?: string;
   /** Interactive only when stdin is a TTY and `--yes` was not passed. */
   interactive?: boolean;
@@ -47,13 +44,11 @@ export async function runTaskCreate(
   io: TaskCreateIo = defaultTaskCreateIo(),
 ): Promise<number> {
   const configPath = resolveConfigPath(options.cwd, options.configPath);
-  const globalConfigPath = options.globalConfigPath ?? defaultGlobalConfigPath();
   const serverUrl = options.serverUrl ?? process.env.ATTACKGRAPH_SERVER_URL ?? DEFAULT_SERVER_URL;
 
   let prompter: Prompter | undefined;
   let ownsPrompter = false;
   try {
-    await loadGlobalConfig(globalConfigPath);
     const file = await loadTaskConfigFile(configPath, {
       required: options.configPath !== undefined,
     });

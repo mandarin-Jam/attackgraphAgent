@@ -10,7 +10,7 @@
 
 - **接入层**：浏览器工作台与 CLI 共用同一套 HTTP/SSE API；工作台由后端同源托管，首屏不需要单独的 Vite 服务。
 - **首次启动**：`bootstrap` 创建 `~/.config/attackgraph/`，复制可编辑技能包，读取 `.env`，并在已配置 API Key 时写入、拉取默认沙箱镜像。
-- **任务编排**：`TaskService` / `TaskRegistry` 管理任务生命周期与运行目录，准入控制负责全局并发配额，`AgentTaskExecutor` 启动单/多 Agent 运行时并在终态落盘报告。
+- **任务编排**：`TaskService` / `TaskRegistry` 管理任务生命周期与运行目录，`AgentTaskExecutor` 启动单/多 Agent 运行时并在终态落盘报告。
 - **Agent 运行时**：模型密钥只留在宿主；root agent 通过 `create_agent` 按技能装配 subagent，`communicate` 负责跨 Agent 通信，检查点把当前图上下文注入每次模型调用。
 - **工具面**：图工具写入追加式事件日志；报告工具生成漏洞报告；动作工具通过 Docker exec 在容器内执行命令、读写文件和维护进程。`tools.json` 只作为提示词目录，不映射成 typed 工具。
 - **图与产物**：事件日志经投影得到 chains/nodes/edges，布局由固定版本 elkjs 计算并缓存；终态生成任务总结、漏洞报告、CSV/JSON/SARIF 与 coverage，并写入全局 SQLite 漏洞索引。
@@ -26,7 +26,7 @@ flowchart TB
 
   subgraph APP["AttackGraph 本地应用 · 单 Node.js 进程 · 仅监听 loopback"]
     HTTP["接入与配置<br/>HTTP API + SSE（仅 loopback）<br/>任务 CRUD · 暂停 / 恢复 / 取消<br/>图 / 布局 / SVG · 报告 · 漏洞检索<br/>同源托管 React 工作台<br/>Bootstrap：~/.config/attackgraph<br/>技能包 · .env · 默认镜像"]
-    ORCH["任务编排<br/>TaskService · TaskRegistry<br/>创建即启动 · 暂停 / 恢复 / 取消<br/>准入与配额（任务 / Agent / 沙箱）<br/>AgentTaskExecutor · 终态落盘<br/>SSE Hub 实时推送"]
+    ORCH["任务编排<br/>TaskService · TaskRegistry<br/>创建即启动 · 暂停 / 恢复 / 取消<br/>AgentTaskExecutor · 终态落盘<br/>SSE Hub 实时推送"]
     RUNTIME["Agent 运行时<br/>@openai/agents<br/>Single / Multi Agent · root + subagents<br/>Model Provider（Key 仅宿主）<br/>检查点 · 用量统计 · 注释只读讨论<br/>SkillRegistry 按技能装配"]
     TOOLS["工具面<br/>图：graph_add / update / link<br/>graph_observe / status / summary<br/>报告：create / list / get<br/>协作：create_agent / communicate<br/>动作：run_command / read_file / write_file<br/>exec_command / read_output<br/>write_stdin / stop_process<br/>tools.json 仅注入提示词"]
     DATA["图、报告与索引<br/>events.jsonl 追加日志<br/>→ 投影 chains / nodes / edges / refs<br/>→ elkjs 布局缓存 + 拖拽位置<br/>任务总结 · 漏洞报告<br/>Markdown / CSV / JSON / SARIF / coverage<br/>全局 SQLite 漏洞索引<br/>runs/&lt;task-id&gt;：run / spec / workspace"]
@@ -37,7 +37,7 @@ flowchart TB
   TARGET["目标网络"]
 
   subgraph BOX["Docker 沙箱 · 每任务独立容器"]
-    SANDBOX["独立非 internal bridge 网络<br/>/workspace 可写 bind mount<br/>nmap · ffuf · nuclei · curl ...<br/>镜像 inspect / pull / 预检 · 配额"]
+    SANDBOX["独立非 internal bridge 网络<br/>/workspace 可写 bind mount<br/>nmap · ffuf · nuclei · curl ...<br/>镜像 inspect / pull / 预检"]
   end
 
   BROWSER -->|"HTTP + SSE"| HTTP
@@ -72,18 +72,18 @@ flowchart TB
 
 ## 功能点对照
 
-| 功能                               | 实现位置                                                                                           |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------- |
-| 任务创建即启动、暂停 / 恢复 / 取消 | `packages/server/src/task-service.ts`、`packages/agent/src/agent-loop.ts`                          |
-| 用量统计与并发配额                 | `packages/agent/src/usage.ts`、`packages/sandbox/src/quota.ts`、`packages/server/src/admission.ts` |
-| 图记录与实时画布                   | `packages/core/src/event-log.ts`、`packages/core/src/projection.ts`、`packages/ui/src/canvas/`     |
-| 布局缓存、拖拽位置与 SVG 导出      | `packages/layout/`、`packages/server/src/http.ts`                                                  |
-| 任务总结与漏洞报告                 | `packages/reports/`                                                                                |
-| 跨任务漏洞检索                     | `packages/server/src/vuln-index.ts`                                                                |
-| 单 / 多 Agent 与技能装配           | `packages/agent/src/multi-agent.ts`、`packages/agent/src/skills.ts`                                |
-| 沙箱动作工具与工具目录             | `packages/agent/src/shell-tools.ts`、`packages/agent/src/process-tools.ts`、`packages/sandbox/`    |
-| 首次启动配置与默认镜像拉取         | `packages/cli/src/bootstrap.ts`                                                                    |
-| CLI 与内置工作台                   | `packages/cli/src/`、`packages/server/src/static.ts`、`packages/ui/`                               |
+| 功能                               | 实现位置                                                                                        |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+| 任务创建即启动、暂停 / 恢复 / 取消 | `packages/server/src/task-service.ts`、`packages/agent/src/agent-loop.ts`                       |
+| 用量统计                           | `packages/agent/src/usage.ts`                                                                   |
+| 图记录与实时画布                   | `packages/core/src/event-log.ts`、`packages/core/src/projection.ts`、`packages/ui/src/canvas/`  |
+| 布局缓存、拖拽位置与 SVG 导出      | `packages/layout/`、`packages/server/src/http.ts`                                               |
+| 任务总结与漏洞报告                 | `packages/reports/`                                                                             |
+| 跨任务漏洞检索                     | `packages/server/src/vuln-index.ts`                                                             |
+| 单 / 多 Agent 与技能装配           | `packages/agent/src/multi-agent.ts`、`packages/agent/src/skills.ts`                             |
+| 沙箱动作工具与工具目录             | `packages/agent/src/shell-tools.ts`、`packages/agent/src/process-tools.ts`、`packages/sandbox/` |
+| 首次启动配置与默认镜像拉取         | `packages/cli/src/bootstrap.ts`                                                                 |
+| CLI 与内置工作台                   | `packages/cli/src/`、`packages/server/src/static.ts`、`packages/ui/`                            |
 
 ## 系统配置
 
@@ -98,7 +98,6 @@ flowchart TB
 | 全局 `.env`  | `~/.config/attackgraph/.env`           | `serve` 启动时加载；首次启动生成，权限 `600`，是发布包的主要配置入口 |
 | CLI 参数     | `serve` / `task create` / `index scan` | 覆盖路径、端口等运行参数                                             |
 | 任务配置     | `attackgraph-task.yaml`                | 任务模型、说明与沙箱；交互式确认值 > 任务 YAML > 默认值              |
-| 全局配置     | `~/.config/attackgraph/config.yaml`    | 跨任务 `limits`；缺失时使用默认值                                    |
 
 配置目录默认是 `~/.config/attackgraph`（其次 `$XDG_CONFIG_HOME/attackgraph`），可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
 
@@ -128,7 +127,7 @@ flowchart TB
 | `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`            | 模型密钥；按 `task.model` 的 provider 选择，至少配置一个   |
 | `ATTACKGRAPH_MODEL_BASE_URL` / `OPENAI_BASE_URL` | 模型网关地址；DeepSeek 默认 `https://api.deepseek.com/v1`  |
 | `ATTACKGRAPH_TOOLSET_IMAGE`                      | 默认沙箱镜像；显式设为空字符串表示不使用沙箱（无动作工具） |
-| `ATTACKGRAPH_CONFIG_DIR`                         | 全局配置目录，默认 `~/.config/attackgraph`                 |
+| `ATTACKGRAPH_CONFIG_DIR`                         | 配置目录，默认 `~/.config/attackgraph`                     |
 | `ATTACKGRAPH_RUNS_DIR`                           | 任务快照根目录，默认 `./runs`                              |
 | `ATTACKGRAPH_DB_PATH`                            | 全局漏洞索引 SQLite 路径                                   |
 | `ATTACKGRAPH_UI_DIR` / `ATTACKGRAPH_SKILLS_DIR`  | 覆盖前端静态资源 / 技能包目录                              |
@@ -160,15 +159,6 @@ flowchart TB
 | `task.sandbox.env`           | 注入沙箱容器的环境变量                                              |
 | `task.sandbox.extra_hosts`   | Docker `--add-host` 条目，例如 `host.docker.internal:host-gateway`  |
 
-全局 `config.yaml` 提供跨任务上限：
-
-```yaml
-limits:
-  max_concurrent_tasks: 2
-  max_total_agents: 8
-  max_total_sandboxes: 4
-```
-
 ### 沙箱与数据路径
 
 - 镜像选择顺序：`task.sandbox.image` > `ATTACKGRAPH_TOOLSET_IMAGE` > 首次启动（已配置密钥时）写入的默认镜像。未配置镜像时不注册任何动作工具，也不会回退到宿主执行。
@@ -176,4 +166,4 @@ limits:
 - 工具目录来自镜像内 `/opt/attackgraph/tools.json` 或工作目录 `.attackgraph/tools.json`（`--tools-file` 可改）；后者只读挂载到每个任务容器，仅渲染进提示词。镜像默认用户为 uid 1000，宿主 uid 不同时需注意挂载权限。
 - 任务快照：`runs/<task-id>/`（`run.json`、`task-spec.json`、`events.jsonl`、报告、`layout/`、`workspace/`）。
 - 全局漏洞索引：`$XDG_DATA_HOME/attackgraph/attackgraph.db`，默认 `~/.local/share/attackgraph/attackgraph.db`，可用 `ATTACKGRAPH_DB_PATH` 或 `--db` 覆盖。
-- 全局配置与技能：`~/.config/attackgraph/`（`config.yaml`、`.env`、`skills/`）。
+- 全局配置与技能：`~/.config/attackgraph/`（`.env`、`skills/`）。

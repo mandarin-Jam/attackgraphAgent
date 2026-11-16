@@ -38,22 +38,6 @@ async function unusedPort(): Promise<number> {
   return port;
 }
 
-async function writeGlobalConfig(): Promise<string> {
-  const path = join(dir, "config.yaml");
-  await writeFile(
-    path,
-    [
-      "limits:",
-      "  max_concurrent_tasks: 2",
-      "  max_total_agents: 8",
-      "  max_total_sandboxes: 4",
-      "",
-    ].join("\n"),
-    "utf8",
-  );
-  return path;
-}
-
 async function writeTaskYaml(): Promise<string> {
   const path = join(dir, "attackgraph-task.yaml");
   await writeFile(
@@ -78,7 +62,6 @@ async function startTestServer(): Promise<RunningServe> {
   const server = await startServe({
     port: 0,
     runsDir: join(dir, "runs"),
-    globalConfigPath: join(dir, "missing-config.yaml"),
     vulnDbPath: join(dir, "attackgraph.db"),
     // Task creation immediately starts the agent loop; these tests only cover
     // CLI config merging and submission, so keep the runtime out of the path.
@@ -124,7 +107,6 @@ class FakePrompter implements Prompter {
 
 describe("runTaskCreate", () => {
   it("merges YAML over defaults and submits the task", async () => {
-    const globalConfigPath = await writeGlobalConfig();
     await writeTaskYaml();
     const server = await startTestServer();
 
@@ -132,7 +114,6 @@ describe("runTaskCreate", () => {
       {
         cwd: dir,
         configPath: "attackgraph-task.yaml",
-        globalConfigPath,
         serverUrl: server.url,
         interactive: false,
         assumeYes: true,
@@ -156,7 +137,6 @@ describe("runTaskCreate", () => {
   });
 
   it("lets interactive answers override YAML values", async () => {
-    const globalConfigPath = await writeGlobalConfig();
     await writeTaskYaml();
     const server = await startTestServer();
     const prompter = new FakePrompter({
@@ -169,7 +149,6 @@ describe("runTaskCreate", () => {
       {
         cwd: dir,
         configPath: "attackgraph-task.yaml",
-        globalConfigPath,
         serverUrl: server.url,
         interactive: true,
         prompter,
@@ -189,7 +168,6 @@ describe("runTaskCreate", () => {
   });
 
   it("cancels without submitting when the confirmation is declined", async () => {
-    const globalConfigPath = await writeGlobalConfig();
     await writeTaskYaml();
     const server = await startTestServer();
     const prompter = new FakePrompter({ confirm: false });
@@ -198,7 +176,6 @@ describe("runTaskCreate", () => {
       {
         cwd: dir,
         configPath: "attackgraph-task.yaml",
-        globalConfigPath,
         serverUrl: server.url,
         interactive: true,
         prompter,
@@ -212,7 +189,6 @@ describe("runTaskCreate", () => {
   });
 
   it("explains that the service is not running", async () => {
-    const globalConfigPath = await writeGlobalConfig();
     await writeTaskYaml();
     const port = await unusedPort();
 
@@ -220,7 +196,6 @@ describe("runTaskCreate", () => {
       {
         cwd: dir,
         configPath: "attackgraph-task.yaml",
-        globalConfigPath,
         serverUrl: `http://127.0.0.1:${port}`,
         interactive: false,
         assumeYes: true,
@@ -238,7 +213,6 @@ describe("runTaskCreate", () => {
       {
         cwd: dir,
         configPath: "does-not-exist.yaml",
-        globalConfigPath: join(dir, "missing-config.yaml"),
         serverUrl: "http://127.0.0.1:1",
         interactive: false,
         assumeYes: true,

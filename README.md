@@ -188,15 +188,6 @@ pnpm publish:toolset # 构建并推送 attackgraph/attackgraph-toolset:latest（
 pnpm --filter @attackgraph/ui dev
 ```
 
-全局并发上限与默认配置位于 `~/.config/attackgraph/config.yaml`：
-
-```yaml
-limits:
-  max_concurrent_tasks: 2
-  max_total_agents: 8
-  max_total_sandboxes: 4
-```
-
 ## HTTP API
 
 AttackGraph 是本地应用，浏览器是它的客户端；后端仅监听 loopback 地址（`127.0.0.1`、`localhost`、`::1`），拒绝 `0.0.0.0` 等对外接口。
@@ -235,7 +226,7 @@ AttackGraph 是本地应用，浏览器是它的客户端；后端仅监听 loop
 - 任务目标范围只用于提示词与报告语义，**不再有运行期强制**；Agent 可访问容器网络可达的任意主机。
 - 沙箱拒绝 `host` / `container:` 网络模式，避免误配置为共享宿主网络。
 - 每个任务的工作区位于 `runs/<task-id>/workspace`，以可写 bind mount 固定挂载到容器 `/workspace`；容器内的默认工作目录始终为 `/workspace`。
-- Docker 容器按任务打标签，退出或删除任务时清理；并发受任务、agent、sandbox 三层配额约束。
+- Docker 容器按任务打标签，退出或删除任务时清理；任务、agent 与沙箱数量不设上限，由用户与宿主资源自行控制。
 
 ## 开发命令
 
@@ -262,7 +253,7 @@ pnpm test:package  # 临时全局安装发布包并冒烟同源 UI/API
 
 - **任务快照**：当前工作目录下的 `runs/<task-id>/`，是任务数据的唯一真相，删除任务时整目录删除；
 - **全局漏洞索引**：`$XDG_DATA_HOME/attackgraph/attackgraph.db`（默认 `~/.local/share/attackgraph/attackgraph.db`，可用 `ATTACKGRAPH_DB_PATH` 或 `--db` 覆盖），只保存可重建的派生数据，用于跨任务/跨工作目录的漏洞检索与统计；
-- **全局配置**：`~/.config/attackgraph/config.yaml`，保存全局 limits；同目录下的 `.env` 保存模型密钥与工具集镜像，`skills/` 是发布包首次启动时生成的技能包副本。配置目录可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
+- **全局配置**：`~/.config/attackgraph/` 下的 `.env` 保存模型密钥与工具集镜像，`skills/` 是发布包首次启动时生成的技能包副本。配置目录可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
 
 ```text
 runs/<task-id>/

@@ -2,7 +2,6 @@ import { resolve } from "node:path";
 import { defaultVulnDbPath, readTaskRecord, VulnIndex } from "@attackgraph/server";
 import { bootstrap } from "./bootstrap.js";
 import { DEFAULT_SERVER_URL } from "./client.js";
-import { defaultGlobalConfigPath } from "./config.js";
 import { type Prompter, ReadlinePrompter } from "./prompt.js";
 import { defaultServeIo, resolveRunsDir, runServe, type ServeIo } from "./serve.js";
 import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
@@ -10,7 +9,7 @@ import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
 export const HELP = `AttackGraph CLI
 
 用法:
-  attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml] [--runs-dir ./runs] [--tools-file ./.attackgraph/tools.json] [--ui-dir <构建目录>] [--skills-dir <目录>] [--db <path>] [--no-open]
+  attackgraph serve [--port 8787] [--runs-dir ./runs] [--tools-file ./.attackgraph/tools.json] [--ui-dir <构建目录>] [--skills-dir <目录>] [--db <path>] [--no-open]
   attackgraph task create [--config ./attackgraph-task.yaml] [--server http://127.0.0.1:8787] [--yes]
   attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
@@ -142,7 +141,7 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
     if (command === "serve") {
       const parsed = parseOptions(
         rest,
-        ["port", "config", "runs-dir", "tools-file", "db", "ui-dir", "skills-dir"],
+        ["port", "runs-dir", "tools-file", "db", "ui-dir", "skills-dir"],
         ["no-open"],
       );
       if (parsed.positionals.length > 0) {
@@ -174,10 +173,6 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
         {
           port: parsePort(parsed.values.get("port")),
           runsDir: resolveRunsDir(cwd, parsed.values.get("runs-dir")),
-          globalConfigPath:
-            parsed.values.get("config") === undefined
-              ? defaultGlobalConfigPath()
-              : resolve(cwd, parsed.values.get("config") as string),
           ...(parsed.values.get("db") === undefined
             ? {}
             : { vulnDbPath: resolve(cwd, parsed.values.get("db") as string) }),
