@@ -1,5 +1,4 @@
-import { randomBytes } from "node:crypto";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AGENT_MESSAGE_LOG,
@@ -10,7 +9,6 @@ import {
   BudgetTracker,
   buildTaskResumePrompt,
   buildTaskStartPrompt,
-  createBrokerTools,
   createCommunicationTool,
   createCreateAgentTool,
   createMessageDeliveryFilter,
@@ -41,26 +39,25 @@ import {
   writeVulnerabilityArtifacts,
 } from "@attackgraph/reports";
 import {
-  type BrokerManifest,
   createDockerPort,
   createTaskNetwork,
   type DockerPort,
+  EMPTY_TOOL_CATALOG,
   FileReader,
   FileWriter,
   type ProcessExecResult,
   type ProcessReadResult,
   type ProcessStopResult,
   type ProcessWriteResult,
-  parseBrokerManifest,
+  parseToolCatalog,
   QuotaManager,
   SANDBOX_WORKSPACE_DIR,
   SandboxManager,
   ShellProcessManager,
   ShellRunner,
   type TaskNetwork,
-  TOOL_BROKER_CONTAINER_PATH,
-  TOOL_BROKER_SCRIPT,
-  TOOL_BROKER_TOOLS_CONTAINER_PATH,
+  TOOL_CATALOG_CONTAINER_PATH,
+  type ToolCatalog,
 } from "@attackgraph/sandbox";
 import {
   AttackgraphError,
@@ -145,8 +142,8 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
   private containerId: string | undefined;
   private opening: Promise<string> | undefined;
   private network: TaskNetwork | undefined;
-  private manifest: BrokerManifest | undefined;
-  private preparing: Promise<BrokerManifest> | undefined;
+  private catalog: ToolCatalog | undefined;
+  private loadingCatalog: Promise<ToolCatalog> | undefined;
 
   constructor(
     private readonly options: {
@@ -232,69 +229,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     return this.processes.stop(sessionId);
   }
 
-  /**
-   * Write a JSON request into the container, run a container-side Node helper,
-   * and read its JSON result. Temp files live in /tmp and are always removed.
-   */
-  private async runHelper<T extends object>(options: {
-    scriptPath: string;
-    scriptInput: unknown;
-    timeoutMs: number;
-    outputLimitBytes: number;
-  }): Promise<T> {
-    const containerId = await this.ensure();
-    const id = randomBytes(8).toString("hex");
-    const requestPath = `/tmp/attackgraph-helper-${id}.json`;
-    const responsePath = `/tmp/attackgraph-helper-${id}.out`;
-    await this.writer.writeFile({
-      containerId,
-      path: requestPath,
-      content: JSON.stringify(options.scriptInput),
-      maxBytes: 16 * 1024 * 1024,
-    });
-    let payload: T;
-    let helper: { exitCode: number; stderr: string } | undefined;
-    try {
-      helper = await this.runner.run({
-        containerId,
-        command: `node ${options.scriptPath} ${requestPath} ${responsePath}`,
-        workingDir: SANDBOX_WORKSPACE_DIR,
-        timeoutMs: options.timeoutMs,
-      });
-      let outputText: string;
-      try {
-        const output = await this.files.readText({
-          containerId,
-          path: responsePath,
-          maxBytes: options.outputLimitBytes,
-        });
-        outputText = output.text;
-      } catch (error) {
-        if (helper.exitCode !== 0) {
-          throw new Error(helper.stderr.trim() || `helper exited with ${helper.exitCode}`);
-        }
-        throw error;
-      }
-      payload = JSON.parse(outputText) as T;
-      const helperError = (payload as { error?: string }).error;
-      if (helper.exitCode !== 0 || helperError !== undefined) {
-        throw new Error(
-          helperError ?? helper.stderr.trim() ?? `helper exited with ${helper.exitCode}`,
-        );
-      }
-      return payload;
-    } finally {
-      await this.runner
-        .run({
-          containerId,
-          command: `rm -f ${requestPath} ${responsePath}`,
-          workingDir: SANDBOX_WORKSPACE_DIR,
-          timeoutMs: 5_000,
-        })
-        .catch(() => undefined);
-    }
-  }
-
   async close(): Promise<void> {
     await this.processes.closeAll();
     if (this.containerId !== undefined) {
@@ -318,56 +252,40 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     return this.opening;
   }
 
-  /** Start the sandbox and fetch the container-declared tool manifest. */
-  async prepare(): Promise<BrokerManifest> {
-    if (this.manifest !== undefined) return this.manifest;
-    if (this.preparing !== undefined) return this.preparing;
-    this.preparing = this.loadManifest().catch((error: unknown) => {
-      this.preparing = undefined;
+  /**
+   * Start the sandbox and read the display-only tool catalog declared by the
+   * image (or by the task's `.attackgraph/tools.json` override).
+   */
+  async prepareCatalog(): Promise<ToolCatalog> {
+    if (this.catalog !== undefined) return this.catalog;
+    if (this.loadingCatalog !== undefined) return this.loadingCatalog;
+    this.loadingCatalog = this.loadCatalog().catch((error: unknown) => {
+      this.loadingCatalog = undefined;
       throw error;
     });
-    return this.preparing;
+    return this.loadingCatalog;
   }
 
-  private async loadManifest(): Promise<BrokerManifest> {
+  private async loadCatalog(): Promise<ToolCatalog> {
     const containerId = await this.ensure();
     const result = await this.runner.run({
       containerId,
-      command: `node ${TOOL_BROKER_CONTAINER_PATH} manifest`,
+      command: `cat ${TOOL_CATALOG_CONTAINER_PATH}`,
       workingDir: SANDBOX_WORKSPACE_DIR,
-      timeoutMs: 30_000,
+      timeoutMs: 10_000,
     });
-    if (result.exitCode !== 0) {
-      throw new AttackgraphError("SANDBOX_ERROR", "读取容器工具 manifest 失败", {
-        exitCode: result.exitCode,
-        stderr: result.stderr.slice(0, 1000),
-      });
-    }
+    // A catalog is optional: images without one still expose shell tools.
+    if (result.exitCode !== 0) return EMPTY_TOOL_CATALOG;
     let parsed: unknown;
     try {
       parsed = JSON.parse(result.stdout);
     } catch (error) {
-      throw new AttackgraphError("SANDBOX_ERROR", "容器工具 manifest 不是有效 JSON", {
+      throw new AttackgraphError("SANDBOX_ERROR", "工具目录不是有效 JSON", {
         reason: error instanceof Error ? error.message : String(error),
       });
     }
-    this.manifest = parseBrokerManifest(parsed);
-    return this.manifest;
-  }
-
-  /** Execute a tool declared by the container manifest through the broker. */
-  async callBrokerTool(name: string, input: unknown): Promise<unknown> {
-    const manifest = await this.prepare();
-    const descriptor = manifest.tools.find((entry) => entry.name === name);
-    if (descriptor === undefined) {
-      throw new AttackgraphError("VALIDATION_ERROR", `镜像未声明工具: ${name}`);
-    }
-    return this.runHelper<Record<string, unknown>>({
-      scriptPath: TOOL_BROKER_CONTAINER_PATH,
-      scriptInput: { action: "call", tool: name, input },
-      timeoutMs: Math.min(600_000, (descriptor.timeoutMs ?? 120_000) + 5_000),
-      outputLimitBytes: 8 * 1024 * 1024,
-    });
+    this.catalog = parseToolCatalog(parsed);
+    return this.catalog;
   }
 
   private async open(): Promise<string> {
@@ -377,13 +295,11 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     await mkdir(workspaceDir, { recursive: true });
     const supportDir = join(this.options.task.runDir, TASK_SUPPORT_DIR);
     await mkdir(supportDir, { recursive: true });
-    const brokerPath = join(supportDir, "tool-broker.mjs");
-    await writeFile(brokerPath, TOOL_BROKER_SCRIPT, { encoding: "utf8", mode: 0o644 });
-    const toolsManifestPath = join(supportDir, "tools.json");
-    let toolsManifest = false;
+    const toolsCatalogPath = join(supportDir, "tools.json");
+    let toolsCatalog = false;
     try {
-      await access(toolsManifestPath);
-      toolsManifest = true;
+      await access(toolsCatalogPath);
+      toolsCatalog = true;
     } catch {
       // Images may instead bake /opt/attackgraph/tools.json into the image.
     }
@@ -399,12 +315,11 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
         network: network.name,
         mounts: [
           { source: workspaceDir, target: SANDBOX_WORKSPACE_DIR },
-          { source: brokerPath, target: TOOL_BROKER_CONTAINER_PATH, readOnly: true },
-          ...(toolsManifest
+          ...(toolsCatalog
             ? [
                 {
-                  source: toolsManifestPath,
-                  target: TOOL_BROKER_TOOLS_CONTAINER_PATH,
+                  source: toolsCatalogPath,
+                  target: TOOL_CATALOG_CONTAINER_PATH,
                   readOnly: true,
                 },
               ]
@@ -419,23 +334,19 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
       });
       sandboxId = sandbox.id;
       await this.manager.start(sandbox.id);
-      // Fail on first sandbox use if the image cannot run the broker or write
-      // the fixed workspace. There is no host-side fallback path.
+      // Fail on first sandbox use if the image cannot write the fixed
+      // workspace. There is no host-side fallback path.
       const probe = await this.runner.run({
         containerId: sandbox.id,
-        command: `node --version && test -r ${TOOL_BROKER_CONTAINER_PATH} && test -w ${SANDBOX_WORKSPACE_DIR}`,
+        command: `test -w ${SANDBOX_WORKSPACE_DIR}`,
         workingDir: SANDBOX_WORKSPACE_DIR,
         timeoutMs: 10_000,
       });
       if (probe.exitCode !== 0) {
-        throw new AttackgraphError(
-          "SANDBOX_ERROR",
-          "工具集镜像预检失败：需要 node，且 tool broker 与 /workspace 必须可用",
-          {
-            exitCode: probe.exitCode,
-            stderr: probe.stderr.slice(0, 1000),
-          },
-        );
+        throw new AttackgraphError("SANDBOX_ERROR", "工具集镜像预检失败：/workspace 必须可写", {
+          exitCode: probe.exitCode,
+          stderr: probe.stderr.slice(0, 1000),
+        });
       }
       this.network = network;
       this.containerId = sandbox.id;
@@ -482,33 +393,12 @@ export class AgentTaskExecutor implements TaskExecutor {
           });
     // No sandbox image means no action tools at all. Every command and network
     // path stays inside the task sandbox; there is no host-side fallback.
-    const builtinActionTools =
-      shell === undefined ? [] : [...createShellTools(shell), ...createProcessTools(shell)];
-    // The image declares extra typed tools through the container Tool Broker.
-    // A manifest/transport failure aborts task start instead of degrading.
-    const brokerManifest = shell === undefined ? undefined : await shell.prepare();
     const actionTools =
-      shell === undefined || brokerManifest === undefined
-        ? builtinActionTools
-        : [
-            ...builtinActionTools,
-            ...createBrokerTools(shell, brokerManifest.tools, {
-              reservedNames: [
-                ...builtinActionTools.map((entry) => entry.name),
-                "graph_add",
-                "graph_update",
-                "graph_summary",
-                "graph_link",
-                "graph_observe",
-                "graph_status",
-                "create_vulnerability_report",
-                "list_vulnerability_reports",
-                "get_vulnerability_report",
-                "create_agent",
-                "communicate",
-              ],
-            }),
-          ];
+      shell === undefined ? [] : [...createShellTools(shell), ...createProcessTools(shell)];
+    // The image's catalog is display only: it is validated and rendered into
+    // the system prompt so the model can compose `run_command` invocations.
+    // A malformed catalog aborts task start instead of degrading.
+    const toolCatalog = shell === undefined ? [] : (await shell.prepareCatalog()).tools;
 
     const providerBundle =
       this.options.modelProvider === undefined
@@ -563,6 +453,7 @@ export class AgentTaskExecutor implements TaskExecutor {
         reports,
         control,
         extraTools: runtimeTools,
+        ...(toolCatalog.length === 0 ? {} : { toolCatalog }),
         bus: messageBus,
         presence,
       });
@@ -591,6 +482,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       reports,
       ...(task.mode === "multi" ? { skillCatalog: this.skills.list() } : {}),
       ...(this.options.language === undefined ? {} : { language: this.options.language }),
+      ...(toolCatalog.length === 0 ? {} : { toolCatalog }),
       ...(extraTools.length === 0 ? {} : { extraTools }),
     });
     const runner =

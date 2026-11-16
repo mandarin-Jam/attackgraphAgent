@@ -29,11 +29,11 @@
 本项产出的是**工具集镜像**，不包含 AttackGraph 应用；应用服务与 CLI 仍由宿主启动。
 
 - [x] 盘点首轮工具缺口：网络探测（nmap）、内容发现（ffuf）、模板扫描（nuclei）、编码解码、DNS 查询。
-- [x] 新工具统一注册到 tool broker，声明输入 Schema 与超时；资源配额由容器与并发层负责，不在工具内重复执行目标范围校验。
+- [x] 新工具只在镜像内安装 CLI，并在 `tools.json` 目录中声明名称、单行说明与用法示例；不注册 typed 工具，调用由模型通过 `run_command` 组合。资源配额由容器与并发层负责，不在工具内重复执行目标范围校验。
 - [ ] 为新工具补充参数校验、输出上限与超时的自动化测试；运行期不做目标范围强制。
 - [x] 更新工具文档与 Agent 可发现的工具清单（`docker/toolset/tools.json` + README）。
-- [x] 编写工具集 Dockerfile：基于固定 `ghcr.io/usestrix/strix-sandbox:1.3.0` 的薄层，内置包装器、字典与固定版本 nuclei 模板。
-- [x] 镜像内验证：`node` 可用、`tools.json` 可解析、5 个 typed 工具在 `--network none` 下对本地目标可用、非 root（uid 1000）运行、`/workspace` 可写。
+- [x] 编写工具集 Dockerfile：基于固定 `ghcr.io/usestrix/strix-sandbox:1.3.0` 的薄层，内置 CLI 目录、字典与固定版本 nuclei 模板。
+- [x] 镜像内验证：`tools.json` 可解析且声明的 CLI 均存在，非 root（uid 1000）运行，`/workspace` 可写。
 - [x] 构建并打标签 `attackgraph-toolset:dev`，记录构建命令（`pnpm build:toolset`）与体积（约 4.12 GB）。
 - [ ] 验收：干净环境构建工具集镜像后冒烟通过，并作为 `task.sandbox.image` 完成一次最小任务。
 

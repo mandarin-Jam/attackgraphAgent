@@ -39,12 +39,12 @@ flowchart TB
     end
   end
 
-  IMG["工具集镜像<br/>node + broker/agtools + 镜像内 tools.json"]
+  IMG["工具集镜像<br/>CLI + 镜像内 tools.json"]
 
   subgraph BOX["Docker 沙箱容器（每任务，固定 /workspace）"]
     direction TB
     TOOLS["动作工具执行面（Docker exec）<br/>run_command / read_file / write_file<br/>exec_command / read_output / write_stdin / stop_process"]
-    BROKER["Tool Broker<br/>启动时读取 manifest<br/>typed JSON 调用"]
+    CATALOG["工具目录 /opt/attackgraph/tools.json<br/>宿主读取并校验<br/>仅展示，不执行"]
     WORK["/workspace<br/>WORKDIR 固定"]
     LIMITS["每任务独立 bridge 网络<br/>容器直接出网<br/>并发配额"]
   end
@@ -54,15 +54,15 @@ flowchart TB
   AGENT --> GRAPH
   AGENT --> CONTROL
   AGENT --> SESSION
-  SESSION -->|"Docker exec"| TOOLS
-  SESSION -->|"Docker exec：manifest / tool call"| BROKER
-  BROKER -->|"执行声明的工具命令"| TOOLS
-  TOOLS -->|"curl / nmap / nc 等，直接 HTTP(S) / TCP"| TARGET["目标"]
+  SESSION -->|"Docker exec：命令 / 文件 / 进程"| TOOLS
+  SESSION -->|"Docker exec：cat tools.json"| CATALOG
+  CATALOG -.->|"name / description / usage<br/>渲染进系统提示词"| AGENT
+  TOOLS -->|"curl / nmap / nuclei 等，直接 HTTP(S) / TCP"| TARGET["目标"]
   API --> STATE
   API --> REPORTS
 
-  CFG -->|"只读 bind mount<br/>/opt/attackgraph/tools.json"| BROKER
-  IMG -.->|"镜像内同名文件（无挂载时）"| BROKER
+  CFG -->|"只读 bind mount 覆盖"| CATALOG
+  IMG -.->|"镜像内默认目录"| CATALOG
   WS <-->|"bind mount rw"| WORK
   TOOLS --> WORK
   LIMITS --- TOOLS
@@ -70,9 +70,9 @@ flowchart TB
   MANAGER -.->|"创建并预检"| BOX
 ```
 
-当前安全边界：模型密钥只留在宿主；图的证据、事件与报告不入容器。动作工具由宿主编排、在容器内执行；每个任务使用独立的非 internal Docker bridge 网络，网络动作由容器内的 `run_command`（curl / nmap / nc 等镜像工具）或 broker typed 工具直接连接目标，经 Docker NAT 出网。目标范围只保留为任务元数据与提示词语义，不再做运行期强制。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `node`、tool broker 挂载与 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区或网络。
+当前安全边界：模型密钥只留在宿主；图的证据、事件与报告不入容器。动作工具由宿主编排、在容器内执行；每个任务使用独立的非 internal Docker bridge 网络，网络动作由容器内的 `run_command` 直接连接目标（curl / nmap / nuclei 等由模型组合命令行），经 Docker NAT 出网。目标范围只保留为任务元数据与提示词语义，不再做运行期强制。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区或网络。
 
-Tool Broker 的配置属于信任边界：`tools.json` 只能来自镜像（`/opt/attackgraph/tools.json`）或操作者在 `runs/<task-id>/.attackgraph/tools.json` 放置的覆盖文件，后者以只读 bind mount 挂载；Agent 既不在配置的读写路径内，也无法通过 `write_file` 修改只读挂载。容器返回的 manifest 仍会在宿主侧严格校验，工具名冲突或 manifest 非法都会让任务启动失败。容器内不再提供 MCP 桥接：工具随任务容器起停，没有跨调用状态；mcpServers 字段会被直接拒绝。
+工具目录属于信任边界：`tools.json` 只能来自镜像（`/opt/attackgraph/tools.json`）或操作者在 `runs/<task-id>/.attackgraph/tools.json` 放置的覆盖文件，后者以只读 bind mount 挂载；Agent 既不在配置的读写路径内，也无法通过 `write_file` 修改只读挂载。宿主读取目录后严格校验版本、工具名与字段，非法目录会让任务启动失败。目录只描述镜像内 CLI（名称、说明、用法示例），不会映射成宿主可调用的 typed 工具，也不会执行其中任何命令；模型通过 `run_command` 自行组合调用。容器内不提供 MCP 桥接：工具随任务容器起停，没有跨调用状态。
 
 ## 包结构
 
@@ -135,37 +135,31 @@ cp .env.example .env
 # 自建网关可用 ATTACKGRAPH_MODEL_BASE_URL 覆盖 https://api.deepseek.com/v1
 ```
 
-`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的动作工具：shell/文件/进程，以及镜像通过 Tool Broker 声明的 typed 工具（默认工具集含 `nmap_scan`、`ffuf_scan`、`nuclei_scan` 等）。每个任务创建独立的非 internal bridge 网络，容器直接出网；镜像内需有 `node`。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
+`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的动作工具：shell/文件/进程。镜像内安装的 CLI 通过 `tools.json` 声明，启动时渲染进系统提示词，模型用 `run_command` 组合调用。每个任务创建独立的非 internal bridge 网络，容器直接出网。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
 
-镜像还可以通过 Tool Broker 声明额外工具。默认读取 `/opt/attackgraph/tools.json`；也可以把同名文件放到 `runs/<task-id>/.attackgraph/tools.json`，任务启动时会只读挂载覆盖：
+镜像用 `tools.json` 描述自带的 CLI。默认读取 `/opt/attackgraph/tools.json`；也可以把同名文件放到 `runs/<task-id>/.attackgraph/tools.json`，任务启动时会只读挂载覆盖：
 
 ```json
 {
   "version": 1,
   "tools": [
     {
-      "name": "nmap_scan",
-      "description": "在容器内执行 nmap 并返回 JSON",
-      "command": ["node", "/opt/attackgraph/agtools/nmap-scan.mjs"],
-      "inputSchema": {
-        "type": "object",
-        "properties": { "target": { "type": "string" } },
-        "required": ["target"]
-      },
-      "timeoutMs": 120000
+      "name": "nmap",
+      "description": "端口与服务扫描；-sV 识别版本，-oX 输出 XML。",
+      "usage": "nmap -Pn -sT -sV --top-ports 100 <target> -oX /workspace/nmap.xml"
     }
   ]
 }
 ```
 
-工具脚本按 `command + [requestPath, responsePath]` 执行，读取请求 JSON 的 `input` 字段并写入响应 JSON。宿主只读写 JSON 文件，不做 shell 参数拼接；工具名不得与内置工具重名。任务启动时会读取 manifest，任何 manifest/传输失败都会直接让任务启动失败，不会降级。需要额外能力时应新增 typed 工具，而不是引入容器内 MCP：容器随任务起停，跨调用状态无法保留。
+目录只展示 `name`、单行 `description` 与可选单行 `usage`；宿主校验版本、数量上限、工具名格式与重复项后渲染进提示词，不会把条目包装成 typed 工具，也不执行其中的任何命令。目录非法（JSON 错误、字段越界、重名等）会让任务启动失败，不会降级；镜像没有目录时只保留内置 shell/文件/进程工具。需要更多能力时直接在镜像里安装 CLI 并补充目录，或在 skill 中编写调用配方；不要引入容器内 MCP，容器随任务起停，跨调用状态无法保留。
 
 ### 工具集镜像
 
 `docker/toolset/` 构建默认工具集镜像 `attackgraph-toolset:dev`：
 
 - 基于固定版本 `ghcr.io/usestrix/strix-sandbox:1.3.0` 的薄层，不重复安装基座已有工具；清空基座 entrypoint，不启动 Caido，也不注入代理环境变量。
-- 通过 `/opt/attackgraph/tools.json` 内置 5 个 broker typed 工具：`nmap_scan`、`ffuf_scan`、`nuclei_scan`、`encode_decode`、`dns_lookup`；其余 CLI 工具仍可通过 `run_command` 使用。
+- 通过 `/opt/attackgraph/tools.json` 声明 11 个内置 CLI：`nmap`、`ffuf`、`nuclei`、`curl`、`jq`、`nc`、`dig`、`sqlmap`、`python3`、`wget`、`openssl`；目录只用于提示词，实际调用统一走 `run_command`。
 - 构建期按 `NUCLEI_TEMPLATES_VERSION` 下载并固化 nuclei 模板，运行期扫描不需要访问 GitHub。
 - 内置字典位于 `/opt/attackgraph/wordlists/`；镜像只提供容器工具，不包含 AttackGraph 应用，CLI 与 `serve` 仍在宿主运行。
 - 镜像默认用户为 uid 1000 的 `pentester`；若宿主进程不是 uid 1000，bind mount 的 `/workspace` 可能不可写。

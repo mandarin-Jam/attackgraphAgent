@@ -76,15 +76,13 @@ class FakeExec implements SandboxExec {
 class FakeWorkspaceContainer implements SandboxContainer {
   readonly id = "container-workspace";
   readonly execCalls: Array<{ WorkingDir?: string }> = [];
-  readonly manifest = JSON.stringify({
-    protocol: 1,
-    node: "v22.0.0",
+  readonly catalog = JSON.stringify({
+    version: 1,
     tools: [
       {
         name: "image_echo",
         description: "Echo input from the image-declared toolset.",
-        command: ["node", "/opt/attackgraph/tools/echo.mjs"],
-        inputSchema: { type: "object", properties: { text: { type: "string" } } },
+        usage: "image_echo hello",
       },
     ],
   });
@@ -114,7 +112,9 @@ class FakeWorkspaceContainer implements SandboxContainer {
       ...(options.WorkingDir === undefined ? {} : { WorkingDir: options.WorkingDir }),
     });
     const command = (options.Cmd ?? []).join(" ");
-    return new FakeExec(command.includes("tool-broker.mjs manifest") ? this.manifest : "ok\n");
+    return new FakeExec(
+      command.includes("cat /opt/attackgraph/tools.json") ? this.catalog : "ok\n",
+    );
   }
 
   async getArchive(): Promise<never> {
@@ -292,11 +292,13 @@ describe("SVC-3 Agent runtime wiring", () => {
 
   it("attaches multi-agent and sandbox tools to the runtime agent", async () => {
     let toolNames: string[] = [];
+    let instructions = "";
     const docker = new FakeWorkspaceDocker();
     const executor = new AgentTaskExecutor({
       docker,
       runnerFactory: (agent) => {
         toolNames = agent.tools.map((entry) => entry.name);
+        instructions = typeof agent.instructions === "string" ? agent.instructions : "";
         return {
           run: async () => ({
             output: "done",
@@ -336,9 +338,13 @@ describe("SVC-3 Agent runtime wiring", () => {
         "graph_add",
         "graph_status",
         "create_vulnerability_report",
-        "image_echo",
       ]),
     );
+    // The image catalog is display only: it guides `run_command`, it does not
+    // add a host-invokable typed tool.
+    expect(toolNames).not.toContain("image_echo");
+    expect(instructions).toContain("image_echo");
+    expect(instructions).toContain("image_echo hello");
   });
 
   it("mounts the per-task workspace into the container at /workspace", async () => {
@@ -378,10 +384,7 @@ describe("SVC-3 Agent runtime wiring", () => {
     await expect(access(workspace)).resolves.toBeUndefined();
     expect(docker.createCalls[0]?.WorkingDir).toBe("/workspace");
     expect(docker.createCalls[0]?.HostConfig).toMatchObject({
-      Binds: [
-        `${workspace}:/workspace:rw`,
-        `${join(task.runDir, ".attackgraph", "tool-broker.mjs")}:/opt/attackgraph/tool-broker.mjs:ro`,
-      ],
+      Binds: [`${workspace}:/workspace:rw`],
       NetworkMode: docker.networks[0],
     });
     expect(docker.networkOptions.at(-1)?.Internal).toBe(false);

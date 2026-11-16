@@ -16,6 +16,7 @@ import {
 } from "./communication.js";
 import type { GraphToolStore } from "./graph-tools.js";
 import type { SubAgentExecutionContext, SubAgentExecutor, SubAgentOutcome } from "./multi-agent.js";
+import type { ToolCatalogEntry } from "./prompts.js";
 
 export interface SubAgentTaskConfig {
   targets: readonly string[];
@@ -36,6 +37,8 @@ export interface LoopSubAgentExecutorOptions {
   control?: AgentControl;
   /** Action tools shared with subagents (shell). */
   extraTools?: readonly FunctionTool[];
+  /** CLI catalog shared with subagents; display only. */
+  toolCatalog?: readonly ToolCatalogEntry[];
   /** Per-task communication bus; when set, subagents get `communicate`. */
   bus?: AgentMessageBus;
   presence?: AgentPresence;
@@ -89,6 +92,9 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
         ...(this.options.task.language === undefined
           ? {}
           : { language: this.options.task.language }),
+        ...(this.options.toolCatalog === undefined
+          ? {}
+          : { toolCatalog: this.options.toolCatalog }),
         ...(extraTools.length === 0 ? {} : { extraTools }),
       });
       const runner = new SdkAgentRunner(agent, {

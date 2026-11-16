@@ -12,7 +12,7 @@ import {
 import type { BudgetSnapshot, BudgetTracker, TokenUsage } from "./budget.js";
 import { createGraphContextFilter } from "./checkpoints.js";
 import { createGraphTools, type GraphToolStore } from "./graph-tools.js";
-import { buildSystemPrompt } from "./prompts.js";
+import { buildSystemPrompt, type ToolCatalogEntry } from "./prompts.js";
 import { createReportTools } from "./report-tools.js";
 import type { AgentSkill, SkillSummary } from "./skills.js";
 
@@ -459,6 +459,8 @@ export interface CreateTaskAgentOptions {
   language?: string;
   /** Extra action tools (shell) attached by the runtime. */
   extraTools?: readonly FunctionTool[];
+  /** Display-only CLI catalog declared by the sandbox image. */
+  toolCatalog?: readonly ToolCatalogEntry[];
 }
 
 /** AGT-5: assemble the single agent with graph tools and the shared prompt. */
@@ -472,6 +474,7 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
     ...(options.skillCatalog === undefined ? {} : { skillCatalog: options.skillCatalog }),
     ...(options.skill === undefined ? {} : { skill: options.skill }),
     ...(options.language === undefined ? {} : { language: options.language }),
+    ...(options.toolCatalog === undefined ? {} : { toolCatalog: options.toolCatalog }),
   });
   return new Agent({
     name: options.name,

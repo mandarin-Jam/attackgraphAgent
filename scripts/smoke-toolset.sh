@@ -9,9 +9,16 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "== in-container selftest (network disabled) =="
-docker run --rm --network none --entrypoint node "$image" \
-  /opt/attackgraph/agtools/selftest.mjs
+echo "== catalog and CLI checks (network disabled) =="
+docker run --rm --network none "$image" sh -c '
+  set -eu
+  test -r /opt/attackgraph/tools.json
+  jq -e ".version == 1 and (.tools | type == \"array\") and (.tools | length > 0)" \
+    /opt/attackgraph/tools.json >/dev/null
+  for cli in nmap ffuf nuclei curl jq nc dig sqlmap python3 wget openssl; do
+    command -v "$cli" >/dev/null
+  done
+'
 
 echo "== default startup =="
 docker run --rm "$image" sleep 1

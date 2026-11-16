@@ -7,8 +7,9 @@ tools:
 - run_command
 - read_file
 - write_file
-- nmap_scan
-- ffuf_scan
+- nmap
+- ffuf
+- curl
 
 ---
 
@@ -21,7 +22,7 @@ tools:
 1. 读取首页与关键响应头，记录 Server、框架、Cookie、CSP、重定向链。
 2. 枚举 robots.txt、sitemap、常见管理/API 路径；只对返回有差异的路径记录证据。
 3. 从 HTML/JS 静态资源中提取端点、参数名、API 版本与前端路由。
-4. 用 nmap_scan 低并发确认开放端口与服务；不要对非授权主机扫描。
+4. 用 `nmap -sV --open <target>` 低并发确认开放端口与服务；目录枚举用 `ffuf -w /opt/attackgraph/wordlists/common.txt -u <url>/FUZZ -mc all -fs <size>`。不要对非授权主机扫描。
 5. 对每个入口注明方法、参数、认证要求与可观察行为。
 
 ## 记录

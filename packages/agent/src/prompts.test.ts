@@ -96,6 +96,20 @@ describe("buildSystemPrompt", () => {
     expect(subagent).not.toContain("可用技能（只能通过 create_agent 装配）");
   });
 
+  it("renders the image tool catalog as run_command guidance", () => {
+    const prompt = buildSystemPrompt({
+      ...base,
+      toolCatalog: [
+        { name: "nmap", description: "端口与服务扫描", usage: "nmap -sV -oX out.xml <target>" },
+        { name: "jq", description: "JSON 过滤" },
+      ],
+    });
+    expect(prompt).toContain("## 镜像工具（通过 run_command 调用）");
+    expect(prompt).toContain("`nmap`：端口与服务扫描；示例：`nmap -sV -oX out.xml <target>`");
+    expect(prompt).toContain("`jq`：JSON 过滤");
+    expect(buildSystemPrompt(base)).not.toContain("## 镜像工具");
+  });
+
   it("follows the user's language by default and supports an explicit language", () => {
     expect(buildSystemPrompt(base)).toContain("跟随用户当前使用的语言");
     expect(buildSystemPrompt({ ...base, language: "简体中文" })).toContain("使用简体中文");
@@ -123,7 +137,7 @@ describe("buildTaskStartPrompt", () => {
     const prompt = buildTaskStartPrompt(taskPrompt);
     expect(prompt).toContain("run_command");
     expect(prompt).toContain("exec_command");
-    expect(prompt).toContain("nmap_scan");
+    expect(prompt).toContain("nmap、ffuf、nuclei");
 
     const shellOnly = buildTaskStartPrompt({
       ...taskPrompt,

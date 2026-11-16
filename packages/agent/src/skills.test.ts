@@ -33,6 +33,7 @@ describe("skills", () => {
   it("loads the repo skill catalog", () => {
     const registry = new SkillRegistry();
     expect(registry.list().map((skill) => skill.name)).toEqual([
+      "toolset",
       "web-authz",
       "web-injection",
       "web-recon",

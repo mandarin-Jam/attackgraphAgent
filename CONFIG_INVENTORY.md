@@ -40,10 +40,10 @@
 | --- | --- | --- |
 | `~/.config/attackgraph/config.yaml` | `profiles`（可复用 budget / concurrency）与全局 `limits`（`max_concurrent_tasks` / `max_total_agents` / `max_total_sandboxes`） | 每次 `serve` / `task create` 读取；路径由 [`packages/cli/src/config.ts:28-30`](packages/cli/src/config.ts#L28-L30) 固定，无环境变量覆盖。Schema 见 [`packages/shared/src/config.ts:84-97`](packages/shared/src/config.ts#L84-L97) |
 | `attackgraph-task.yaml` 的 `sandbox.env` / `sandbox.extra_hosts` | 注入沙箱容器的环境变量、Docker `--add-host` 条目 | 创建容器时生效。Schema 见 [`packages/shared/src/config.ts:30-38`](packages/shared/src/config.ts#L30-L38) |
-| `runs/<task-id>/.attackgraph/tools.json` | 覆盖镜像内工具清单；同文件只读挂载 | 任务启动时读取并严格校验，任何失败都会让任务启动失败 |
-| [`docker/toolset/tools.json`](docker/toolset/tools.json) | 镜像内置的 5 个 typed 工具：`nmap_scan`、`ffuf_scan`、`nuclei_scan`、`encode_decode`、`dns_lookup`；含命令、`inputSchema`、超时 | 修改后需重建镜像；运行期只从镜像或 `runs/<task-id>/.attackgraph/tools.json` 读取 |
+| `runs/<task-id>/.attackgraph/tools.json` | 覆盖镜像内工具目录（`version` + `tools[].name/description/usage`）；同文件只读挂载 | 任务启动时读取并严格校验，任何失败都会让任务启动失败；目录仅渲染进提示词 |
+| [`docker/toolset/tools.json`](docker/toolset/tools.json) | 镜像内置的 11 个 CLI 目录：`nmap`、`ffuf`、`nuclei`、`curl`、`jq`、`nc`、`dig`、`sqlmap`、`python3`、`wget`、`openssl`；含单行说明与用法示例 | 修改后需重建镜像；运行期只从镜像或 `runs/<task-id>/.attackgraph/tools.json` 读取 |
 | [`docker/toolset/wordlists/common.txt`](docker/toolset/wordlists/common.txt)、[`api.txt`](docker/toolset/wordlists/api.txt)、[`params.txt`](docker/toolset/wordlists/params.txt) | ffuf 字典 | 修改后需重建镜像 |
-| [`packages/agent/skills/web-recon/SKILL.md`](packages/agent/skills/web-recon/SKILL.md)、[`web-injection/SKILL.md`](packages/agent/skills/web-injection/SKILL.md)、[`web-authz/SKILL.md`](packages/agent/skills/web-authz/SKILL.md) | 技能 frontmatter（`name` / `description` / `tools`）与正文 | 目录名必须等于 frontmatter `name`，正文不能为空；加载逻辑见 [`packages/agent/src/skills.ts:38-120`](packages/agent/src/skills.ts#L38-L120) |
+| [`packages/agent/skills/toolset/SKILL.md`](packages/agent/skills/toolset/SKILL.md)、[`web-recon/SKILL.md`](packages/agent/skills/web-recon/SKILL.md)、[`web-injection/SKILL.md`](packages/agent/skills/web-injection/SKILL.md)、[`web-authz/SKILL.md`](packages/agent/skills/web-authz/SKILL.md) | 技能 frontmatter（`name` / `description` / `tools`）与正文；`toolset` 提供镜像 CLI 调用配方 | 目录名必须等于 frontmatter `name`，正文不能为空；加载逻辑见 [`packages/agent/src/skills.ts:38-120`](packages/agent/src/skills.ts#L38-L120) |
 | [`packages/agent/skills/`](packages/agent/skills/) | 新增技能时创建 `<name>/SKILL.md` | 启动时由 `SkillRegistry` 全量加载，见 [`packages/agent/src/skills.ts:81-137`](packages/agent/src/skills.ts#L81-L137) |
 
 ### CLI 运行参数（非文件，但需人工决定）
@@ -104,7 +104,7 @@
 | `ATTACKGRAPH_DOCKER_IMAGE` | Docker 测试镜像 | [`packages/sandbox/src/docker.integration.test.ts`](packages/sandbox/src/docker.integration.test.ts) |
 | `ATTACKGRAPH_E2E_PORT` | Playwright 后端端口 | [`playwright.config.ts`](playwright.config.ts#L18) |
 | `ATTACKGRAPH_API_URL` | UI 代理目标 | [`packages/ui/vite.config.ts`](packages/ui/vite.config.ts#L5) |
-| `ATTACKGRAPH_TOOLS_MANIFEST` | 覆盖 broker manifest 路径（默认 `/opt/attackgraph/tools.json`） | [`packages/sandbox/src/tool-broker-script.ts:92`](packages/sandbox/src/tool-broker-script.ts#L92) |
+| `ATTACKGRAPH_TOOLSET_IMAGE` | 未配置 `task.sandbox.image` 时使用的默认工具集镜像 | [`packages/server/src/agent-executor.ts`](packages/server/src/agent-executor.ts) |
 
 ---
 
@@ -145,7 +145,7 @@
 - [`packages/cli/src/serve.ts`](packages/cli/src/serve.ts) — 后端启动与运行目录
 - [`packages/server/src/agent-executor.ts`](packages/server/src/agent-executor.ts) — 镜像选择与运行时装配
 - [`packages/server/src/vuln-index.ts`](packages/server/src/vuln-index.ts) — 全局漏洞索引路径
-- [`packages/sandbox/src/tool-broker-script.ts`](packages/sandbox/src/tool-broker-script.ts) — 工具 broker 与 manifest 路径
+- [`packages/sandbox/src/tool-catalog.ts`](packages/sandbox/src/tool-catalog.ts) — 工具目录契约、容器路径与校验
 - [`packages/ui/vite.config.ts`](packages/ui/vite.config.ts) — UI 代理目标
 
 ### 配置与镜像

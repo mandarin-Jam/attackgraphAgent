@@ -1,6 +1,13 @@
 import type { TaskMode } from "@attackgraph/shared";
 import type { AgentSkill, SkillSummary } from "./skills.js";
 
+/** Display-only catalog of CLIs available in the sandbox image. */
+export interface ToolCatalogEntry {
+  name: string;
+  description: string;
+  usage?: string;
+}
+
 export interface SystemPromptInput {
   taskName: string;
   targets: readonly string[];
@@ -15,6 +22,8 @@ export interface SystemPromptInput {
   skill?: AgentSkill;
   /** Natural language to answer in; defaults to following the user's language. */
   language?: string;
+  /** CLIs declared by the sandbox image; they run through `run_command`. */
+  toolCatalog?: readonly ToolCatalogEntry[];
 }
 
 export const RECORDING_RULES = `## 何时记录（先判断，再决定内容）
@@ -75,6 +84,19 @@ ${entries.join("\n")}
 `;
 }
 
+function toolCatalogSection(catalog: readonly ToolCatalogEntry[] | undefined): string {
+  if (catalog === undefined || catalog.length === 0) return "";
+  const entries = catalog.map((tool) => {
+    const usage = tool.usage === undefined ? "" : `；示例：\`${tool.usage}\``;
+    return `- \`${tool.name}\`：${tool.description}${usage}`;
+  });
+  return `
+## 镜像工具（通过 run_command 调用）
+以下 CLI 已安装在任务沙箱内。参数以示例和 \`--help\` 为准；长输出先用 jq / grep / head 裁剪，不要把完整输出写入图节点。
+${entries.join("\n")}
+`;
+}
+
 function subagentSkillSection(skill: AgentSkill | undefined): string {
   if (skill === undefined) return "";
   const recommended =
@@ -118,6 +140,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 - 回执与 graph_summary 同等优先；没有创建回执节点不得结束任务。
 `;
   const skillBody = subagentSkillSection(input.skill);
+  const toolCatalog = toolCatalogSection(input.toolCatalog);
 
   return `你是 AttackGraph 的垂直渗透测试 Agent。你通过工具动作完成授权范围内的测试，并把攻击推理实时记录为攻击图。
 
@@ -143,7 +166,7 @@ ${RECORDING_RULES}
 - communicate：向 root 或另一个运行中的 agent 传递信息/委托任务；目标用 id、名称或 chain。普通通信会写入发送节点，接收方创建回执。
 - 收到待处理通信时按其 intent 处理：delegate 视为任务要求，inform 作为上下文；用户代理转交不创建回执。
 - 沙箱工具用于实际执行；工具失败也要判断是否有记录价值。
-
+${toolCatalog}
 ${SUMMARY_RULES}
 
 ${PROHIBITIONS}
@@ -183,7 +206,7 @@ function capabilityLines(capabilities: TaskCapabilities): string[] {
       "- run_command：在隔离沙箱执行 shell（默认 /workspace），可用 curl、nmap、nc 等镜像自带工具；read_file/write_file 读写容器内文件与生成 payload。",
     );
     lines.push(
-      "- 网络请求：HTTP 会话用 curl -c/-b 在 /workspace 保存 Cookie；端口与服务扫描优先使用工具集声明的 nmap_scan/ffuf_scan/nuclei_scan。",
+      "- 网络请求：HTTP 会话用 curl -c/-b 在 /workspace 保存 Cookie；端口、目录与漏洞扫描使用镜像内的 nmap、ffuf、nuclei，具体调用见镜像工具目录与 toolset 技能。",
     );
   }
   if (capabilities.processes === true) {

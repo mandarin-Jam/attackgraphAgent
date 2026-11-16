@@ -2,226 +2,59 @@
   "version": 1,
   "tools": [
     {
-      "name": "nmap_scan",
-      "description": "在沙箱容器内运行 nmap，返回结构化端口结果。默认使用 TCP connect 扫描并跳过主机发现。",
-      "command": ["node", "/opt/attackgraph/agtools/nmap-scan.mjs"],
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "target": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 253,
-            "description": "主机名或 IP 地址"
-          },
-          "ports": {
-            "type": "string",
-            "pattern": "^[0-9,-]+$",
-            "maxLength": 512,
-            "description": "端口或范围，如 22,80,8000-8100；与 topPorts 二选一"
-          },
-          "topPorts": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 65535,
-            "description": "扫描最常见的 N 个端口；与 ports 二选一"
-          },
-          "serviceDetection": {
-            "type": "boolean",
-            "description": "启用 -sV 服务版本识别"
-          },
-          "scripts": {
-            "type": "boolean",
-            "description": "启用 -sC 默认 NSE 脚本"
-          },
-          "syn": {
-            "type": "boolean",
-            "description": "使用 -sS SYN 扫描（需要 NET_RAW，默认使用 connect 扫描）"
-          },
-          "timeoutMs": {
-            "type": "integer",
-            "minimum": 1000,
-            "maximum": 120000,
-            "description": "内部执行超时，默认 120000"
-          }
-        },
-        "required": ["target"],
-        "additionalProperties": false
-      },
-      "timeoutMs": 150000
+      "name": "nmap",
+      "description": "端口与服务扫描；默认使用 connect 扫描并跳过主机发现，-sV 识别版本，-sC 启用默认脚本。",
+      "usage": "nmap -Pn -sT -sV --top-ports 100 <target>"
     },
     {
-      "name": "ffuf_scan",
-      "description": "在沙箱容器内运行 ffuf 目录/参数扫描，使用镜像内置字典，返回结构化命中结果。url 必须包含 FUZZ 占位符。",
-      "command": ["node", "/opt/attackgraph/agtools/ffuf-scan.mjs"],
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "url": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2048,
-            "description": "包含 FUZZ 占位符的 http(s) URL，如 http://host/FUZZ"
-          },
-          "wordlist": {
-            "type": "string",
-            "enum": ["common", "api", "params"],
-            "description": "镜像内置字典，默认 common"
-          },
-          "method": {
-            "type": "string",
-            "enum": ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"],
-            "description": "HTTP 方法，默认 GET"
-          },
-          "headers": {
-            "type": "object",
-            "additionalProperties": { "type": "string" },
-            "description": "附加请求头，如 {\"Authorization\": \"Bearer ...\"}"
-          },
-          "matchStatus": {
-            "type": "array",
-            "items": { "type": "integer", "minimum": 100, "maximum": 599 },
-            "maxItems": 32,
-            "description": "匹配的状态码列表"
-          },
-          "filterStatus": {
-            "type": "array",
-            "items": { "type": "integer", "minimum": 100, "maximum": 599 },
-            "maxItems": 32,
-            "description": "过滤的状态码列表"
-          },
-          "extensions": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": ["php", "html", "htm", "js", "json", "txt", "bak", "zip", "xml"]
-            },
-            "maxItems": 9,
-            "description": "自动追加的扩展名"
-          },
-          "threads": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100,
-            "description": "并发线程数，默认 20"
-          },
-          "followRedirects": {
-            "type": "boolean",
-            "description": "跟随重定向（-r）"
-          },
-          "timeoutMs": {
-            "type": "integer",
-            "minimum": 1000,
-            "maximum": 120000,
-            "description": "内部执行超时，默认 120000"
-          }
-        },
-        "required": ["url"],
-        "additionalProperties": false
-      },
-      "timeoutMs": 150000
+      "name": "ffuf",
+      "description": "目录、参数与虚拟主机爆破；字典位于 /opt/attackgraph/wordlists/（common.txt、api.txt、params.txt）。",
+      "usage": "ffuf -u http://<host>/FUZZ -w /opt/attackgraph/wordlists/common.txt -mc 200,204,301,302,401,403 -of json -o /workspace/ffuf.json"
     },
     {
-      "name": "nuclei_scan",
-      "description": "在沙箱容器内运行 nuclei 模板扫描，使用镜像内固定模板，返回结构化发现。",
-      "command": ["node", "/opt/attackgraph/agtools/nuclei-scan.mjs"],
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "target": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2048,
-            "description": "目标 URL 或主机"
-          },
-          "severity": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": ["info", "low", "medium", "high", "critical"]
-            },
-            "maxItems": 5,
-            "description": "按严重级别过滤模板"
-          },
-          "tags": {
-            "type": "array",
-            "items": { "type": "string", "minLength": 1, "maxLength": 64 },
-            "maxItems": 20,
-            "description": "按模板标签过滤，如 tech、cve、exposure"
-          },
-          "rateLimit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 500,
-            "description": "每秒请求上限，默认 50"
-          },
-          "timeoutMs": {
-            "type": "integer",
-            "minimum": 1000,
-            "maximum": 300000,
-            "description": "内部执行超时，默认 300000"
-          }
-        },
-        "required": ["target"],
-        "additionalProperties": false
-      },
-      "timeoutMs": 330000
+      "name": "nuclei",
+      "description": "模板漏洞扫描；模板已固化在 /opt/attackgraph/nuclei-templates，扫描不需要访问 GitHub。",
+      "usage": "nuclei -u http://<host> -severity low,medium,high,critical -jsonl -o /workspace/nuclei.jsonl"
     },
     {
-      "name": "encode_decode",
-      "description": "对文本做编码或解码，支持 base64、base64url、hex、URL、HTML 实体与 JSON 字符串。",
-      "command": ["node", "/opt/attackgraph/agtools/encode-decode.mjs"],
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": ["encode", "decode"]
-          },
-          "scheme": {
-            "type": "string",
-            "enum": ["base64", "base64url", "hex", "url", "html", "json"]
-          },
-          "text": {
-            "type": "string",
-            "maxLength": 1048576,
-            "description": "待处理文本，上限 1 MiB"
-          }
-        },
-        "required": ["action", "scheme", "text"],
-        "additionalProperties": false
-      },
-      "timeoutMs": 30000
+      "name": "curl",
+      "description": "HTTP 客户端；用 -c/-b 在 /workspace 保存和复用 Cookie，-i 查看响应头，-L 跟随重定向。",
+      "usage": "curl -sS -i -L -c /workspace/cookies.txt -b /workspace/cookies.txt http://<host>/"
     },
     {
-      "name": "dns_lookup",
-      "description": "在沙箱容器内查询 DNS 记录，支持 A、AAAA、CNAME、MX、TXT、NS 或一次查询全部类型。",
-      "command": ["node", "/opt/attackgraph/agtools/dns-lookup.mjs"],
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "host": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 253,
-            "description": "主机名或 IP 地址"
-          },
-          "type": {
-            "type": "string",
-            "enum": ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "ALL"],
-            "description": "记录类型，默认 A"
-          },
-          "timeoutMs": {
-            "type": "integer",
-            "minimum": 500,
-            "maximum": 30000,
-            "description": "查询超时，默认 5000"
-          }
-        },
-        "required": ["host"],
-        "additionalProperties": false
-      },
-      "timeoutMs": 40000
+      "name": "jq",
+      "description": "JSON 处理；用于把扫描结果裁剪成紧凑字段，避免把完整输出放进上下文。",
+      "usage": "jq -r '.results[] | [.status, .url] | @tsv' /workspace/ffuf.json | head -n 50"
+    },
+    {
+      "name": "nc",
+      "description": "TCP/UDP 连接与端口探测；可用于手工构造请求或确认服务可达性。",
+      "usage": "printf 'GET / HTTP/1.0\\r\\nHost: <host>\\r\\n\\r\\n' | nc <host> 80"
+    },
+    {
+      "name": "dig",
+      "description": "DNS 查询；+short 输出简洁结果，可指定 A、AAAA、CNAME、MX、TXT、NS 等类型。",
+      "usage": "dig +short <host> A"
+    },
+    {
+      "name": "sqlmap",
+      "description": "SQL 注入检测与利用；使用 --batch 非交互运行，先低风险探测再升级。",
+      "usage": "sqlmap -u 'http://<host>/item?id=1' --batch --level 2 --risk 1"
+    },
+    {
+      "name": "python3",
+      "description": "脚本运行时；用于编码转换、协议交互、批量请求和解析自定义输出。",
+      "usage": "python3 /workspace/script.py"
+    },
+    {
+      "name": "wget",
+      "description": "下载文件；-qO- 直接输出到 stdout，适合快速获取静态资源。",
+      "usage": "wget -qO- http://<host>/robots.txt"
+    },
+    {
+      "name": "openssl",
+      "description": "TLS 调试；s_client 查看证书链、协议版本与握手细节。",
+      "usage": "openssl s_client -connect <host>:443 -servername <host> </dev/null"
     }
   ]
 }

@@ -7,5 +7,4 @@ export * from "./shell.js";
 export * from "./stream.js";
 export * from "./tar.js";
 export * from "./task-network.js";
-export * from "./tool-broker.js";
-export * from "./tool-broker-script.js";
+export * from "./tool-catalog.js";
