@@ -1,26 +1,29 @@
 import { resolve } from "node:path";
 import { defaultVulnDbPath, readTaskRecord, VulnIndex } from "@attackgraph/server";
+import { bootstrap } from "./bootstrap.js";
 import { DEFAULT_SERVER_URL } from "./client.js";
 import { defaultGlobalConfigPath } from "./config.js";
+import { type Prompter, ReadlinePrompter } from "./prompt.js";
 import { defaultServeIo, resolveRunsDir, runServe, type ServeIo } from "./serve.js";
 import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
 
 export const HELP = `AttackGraph CLI
 
 用法:
-  attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml] [--runs-dir ./runs] [--tools-file ./.attackgraph/tools.json] [--db <path>]
+  attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml] [--runs-dir ./runs] [--tools-file ./.attackgraph/tools.json] [--ui-dir <构建目录>] [--skills-dir <目录>] [--db <path>] [--no-open]
   attackgraph task create [--config ./attackgraph-task.yaml] [--server http://127.0.0.1:8787] [--yes]
   attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
 命令:
-  serve          启动 AttackGraph 本地后端（浏览器作为客户端连接）
+  serve          启动 AttackGraph 本地后端与内置前端（默认自动打开浏览器）
   task create    交互式确认初始任务配置并提交给本地后端（创建后立即启动）
   index scan     把一个工作目录的任务快照导入全局漏洞索引
 
 数据位置:
   runs/<task-id>/                     当前工作目录下的任务快照
   <XDG_DATA_HOME>/attackgraph/*.db    跨工作目录的全局漏洞索引
-  ~/.config/attackgraph/config.yaml   可复用的 profile 与全局配置
+  ~/.config/attackgraph/              全局配置、API 密钥、技能包（首次启动创建）
+  ~/.config/attackgraph/skills/       可编辑的技能包
 
 配置优先级（高 → 低）: CLI 交互值 > 任务 YAML > profile > 默认值
 `;
@@ -32,6 +35,15 @@ export interface CliDependencies {
   /** Whether stdin allows interactive prompts. */
   interactive?: boolean;
   waitForSignal?: ServeIo["waitForSignal"];
+  openUrl?: ServeIo["openUrl"];
+  /** Per-user config/skills directory; defaults to `~/.config/attackgraph`. */
+  configDir?: string;
+  /** Test seam for the bundled skill source tree. */
+  bundledSkillsDir?: string;
+  /** Test seam for first-run questions. */
+  prompter?: Prompter;
+  /** Test seam for the first-run image pull. */
+  imagePuller?: (image: string) => Promise<void>;
 }
 
 class UsageError extends Error {
@@ -94,6 +106,17 @@ function parseOptions(
   return { positionals, values, flags };
 }
 
+/** CLI flag > environment; both are resolved against the working directory. */
+function uiOption(value: string | undefined, cwd: string): { uiDir?: string } {
+  const raw = value ?? process.env.ATTACKGRAPH_UI_DIR;
+  return raw === undefined ? {} : { uiDir: resolve(cwd, raw) };
+}
+
+function skillsOption(value: string | undefined, cwd: string): { skillsDir?: string } {
+  const raw = value ?? process.env.ATTACKGRAPH_SKILLS_DIR;
+  return raw === undefined ? {} : { skillsDir: resolve(cwd, raw) };
+}
+
 function parsePort(raw: string | undefined): number {
   if (raw === undefined) return 8787;
   if (!/^\d+$/.test(raw)) throw new UsageError(`端口必须是整数: ${raw}`);
@@ -117,14 +140,35 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
 
   try {
     if (command === "serve") {
-      const parsed = parseOptions(rest, ["port", "config", "runs-dir", "tools-file", "db"]);
+      const parsed = parseOptions(
+        rest,
+        ["port", "config", "runs-dir", "tools-file", "db", "ui-dir", "skills-dir"],
+        ["no-open"],
+      );
       if (parsed.positionals.length > 0) {
         throw new UsageError(`serve 不接受位置参数: ${parsed.positionals.join(" ")}`);
       }
+      const interactive = deps.interactive ?? Boolean(process.stdin.isTTY);
+      const prepared = await bootstrap({
+        configDir: deps.configDir,
+        bundledSkillsDir: deps.bundledSkillsDir,
+        interactive,
+        ...(deps.prompter === undefined
+          ? interactive
+            ? { prompter: new ReadlinePrompter() }
+            : {}
+          : { prompter: deps.prompter }),
+        ...(deps.imagePuller === undefined ? {} : { imagePuller: deps.imagePuller }),
+        out,
+        err,
+      });
+      const skills = skillsOption(parsed.values.get("skills-dir"), cwd);
+      const defaults = defaultServeIo();
       const io: ServeIo = {
         out,
         err,
-        waitForSignal: deps.waitForSignal ?? defaultServeIo().waitForSignal,
+        waitForSignal: deps.waitForSignal ?? defaults.waitForSignal,
+        ...(deps.openUrl === undefined ? { openUrl: defaults.openUrl } : { openUrl: deps.openUrl }),
       };
       return await runServe(
         {
@@ -140,6 +184,9 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
           ...(parsed.values.get("tools-file") === undefined
             ? {}
             : { toolsFile: resolve(cwd, parsed.values.get("tools-file") as string) }),
+          ...uiOption(parsed.values.get("ui-dir"), cwd),
+          ...(skills.skillsDir === undefined ? { skillsDir: prepared.skillsDir } : skills),
+          open: !parsed.flags.has("no-open"),
           cwd,
         },
         io,

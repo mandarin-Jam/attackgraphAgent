@@ -7,6 +7,7 @@ import {
   TaskConfigFileSchema,
 } from "@attackgraph/shared";
 import { SSE_HEARTBEAT_MS, type SseHub, type SseSink } from "./sse.js";
+import { assertUiDir, serveStaticUi } from "./static.js";
 import type { TaskService, VulnScope } from "./task-service.js";
 
 export const DEFAULT_HOST = "127.0.0.1";
@@ -22,6 +23,8 @@ export function isLoopbackHost(host: string): boolean {
 export interface HttpServerOptions {
   host?: string;
   port?: number;
+  /** Built UI directory served from the same origin; `/api` always wins. */
+  uiDir?: string;
 }
 
 export interface StartedHttpServer {
@@ -166,10 +169,22 @@ async function route(
   res: ServerResponse,
   service: TaskService,
   hub: SseHub,
+  uiDir?: string,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
-  const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
   const method = req.method ?? "GET";
+
+  // API paths always win, even if a same-named file exists under the UI root.
+  const isApi = url.pathname === "/api" || url.pathname.startsWith("/api/");
+  if (!isApi) {
+    if (uiDir !== undefined) {
+      const handled = await serveStaticUi(req, res, uiDir, url.pathname, method);
+      if (handled) return;
+    }
+    throw new AttackgraphError("NOT_FOUND", "route not found", { path: url.pathname });
+  }
+
+  const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
 
   if (method === "GET" && parts.length === 2 && parts[0] === "api" && parts[1] === "health") {
     sendJson(res, 200, { status: "ok" });
@@ -424,9 +439,13 @@ async function route(
   throw new AttackgraphError("NOT_FOUND", "route not found", { path: url.pathname });
 }
 
-export function createHttpServer(service: TaskService, hub: SseHub = service.hub): Server {
+export function createHttpServer(
+  service: TaskService,
+  hub: SseHub = service.hub,
+  uiDir?: string,
+): Server {
   return createServer((req, res) => {
-    void route(req, res, service, hub).catch((error: unknown) => {
+    void route(req, res, service, hub, uiDir).catch((error: unknown) => {
       if (res.writableEnded || res.destroyed) return;
       if (res.headersSent) {
         res.end();
@@ -441,7 +460,8 @@ export async function startHttpServer(
   service: TaskService,
   options: HttpServerOptions = {},
 ): Promise<StartedHttpServer> {
-  const server = createHttpServer(service, service.hub);
+  const uiDir = options.uiDir === undefined ? undefined : await assertUiDir(options.uiDir);
+  const server = createHttpServer(service, service.hub, uiDir);
   const host = options.host ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
 

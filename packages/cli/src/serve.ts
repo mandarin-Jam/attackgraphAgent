@@ -1,4 +1,7 @@
+import { spawn } from "node:child_process";
+import { access } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   AgentTaskExecutor,
   createModelNoteDiscussantFactory,
@@ -21,6 +24,10 @@ export interface ServeOptions {
   vulnDbPath?: string;
   /** Working-directory tool catalog override; defaults to `.attackgraph/tools.json`. */
   toolsFile?: string;
+  /** Built UI directory served from the same origin as `/api`. */
+  uiDir?: string;
+  /** Skill pack directory; defaults to the agent package's bundled skills. */
+  skillsDir?: string;
   cwd?: string;
   /** Test seam; defaults to the real Agent runtime. */
   executor?: TaskExecutor | null;
@@ -33,7 +40,29 @@ export interface RunningServe {
   runsDir: string;
   vulnDbPath: string;
   toolsFile: string;
+  uiDir?: string;
   close: () => Promise<void>;
+}
+
+/** Source-tree location of the built UI; missing builds fall back to API-only. */
+export function defaultUiDir(): string | undefined {
+  try {
+    return fileURLToPath(new URL("../../ui/dist/web", import.meta.url));
+  } catch {
+    return undefined;
+  }
+}
+
+async function presentUiDir(explicit: string | undefined): Promise<string | undefined> {
+  const candidate = explicit === undefined ? defaultUiDir() : resolve(explicit);
+  if (candidate === undefined) return undefined;
+  try {
+    await access(join(candidate, "index.html"));
+    return candidate;
+  } catch {
+    if (explicit !== undefined) return candidate; // startup validation reports it
+    return undefined;
+  }
 }
 
 export function resolveRunsDir(cwd: string, requested?: string): string {
@@ -50,11 +79,17 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
   const globalConfigPath = options.globalConfigPath ?? defaultGlobalConfigPath();
   const global = await loadGlobalConfig(globalConfigPath);
   const toolsFile = options.toolsFile ?? resolveToolsFile(options.cwd ?? process.cwd());
+  const uiDir = await presentUiDir(options.uiDir);
 
   const executor =
     options.executor === null
       ? undefined
-      : (options.executor ?? new AgentTaskExecutor({ limits: global.limits, toolsFile }));
+      : (options.executor ??
+        new AgentTaskExecutor({
+          limits: global.limits,
+          toolsFile,
+          ...(options.skillsDir === undefined ? {} : { skillsDir: options.skillsDir }),
+        }));
   const vulnDbPath = options.vulnDbPath ?? defaultVulnDbPath();
   const vulnIndex = new VulnIndex({ dbPath: vulnDbPath });
   const service = new TaskService({
@@ -80,6 +115,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
     http = await startHttpServer(service, {
       port: options.port,
       ...(options.host === undefined ? {} : { host: options.host }),
+      ...(uiDir === undefined ? {} : { uiDir }),
     });
   } catch (error) {
     await service.stop();
@@ -103,6 +139,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
     runsDir: options.runsDir,
     vulnDbPath,
     toolsFile,
+    ...(uiDir === undefined ? {} : { uiDir }),
     close: async () => {
       await service.stop();
       const closed = http.close();
@@ -131,6 +168,19 @@ export interface ServeIo {
   out: (line: string) => void;
   err: (line: string) => void;
   waitForSignal: () => Promise<NodeJS.Signals>;
+  /** Open the workbench in the default browser; optional for tests/headless. */
+  openUrl?: (url: string) => void;
+}
+
+/** Best-effort desktop opener; failures never block the server. */
+export function openInBrowser(url: string): void {
+  try {
+    const child = spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
+    child.on("error", () => undefined);
+    child.unref();
+  } catch {
+    // Headless environments simply do not get a browser window.
+  }
 }
 
 export function defaultServeIo(): ServeIo {
@@ -147,6 +197,7 @@ export function defaultServeIo(): ServeIo {
         process.once("SIGINT", handler);
         process.once("SIGTERM", handler);
       }),
+    openUrl: openInBrowser,
   };
 }
 
@@ -157,7 +208,11 @@ export interface RunServeOptions {
   globalConfigPath?: string;
   vulnDbPath?: string;
   toolsFile?: string;
+  uiDir?: string;
+  skillsDir?: string;
   cwd?: string;
+  /** Open the workbench after startup; defaults to true when a UI is present. */
+  open?: boolean;
 }
 
 /** CLI-1: long-running `attackgraph serve` entry point with graceful shutdown. */
@@ -177,8 +232,16 @@ export async function runServe(
   }
 
   io.out(`AttackGraph 已就绪: ${running.url}`);
+  if (running.uiDir !== undefined) {
+    io.out(`工作台: ${running.url}/`);
+    const interactive = process.stdout.isTTY && process.env.CI === undefined;
+    if (options.open !== false && interactive) io.openUrl?.(`${running.url}/`);
+  } else {
+    io.out("工作台: 未找到内置 UI，仅提供 /api（--ui-dir 可指定构建产物）");
+  }
   io.out(`任务目录: ${running.runsDir}`);
   io.out(`工具目录覆盖: ${running.toolsFile}`);
+  if (options.skillsDir !== undefined) io.out(`技能目录: ${options.skillsDir}`);
   io.out(`漏洞库: ${running.vulnDbPath}`);
   io.out("按 Ctrl+C 停止服务。");
 

@@ -13,10 +13,12 @@ beforeEach(async () => {
   out = [];
   errOut = [];
   process.env.ATTACKGRAPH_DB_PATH = join(dir, "attackgraph.db");
+  process.env.ATTACKGRAPH_CONFIG_DIR = join(dir, "config");
 });
 
 afterEach(async () => {
   delete process.env.ATTACKGRAPH_DB_PATH;
+  delete process.env.ATTACKGRAPH_CONFIG_DIR;
   await rm(dir, { recursive: true, force: true });
 });
 

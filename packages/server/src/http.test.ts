@@ -1,4 +1,4 @@
-import { readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GlobalLimits, TaskConfigFile } from "@attackgraph/shared";
@@ -313,5 +313,35 @@ describe("HTTP SSE", () => {
       controller.abort();
       await reader.cancel().catch(() => undefined);
     }
+  });
+});
+
+describe("static UI hosting", () => {
+  it("serves the SPA and keeps /api routes ahead of static files", async () => {
+    const uiDir = join(root, "web");
+    await mkdir(join(uiDir, "assets"), { recursive: true });
+    await mkdir(join(uiDir, "api"), { recursive: true });
+    await writeFile(join(uiDir, "index.html"), '<div id="root"></div>');
+    await writeFile(join(uiDir, "assets", "app.js"), "app();");
+    await writeFile(join(uiDir, "api", "health"), "shadowed");
+
+    await started.close();
+    started = await startHttpServer(service, { port: 0, uiDir });
+
+    const index = await call("/");
+    expect(index.status).toBe(200);
+    expect(index.text).toContain('id="root"');
+
+    const asset = await call("/assets/app.js");
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get("content-type")).toContain("text/javascript");
+
+    await expect(call("/api/health")).resolves.toMatchObject({
+      status: 200,
+      body: { status: "ok" },
+    });
+    const missingApi = await call("/api/nope");
+    expect(missingApi.status).toBe(404);
+    expect(missingApi.body).toMatchObject({ error: { code: "NOT_FOUND" } });
   });
 });

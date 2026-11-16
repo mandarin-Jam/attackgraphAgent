@@ -10,6 +10,7 @@ export interface Prompter {
     options?: { integer?: boolean; min?: number },
   ): Promise<number>;
   confirm(label: string, defaultValue: boolean): Promise<boolean>;
+  close?(): void;
 }
 
 /** Interactive prompt implementation backed by readline. */

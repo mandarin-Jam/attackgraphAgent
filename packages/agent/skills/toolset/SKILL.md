@@ -1,4 +1,5 @@
 ---
+
 name: toolset
 description: 沙箱镜像 CLI 调用配方：扫描、HTTP 会话、DNS/TLS 与输出裁剪，全部通过 run_command 执行。
 tools:

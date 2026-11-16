@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -39,6 +39,22 @@ describe("startServe", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ status: "ok" });
     expect(server.runsDir).toBe(join(dir, "runs"));
+  });
+
+  it("serves the built UI from the same origin as the API", async () => {
+    const uiDir = join(dir, "web");
+    await mkdir(uiDir, { recursive: true });
+    await writeFile(join(uiDir, "index.html"), '<div id="root"></div>');
+    const server = await startServe({ ...serveOptions(), uiDir });
+    running.push(server);
+
+    const index = await fetch(`${server.url}/`);
+    expect(index.status).toBe(200);
+    expect(await index.text()).toContain('id="root"');
+    expect(server.uiDir).toBe(uiDir);
+
+    const health = await fetch(`${server.url}/api/health`);
+    expect(health.status).toBe(200);
   });
 
   it("creates tasks through the local API", async () => {

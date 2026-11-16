@@ -40,7 +40,11 @@ export interface SkillCatalog {
 
 /** `dist/skills.js` and `src/skills.ts` both resolve to `packages/agent/skills`. */
 export function defaultSkillsDir(): string {
-  return fileURLToPath(new URL("../skills", import.meta.url));
+  // A CommonJS release bundle has no meaningful import.meta.url; __dirname is
+  // the bundle directory, so `../skills` still resolves inside the package.
+  const base =
+    typeof __dirname === "string" ? __dirname : fileURLToPath(new URL(".", import.meta.url));
+  return join(base, "..", "skills");
 }
 
 function parseSkillFile(path: string): AgentSkill {

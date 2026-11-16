@@ -205,7 +205,7 @@ describe("TaskDetail", () => {
     );
     expect(screen.getAllByTestId("canvas-pane")).toHaveLength(1);
     expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-1");
-    expect(readActiveChain(localStorage, TASK_ID)).toBe("sub-1");
+    await waitFor(() => expect(readActiveChain(localStorage, TASK_ID)).toBe("sub-1"));
   });
 
   it("restores the persisted chain and falls back when it is gone", async () => {
@@ -225,7 +225,7 @@ describe("TaskDetail", () => {
     render(<TaskDetail task={task()} client={fakeApi([chain()])} refreshIntervalMs={1_000_000} />);
 
     expect((await screen.findByTestId("canvas-pane")).textContent).toContain("root");
-    expect(readActiveChain(localStorage, TASK_ID)).toBe("root");
+    await waitFor(() => expect(readActiveChain(localStorage, TASK_ID)).toBe("root"));
   });
 
   it("switches tabs with Alt+number and arrow keys", async () => {
@@ -271,7 +271,7 @@ describe("TaskDetail", () => {
     expect(screen.getByRole("tab", { name: /子任务 A/ }).getAttribute("aria-selected")).toBe(
       "true",
     );
-    expect(readActiveChain(localStorage, TASK_ID)).toBe("sub-1");
+    await waitFor(() => expect(readActiveChain(localStorage, TASK_ID)).toBe("sub-1"));
   });
 
   it("focuses the counterpart communication node for chain-only refs", async () => {

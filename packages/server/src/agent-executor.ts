@@ -105,6 +105,8 @@ export interface AgentTaskExecutorOptions {
   toolsFile?: string;
   /** Repo skill catalog; defaults to `packages/agent/skills`. */
   skills?: SkillCatalog;
+  /** Directory seeded with skill packs (for example `~/.config/attackgraph/skills`). */
+  skillsDir?: string;
 }
 
 function taskPromptOptions(
@@ -370,7 +372,7 @@ export class AgentTaskExecutor implements TaskExecutor {
 
   constructor(private readonly options: AgentTaskExecutorOptions = {}) {
     this.quota = options.limits === undefined ? undefined : new QuotaManager(options.limits);
-    this.skills = options.skills ?? new SkillRegistry();
+    this.skills = options.skills ?? new SkillRegistry(options.skillsDir);
   }
 
   async start(request: TaskExecutionRequest): Promise<TaskExecutionControl> {

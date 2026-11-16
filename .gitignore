@@ -27,3 +27,6 @@ runs/*
 
 # e2e seeded runs
 packages/ui/e2e/.runs/
+
+# local scratch files
+.scratch/

@@ -24,8 +24,16 @@ export { DEFAULT_BUDGET, DEFAULT_CONCURRENCY, DEFAULT_GLOBAL_CONFIG };
 
 export const DEFAULT_TASK_CONFIG_FILENAME = "attackgraph-task.yaml";
 
+/** Per-user AttackGraph home (`~/.config/attackgraph` unless overridden). */
+export function defaultConfigDir(home: string = homedir()): string {
+  return (
+    process.env.ATTACKGRAPH_CONFIG_DIR ??
+    join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "attackgraph")
+  );
+}
+
 export function defaultGlobalConfigPath(home: string = homedir()): string {
-  return join(home, ".config", "attackgraph", "config.yaml");
+  return join(defaultConfigDir(home), "config.yaml");
 }
 
 /** Values confirmed interactively in `task create` (highest priority). */

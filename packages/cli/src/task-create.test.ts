@@ -87,6 +87,9 @@ async function startTestServer(): Promise<RunningServe> {
     runsDir: join(dir, "runs"),
     globalConfigPath: join(dir, "missing-config.yaml"),
     vulnDbPath: join(dir, "attackgraph.db"),
+    // Task creation immediately starts the agent loop; these tests only cover
+    // CLI config merging and submission, so keep the runtime out of the path.
+    executor: null,
   });
   servers.push(server);
   return server;
@@ -194,7 +197,7 @@ describe("runTaskCreate", () => {
       io,
     );
 
-    expect(code).toBe(0);
+    expect(code, errOut.join("\n")).toBe(0);
     expect(prompter.seen).toContain("任务名称|yaml-name");
     const task = server.service.listTasks()[0];
     expect(task).toMatchObject({
