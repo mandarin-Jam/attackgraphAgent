@@ -93,7 +93,7 @@ describe("HTTP task API", () => {
 
     const task = await call(`/api/tasks/${taskId}`);
     expect(task.status).toBe(200);
-    expect(task.body).toMatchObject({ id: taskId, status: "pending" });
+    expect(task.body).toMatchObject({ id: taskId, status: "running" });
   });
 
   it("rejects malformed bodies and invalid configs", async () => {
@@ -112,7 +112,11 @@ describe("HTTP task API", () => {
   it("pauses, resumes, and cancels tasks", async () => {
     const taskId = await createTask();
 
-    expect((await call(`/api/tasks/${taskId}/pause`, { method: "POST" })).status).toBe(409);
+    // Creation starts the task immediately, so the first pause is valid.
+    expect((await call(`/api/tasks/${taskId}/pause`, { method: "POST" })).body).toMatchObject({
+      status: "paused",
+      pauseReason: "user",
+    });
     expect((await call(`/api/tasks/${taskId}/resume`, { method: "POST" })).body).toMatchObject({
       status: "running",
     });
@@ -291,8 +295,7 @@ describe("HTTP SSE", () => {
     };
 
     try {
-      await readUntil((value) => value.includes('"status":"pending"'));
-      await call(`/api/tasks/${taskId}/resume`, { method: "POST" });
+      await readUntil((value) => value.includes('"status":"running"'));
       await call(`/api/tasks/${taskId}/pause`, { method: "POST" });
       await readUntil((value) => value.includes('"status":"paused"'));
 

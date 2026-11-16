@@ -40,8 +40,8 @@
 | --- | --- | --- |
 | `~/.config/attackgraph/config.yaml` | `profiles`（可复用 budget / concurrency）与全局 `limits`（`max_concurrent_tasks` / `max_total_agents` / `max_total_sandboxes`） | 每次 `serve` / `task create` 读取；路径由 [`packages/cli/src/config.ts:28-30`](packages/cli/src/config.ts#L28-L30) 固定，无环境变量覆盖。Schema 见 [`packages/shared/src/config.ts:84-97`](packages/shared/src/config.ts#L84-L97) |
 | `attackgraph-task.yaml` 的 `sandbox.env` / `sandbox.extra_hosts` | 注入沙箱容器的环境变量、Docker `--add-host` 条目 | 创建容器时生效。Schema 见 [`packages/shared/src/config.ts:30-38`](packages/shared/src/config.ts#L30-L38) |
-| `runs/<task-id>/.attackgraph/tools.json` | 覆盖镜像内工具目录（`version` + `tools[].name/description/usage`）；同文件只读挂载 | 任务启动时读取并严格校验，任何失败都会让任务启动失败；目录仅渲染进提示词 |
-| [`docker/toolset/tools.json`](docker/toolset/tools.json) | 镜像内置的 11 个 CLI 目录：`nmap`、`ffuf`、`nuclei`、`curl`、`jq`、`nc`、`dig`、`sqlmap`、`python3`、`wget`、`openssl`；含单行说明与用法示例 | 修改后需重建镜像；运行期只从镜像或 `runs/<task-id>/.attackgraph/tools.json` 读取 |
+| `.attackgraph/tools.json`（应用工作目录） | 覆盖镜像内工具目录（`version` + `tools[].name/description/usage`）；同文件只读挂载到每个任务容器；`serve --tools-file` 可改路径 | 工作目录级、对所有任务生效；任务创建时读取并严格校验，任何失败都会让任务启动失败；目录仅渲染进提示词 |
+| [`docker/toolset/tools.json`](docker/toolset/tools.json) | 镜像内置的 11 个 CLI 目录：`nmap`、`ffuf`、`nuclei`、`curl`、`jq`、`nc`、`dig`、`sqlmap`、`python3`、`wget`、`openssl`；含单行说明与用法示例 | 修改后需重建镜像；运行期只从镜像或工作目录覆盖文件读取 |
 | [`docker/toolset/wordlists/common.txt`](docker/toolset/wordlists/common.txt)、[`api.txt`](docker/toolset/wordlists/api.txt)、[`params.txt`](docker/toolset/wordlists/params.txt) | ffuf 字典 | 修改后需重建镜像 |
 | [`packages/agent/skills/toolset/SKILL.md`](packages/agent/skills/toolset/SKILL.md)、[`web-recon/SKILL.md`](packages/agent/skills/web-recon/SKILL.md)、[`web-injection/SKILL.md`](packages/agent/skills/web-injection/SKILL.md)、[`web-authz/SKILL.md`](packages/agent/skills/web-authz/SKILL.md) | 技能 frontmatter（`name` / `description` / `tools`）与正文；`toolset` 提供镜像 CLI 调用配方 | 目录名必须等于 frontmatter `name`，正文不能为空；加载逻辑见 [`packages/agent/src/skills.ts:38-120`](packages/agent/src/skills.ts#L38-L120) |
 | [`packages/agent/skills/`](packages/agent/skills/) | 新增技能时创建 `<name>/SKILL.md` | 启动时由 `SkillRegistry` 全量加载，见 [`packages/agent/src/skills.ts:81-137`](packages/agent/src/skills.ts#L81-L137) |
@@ -52,6 +52,7 @@
 | --- | --- | --- |
 | `serve --port` | `8787` | [`packages/cli/src/client.ts:3`](packages/cli/src/client.ts#L3) |
 | `--runs-dir` / `ATTACKGRAPH_RUNS_DIR` | `./runs` | [`packages/cli/src/serve.ts:36-38`](packages/cli/src/serve.ts#L36-L38) |
+| `serve --tools-file` | `./.attackgraph/tools.json` | [`packages/cli/src/serve.ts`](packages/cli/src/serve.ts) |
 | `--db` / `ATTACKGRAPH_DB_PATH` | `~/.local/share/attackgraph/attackgraph.db` | [`packages/server/src/vuln-index.ts:26-37`](packages/server/src/vuln-index.ts#L26-L37) |
 | `ATTACKGRAPH_API_URL` | `http://127.0.0.1:8787`（UI Vite 代理目标） | [`packages/ui/vite.config.ts:5`](packages/ui/vite.config.ts#L5) |
 | `--config` | `./attackgraph-task.yaml` | [`packages/cli/src/config.ts:24`](packages/cli/src/config.ts#L24) |
@@ -120,7 +121,7 @@
    宿主进程 uid 不同时，bind mount 的 `/workspace` 可能不可写，见 [`README.md`](README.md#L201)。
 
 4. **工具清单属于信任边界。**
-   `tools.json` 只能来自镜像或 `runs/<task-id>/.attackgraph/tools.json`（只读挂载）；manifest / 传输失败会让任务启动失败，不会降级，见 [`README.md`](README.md#L85)。
+   `tools.json` 只能来自镜像或应用工作目录的 `.attackgraph/tools.json`（只读挂载，`--tools-file` 可改路径）；该文件对所有任务生效，JSON 或字段校验失败会让任务启动失败，不会降级，见 [`README.md`](README.md#L85)。
 
 5. **修改配置后的验证顺序。**
    仓库约定：`pnpm lint` → `pnpm build` → `pnpm test`；镜像改动额外执行 `pnpm build:toolset` 与 `pnpm test:toolset`。

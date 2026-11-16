@@ -24,6 +24,9 @@ function serveOptions() {
     runsDir: join(dir, "runs"),
     globalConfigPath: join(dir, "missing-config.yaml"),
     vulnDbPath: join(dir, "attackgraph.db"),
+    // No real Agent/Docker in these tests; creation still transitions to
+    // `running`, but no loop is launched.
+    executor: null,
   };
 }
 
@@ -51,7 +54,7 @@ describe("startServe", () => {
         model: "provider/model",
       },
     });
-    expect(record.status).toBe("pending");
+    expect(record.status).toBe("running");
     expect(server.service.listTasks().map((task) => task.id)).toEqual([record.id]);
   });
 

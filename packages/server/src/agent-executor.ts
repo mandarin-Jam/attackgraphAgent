@@ -98,11 +98,14 @@ export interface AgentTaskExecutorOptions {
    * all action tools run in the container instead of the host process.
    */
   toolsetImage?: string;
+  /**
+   * Working-directory tool catalog override. When the file exists, it is
+   * mounted read-only over `/opt/attackgraph/tools.json` for every task.
+   */
+  toolsFile?: string;
   /** Repo skill catalog; defaults to `packages/agent/skills`. */
   skills?: SkillCatalog;
 }
-
-const TASK_SUPPORT_DIR = ".attackgraph";
 
 function taskPromptOptions(
   task: TaskRecord,
@@ -152,6 +155,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
       image: string;
       docker: DockerPort;
       quota?: QuotaManager;
+      toolsFile?: string;
     },
   ) {
     this.manager = new SandboxManager({
@@ -254,7 +258,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
 
   /**
    * Start the sandbox and read the display-only tool catalog declared by the
-   * image (or by the task's `.attackgraph/tools.json` override).
+   * image or by the working-directory override file.
    */
   async prepareCatalog(): Promise<ToolCatalog> {
     if (this.catalog !== undefined) return this.catalog;
@@ -293,15 +297,16 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     // The host directory is task-specific; the container path never changes.
     const workspaceDir = join(this.options.task.runDir, TASK_RUN_DIRS.workspace);
     await mkdir(workspaceDir, { recursive: true });
-    const supportDir = join(this.options.task.runDir, TASK_SUPPORT_DIR);
-    await mkdir(supportDir, { recursive: true });
-    const toolsCatalogPath = join(supportDir, "tools.json");
+    // The override is shared by every task in this working directory.
+    const toolsFile = this.options.toolsFile;
     let toolsCatalog = false;
-    try {
-      await access(toolsCatalogPath);
-      toolsCatalog = true;
-    } catch {
-      // Images may instead bake /opt/attackgraph/tools.json into the image.
+    if (toolsFile !== undefined) {
+      try {
+        await access(toolsFile);
+        toolsCatalog = true;
+      } catch {
+        // Images may instead bake /opt/attackgraph/tools.json into the image.
+      }
     }
 
     let network: TaskNetwork | undefined;
@@ -315,10 +320,10 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
         network: network.name,
         mounts: [
           { source: workspaceDir, target: SANDBOX_WORKSPACE_DIR },
-          ...(toolsCatalog
+          ...(toolsCatalog && toolsFile !== undefined
             ? [
                 {
-                  source: toolsCatalogPath,
+                  source: toolsFile,
                   target: TOOL_CATALOG_CONTAINER_PATH,
                   readOnly: true,
                 },
@@ -390,6 +395,7 @@ export class AgentTaskExecutor implements TaskExecutor {
             image: sandboxImage,
             docker: this.options.docker ?? createDockerPort(),
             ...(this.quota === undefined ? {} : { quota: this.quota }),
+            ...(this.options.toolsFile === undefined ? {} : { toolsFile: this.options.toolsFile }),
           });
     // No sandbox image means no action tools at all. Every command and network
     // path stays inside the task sandbox; there is no host-side fallback.

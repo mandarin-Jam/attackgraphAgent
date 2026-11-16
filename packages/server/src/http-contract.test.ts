@@ -137,6 +137,6 @@ describe("HTTP status contract", () => {
     const text = new TextDecoder().decode(first?.value);
     expect(text).toContain("event: task.status");
     expect(text).toContain("id: 0");
-    expect(text).toMatch(/data: \{"id":"[^"]+","status":"pending"\}/);
+    expect(text).toMatch(/data: \{"id":"[^"]+","status":"running"\}/);
   });
 });

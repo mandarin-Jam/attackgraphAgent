@@ -102,7 +102,7 @@ async function readUntil(
 }
 
 describe("INT-1 service → graph → layout → SSE", () => {
-  it("creates a task, resumes it, records events, and serves layout/SVG live", async () => {
+  it("creates and starts a task, records events, and serves layout/SVG live", async () => {
     started = await startHttpServer(service, { port: 0 });
 
     const created = await fetch(`${started.url}/api/tasks`, {
@@ -110,13 +110,9 @@ describe("INT-1 service → graph → layout → SSE", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(config),
     });
-    const record = (await created.json()) as { id: string; runDir: string };
+    const record = (await created.json()) as { id: string; runDir: string; status: string };
     expect(record.id).toBe("task-1");
-
-    const resumed = await fetch(`${started.url}/api/tasks/${record.id}/resume`, {
-      method: "POST",
-    });
-    expect(await resumed.json()).toMatchObject({ status: "running" });
+    expect(record.status).toBe("running");
 
     const controller = new AbortController();
     const stream = await fetch(`${started.url}/api/tasks/${record.id}/stream`, {

@@ -8,13 +8,13 @@ import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
 export const HELP = `AttackGraph CLI
 
 用法:
-  attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml] [--runs-dir ./runs] [--db <path>]
+  attackgraph serve [--port 8787] [--config ~/.config/attackgraph/config.yaml] [--runs-dir ./runs] [--tools-file ./.attackgraph/tools.json] [--db <path>]
   attackgraph task create [--config ./attackgraph-task.yaml] [--server http://127.0.0.1:8787] [--yes]
   attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
 命令:
   serve          启动 AttackGraph 本地后端（浏览器作为客户端连接）
-  task create    交互式确认初始任务配置并提交给本地后端
+  task create    交互式确认初始任务配置并提交给本地后端（创建后立即启动）
   index scan     把一个工作目录的任务快照导入全局漏洞索引
 
 数据位置:
@@ -117,7 +117,7 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
 
   try {
     if (command === "serve") {
-      const parsed = parseOptions(rest, ["port", "config", "runs-dir", "db"]);
+      const parsed = parseOptions(rest, ["port", "config", "runs-dir", "tools-file", "db"]);
       if (parsed.positionals.length > 0) {
         throw new UsageError(`serve 不接受位置参数: ${parsed.positionals.join(" ")}`);
       }
@@ -137,6 +137,9 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
           ...(parsed.values.get("db") === undefined
             ? {}
             : { vulnDbPath: resolve(cwd, parsed.values.get("db") as string) }),
+          ...(parsed.values.get("tools-file") === undefined
+            ? {}
+            : { toolsFile: resolve(cwd, parsed.values.get("tools-file") as string) }),
           cwd,
         },
         io,

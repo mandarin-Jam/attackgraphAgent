@@ -239,7 +239,10 @@ async function route(
       if (!parsed.success) {
         throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error));
       }
-      const record = await service.createTask(parsed.data);
+      const created = await service.createTask(parsed.data);
+      // Creation and startup are one user-facing action: a created task
+      // immediately begins executing.
+      const record = await service.startTask(created.id);
       sendJson(res, 201, record);
       return;
     }

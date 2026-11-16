@@ -35,8 +35,9 @@ flowchart TB
       STATE["run.json / events.jsonl"]
       REPORTS["报告产物"]
       WS["workspace/"]
-      CFG[".attackgraph/tools.json<br/>操作者写入"]
     end
+
+    CFG[".attackgraph/tools.json<br/>工作目录级，操作者写入"]
   end
 
   IMG["工具集镜像<br/>CLI + 镜像内 tools.json"]
@@ -72,7 +73,7 @@ flowchart TB
 
 当前安全边界：模型密钥只留在宿主；图的证据、事件与报告不入容器。动作工具由宿主编排、在容器内执行；每个任务使用独立的非 internal Docker bridge 网络，网络动作由容器内的 `run_command` 直接连接目标（curl / nmap / nuclei 等由模型组合命令行），经 Docker NAT 出网。目标范围只保留为任务元数据与提示词语义，不再做运行期强制。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区或网络。
 
-工具目录属于信任边界：`tools.json` 只能来自镜像（`/opt/attackgraph/tools.json`）或操作者在 `runs/<task-id>/.attackgraph/tools.json` 放置的覆盖文件，后者以只读 bind mount 挂载；Agent 既不在配置的读写路径内，也无法通过 `write_file` 修改只读挂载。宿主读取目录后严格校验版本、工具名与字段，非法目录会让任务启动失败。目录只描述镜像内 CLI（名称、说明、用法示例），不会映射成宿主可调用的 typed 工具，也不会执行其中任何命令；模型通过 `run_command` 自行组合调用。容器内不提供 MCP 桥接：工具随任务容器起停，没有跨调用状态。
+工具目录属于信任边界：`tools.json` 只能来自镜像（`/opt/attackgraph/tools.json`）或操作者在应用工作目录放置的覆盖文件（默认 `.attackgraph/tools.json`，可用 `--tools-file` 指定），后者以只读 bind mount 挂载到每个任务容器；Agent 既不在配置的读写路径内，也无法通过 `write_file` 修改只读挂载。覆盖文件是工作目录级别的，对所有任务生效，不是任务级配置。宿主读取目录后严格校验版本、工具名与字段，非法目录会让任务启动失败。目录只描述镜像内 CLI（名称、说明、用法示例），不会映射成宿主可调用的 typed 工具，也不会执行其中任何命令；模型通过 `run_command` 自行组合调用。容器内不提供 MCP 桥接：工具随任务容器起停，没有跨调用状态。
 
 ## 包结构
 
@@ -125,7 +126,7 @@ node packages/cli/dist/main.js serve --port 8787 --runs-dir ./runs
 node packages/cli/dist/main.js task create --config ./attackgraph-task.yaml --yes
 ```
 
-`serve` 内置 Agent 运行时：任务创建后调用 `POST /api/tasks/:id/resume` 即启动单/多 Agent 循环。`task.model` 支持 `deepseek/<model>`、`openai/<model>` 与 `openai-compatible/<model>`。
+`serve` 启动时会创建 runs 根目录；`POST /api/tasks` 创建任务后立即启动单/多 Agent 循环，不再需要单独的启动步骤；`resume` 只用于恢复已暂停的任务。`task.model` 支持 `deepseek/<model>`、`openai/<model>` 与 `openai-compatible/<model>`。
 
 凭据放在仓库根目录的 `.env`（已被 gitignore，参考 `.env.example`），CLI 启动时自动加载：
 
@@ -137,7 +138,7 @@ cp .env.example .env
 
 `deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的动作工具：shell/文件/进程。镜像内安装的 CLI 通过 `tools.json` 声明，启动时渲染进系统提示词，模型用 `run_command` 组合调用。每个任务创建独立的非 internal bridge 网络，容器直接出网。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
 
-镜像用 `tools.json` 描述自带的 CLI。默认读取 `/opt/attackgraph/tools.json`；也可以把同名文件放到 `runs/<task-id>/.attackgraph/tools.json`，任务启动时会只读挂载覆盖：
+镜像用 `tools.json` 描述自带的 CLI。默认读取镜像内 `/opt/attackgraph/tools.json`；操作者也可以在工作目录放置 `.attackgraph/tools.json`（或用 `serve --tools-file <path>` 指定），该文件对所有任务生效，并在每个任务创建时以只读 bind mount 覆盖镜像内目录：
 
 ```json
 {

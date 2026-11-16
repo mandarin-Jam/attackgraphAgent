@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -394,6 +394,42 @@ describe("SVC-3 Agent runtime wiring", () => {
       ),
     ).toBe(false);
     expect(docker.container.execCalls[0]?.WorkingDir).toBe("/workspace");
+  });
+
+  it("mounts the working-directory catalog override read-only", async () => {
+    const docker = new FakeWorkspaceDocker();
+    const toolsFile = join(root, "tools.json");
+    await writeFile(
+      toolsFile,
+      JSON.stringify({ version: 1, tools: [{ name: "nmap", description: "端口扫描" }] }),
+    );
+    const executor = new AgentTaskExecutor({
+      docker,
+      toolsFile,
+      runnerFactory: () => ({
+        run: async () => ({ output: "done", turns: 1, usage: { inputTokens: 1, outputTokens: 1 } }),
+      }),
+    });
+    service = new TaskService({ runsRoot: root, executor });
+    await service.init();
+    const task = await service.createTask({
+      version: 1,
+      task: {
+        name: "runtime.catalog",
+        targets: ["https://example.com"],
+        mode: "single",
+        model: "fake/model",
+        sandbox: { image: "fake-sandbox:latest" },
+      },
+    });
+
+    await service.resumeTask(task.id);
+    await waitFor(() => service?.getTask(task.id).status === "completed");
+
+    const workspace = join(task.runDir, "workspace");
+    expect(docker.createCalls[0]?.HostConfig).toMatchObject({
+      Binds: [`${workspace}:/workspace:rw`, `${toolsFile}:/opt/attackgraph/tools.json:ro`],
+    });
   });
 
   it("records a budget violation as an error outcome", async () => {

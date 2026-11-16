@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ChainSummary, nextUserNodeId, summarizeChains } from "@attackgraph/core";
 import {
@@ -187,6 +187,9 @@ export class TaskService {
   async init(): Promise<TaskRecord[]> {
     if (this.initialized) return this.registry.list();
 
+    // The run root exists as soon as the application starts, so operators can
+    // prepare working-directory inputs before the first task is created.
+    await mkdir(this.runsRoot, { recursive: true });
     await this.registry.recoverAfterRestart();
     const records = this.registry.list();
     await Promise.all(records.map((record) => this.runtimeFor(record)));
@@ -257,6 +260,18 @@ export class TaskService {
     this.publishTaskStatus(record);
     execution?.control.pause();
     return record;
+  }
+
+  /** Start a freshly created task. Only `pending` tasks can be started. */
+  async startTask(id: string): Promise<TaskRecord> {
+    const current = this.getTask(id);
+    if (current.status !== "pending") {
+      throw new AttackgraphError("INVALID_STATE", "task cannot be started", {
+        task: id,
+        status: current.status,
+      });
+    }
+    return this.resumeTask(id);
   }
 
   async resumeTask(id: string): Promise<TaskRecord> {

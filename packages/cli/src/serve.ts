@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   AgentTaskExecutor,
   createModelNoteDiscussantFactory,
@@ -19,6 +19,8 @@ export interface ServeOptions {
   globalConfigPath?: string;
   /** Fixed global database; defaults to the per-user data directory. */
   vulnDbPath?: string;
+  /** Working-directory tool catalog override; defaults to `.attackgraph/tools.json`. */
+  toolsFile?: string;
   cwd?: string;
   /** Test seam; defaults to the real Agent runtime. */
   executor?: TaskExecutor | null;
@@ -30,6 +32,7 @@ export interface RunningServe {
   url: string;
   runsDir: string;
   vulnDbPath: string;
+  toolsFile: string;
   close: () => Promise<void>;
 }
 
@@ -37,15 +40,21 @@ export function resolveRunsDir(cwd: string, requested?: string): string {
   return resolve(cwd, requested ?? process.env.ATTACKGRAPH_RUNS_DIR ?? "runs");
 }
 
+/** Working-directory tool catalog shared by every task created by this server. */
+export function resolveToolsFile(cwd: string, requested?: string): string {
+  return resolve(cwd, requested ?? join(".attackgraph", "tools.json"));
+}
+
 /** Start the local control plane and verify it answers `/api/health`. */
 export async function startServe(options: ServeOptions): Promise<RunningServe> {
   const globalConfigPath = options.globalConfigPath ?? defaultGlobalConfigPath();
   const global = await loadGlobalConfig(globalConfigPath);
+  const toolsFile = options.toolsFile ?? resolveToolsFile(options.cwd ?? process.cwd());
 
   const executor =
     options.executor === null
       ? undefined
-      : (options.executor ?? new AgentTaskExecutor({ limits: global.limits }));
+      : (options.executor ?? new AgentTaskExecutor({ limits: global.limits, toolsFile }));
   const vulnDbPath = options.vulnDbPath ?? defaultVulnDbPath();
   const vulnIndex = new VulnIndex({ dbPath: vulnDbPath });
   const service = new TaskService({
@@ -93,6 +102,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
     url: http.url,
     runsDir: options.runsDir,
     vulnDbPath,
+    toolsFile,
     close: async () => {
       await service.stop();
       const closed = http.close();
@@ -146,6 +156,7 @@ export interface RunServeOptions {
   runsDir: string;
   globalConfigPath?: string;
   vulnDbPath?: string;
+  toolsFile?: string;
   cwd?: string;
 }
 
@@ -167,6 +178,7 @@ export async function runServe(
 
   io.out(`AttackGraph 已就绪: ${running.url}`);
   io.out(`任务目录: ${running.runsDir}`);
+  io.out(`工具目录覆盖: ${running.toolsFile}`);
   io.out(`漏洞库: ${running.vulnDbPath}`);
   io.out("按 Ctrl+C 停止服务。");
 
