@@ -37,7 +37,6 @@
     ui/                        # React + React Flow + 任务控制台
     cli/                       # serve / task create
   runs/                        # 运行期产出（gitignore）
-  legacy/python/               # 最终归档旧实现（M9 迁移；当前先留在原位）
 ```
 
 依赖方向（禁止反向/循环）：
@@ -375,7 +374,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | **M6 报告**                 | RPT-2..7, AGT-7..8                  | 全字段漏洞报告 + 总结 + CSV/JSON/SARIF + coverage；Agent 报告工具可用 |
 | **M7 前端**                 | UI-1..8                             | 任务控制台 + 多画布 + 只读交互 + 报告查看                             |
 | **M8 集成/硬化**            | INT-1..7, SVC-5..7, SBX-3..4, SBX-6 | 端到端、安全、性能、重启、浏览器/范围/沙箱测试                        |
-| **M9 收尾**                 | 文档、legacy 归档、发布             | 旧 Python 归档到 `legacy/python`；v1.0 可运行                         |
+| **M9 收尾**                 | 文档、发布                          | v1.0 可运行                                                           |
 
 ## 6. 测试策略
 

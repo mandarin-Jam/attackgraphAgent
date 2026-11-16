@@ -87,7 +87,7 @@ flowchart TB
 
 ## 系统配置
 
-应用没有 UI 配置页，配置全部来自环境变量、文件与 CLI 参数。逐项清单（含源码锚点）见 [`CONFIG_INVENTORY.md`](../CONFIG_INVENTORY.md)。
+应用没有 UI 配置页，配置全部来自环境变量、文件与 CLI 参数。
 
 ### 配置来源与优先级
 

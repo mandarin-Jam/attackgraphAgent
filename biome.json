@@ -11,8 +11,7 @@
       "!**/.runs",
       "!**/playwright-report",
       "!**/test-results",
-      "!.scratch",
-      "!legacy"
+      "!.scratch"
     ]
   },
   "formatter": {

@@ -4,7 +4,6 @@
 
 - 设计冻结与决策：`DESIGN.md` 附录 F（尤其 F.8）
 - 实现拆分与工作包：`IMPLEMENTATION.md`
-- 旧 Python 行为参照：`legacy/python/`（只读归档，不参与构建）
 
 ## 技术栈
 
