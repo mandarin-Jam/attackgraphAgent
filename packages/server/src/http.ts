@@ -1,9 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { discoverModels } from "@attackgraph/agent";
 import { SeveritySchema } from "@attackgraph/reports";
 import {
   AttackgraphError,
   formatZodError,
   isAttackgraphError,
+  type ModelCatalog,
   TaskConfigFileSchema,
 } from "@attackgraph/shared";
 import { SSE_HEARTBEAT_MS, type SseHub, type SseSink } from "./sse.js";
@@ -25,6 +27,8 @@ export interface HttpServerOptions {
   port?: number;
   /** Built UI directory served from the same origin; `/api` always wins. */
   uiDir?: string;
+  /** Model discovery override; defaults to the configured provider address. */
+  modelCatalog?: () => Promise<ModelCatalog>;
 }
 
 export interface StartedHttpServer {
@@ -169,7 +173,8 @@ async function route(
   res: ServerResponse,
   service: TaskService,
   hub: SseHub,
-  uiDir?: string,
+  uiDir: string | undefined,
+  modelCatalog: () => Promise<ModelCatalog>,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   const method = req.method ?? "GET";
@@ -188,6 +193,11 @@ async function route(
 
   if (method === "GET" && parts.length === 2 && parts[0] === "api" && parts[1] === "health") {
     sendJson(res, 200, { status: "ok" });
+    return;
+  }
+
+  if (method === "GET" && parts.length === 2 && parts[0] === "api" && parts[1] === "models") {
+    sendJson(res, 200, await modelCatalog());
     return;
   }
 
@@ -443,9 +453,10 @@ export function createHttpServer(
   service: TaskService,
   hub: SseHub = service.hub,
   uiDir?: string,
+  modelCatalog: () => Promise<ModelCatalog> = discoverModels,
 ): Server {
   return createServer((req, res) => {
-    void route(req, res, service, hub, uiDir).catch((error: unknown) => {
+    void route(req, res, service, hub, uiDir, modelCatalog).catch((error: unknown) => {
       if (res.writableEnded || res.destroyed) return;
       if (res.headersSent) {
         res.end();
@@ -461,7 +472,12 @@ export async function startHttpServer(
   options: HttpServerOptions = {},
 ): Promise<StartedHttpServer> {
   const uiDir = options.uiDir === undefined ? undefined : await assertUiDir(options.uiDir);
-  const server = createHttpServer(service, service.hub, uiDir);
+  const server = createHttpServer(
+    service,
+    service.hub,
+    uiDir,
+    options.modelCatalog ?? discoverModels,
+  );
   const host = options.host ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
 

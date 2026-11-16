@@ -1,4 +1,4 @@
-import type { TaskConfigFile, TaskRecord } from "@attackgraph/shared";
+import type { ModelCatalog, TaskConfigFile, TaskRecord } from "@attackgraph/shared";
 import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { IndexedVulnerability, VulnListResult, VulnStats } from "../api/client.js";
 import { PocDocumentModal } from "../components/PocDocumentModal.js";
@@ -9,6 +9,8 @@ import { TaskConsole, type TaskConsoleApi } from "./TaskConsole.js";
 
 export interface HomePageApi extends TaskConsoleApi {
   createTask(config: TaskConfigFile): Promise<TaskRecord>;
+  /** Models available from the backend's configured provider address. */
+  listModels(): Promise<ModelCatalog>;
   listVulnerabilities(query?: {
     q?: string;
     severity?: string;
@@ -136,6 +138,9 @@ export function HomePage({
   const [vulnError, setVulnError] = useState<string | null>(null);
   const [view, setView] = useState<HomeView>(initialView);
   const [createOpen, setCreateOpen] = useState(false);
+  const [modelCatalog, setModelCatalog] = useState<ModelCatalog>({ models: [], errors: [] });
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
   const [pocEntry, setPocEntry] = useState<IndexedVulnerability | null>(null);
   const createTriggerRef = useRef<HTMLButtonElement>(null);
   const pocTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -150,6 +155,41 @@ export function HomePage({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [createOpen]);
+
+  // The model list comes from the backend, which asks the configured provider
+  // address. Keep the current selection when it is still offered.
+  useEffect(() => {
+    if (!createOpen) return;
+    let cancelled = false;
+    setModelsLoading(true);
+    setModelError(null);
+    client
+      .listModels()
+      .then((catalog) => {
+        if (cancelled) return;
+        setModelCatalog(catalog);
+        setForm((current) => {
+          const values = catalog.models.map((entry) => entry.value);
+          if (values.includes(current.model)) return current;
+          return { ...current, model: values[0] ?? "" };
+        });
+        if (catalog.models.length === 0) {
+          const reasons = catalog.errors.map((entry) => entry.message).join("；");
+          setModelError(reasons.length === 0 ? "没有可用模型" : reasons);
+        }
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return;
+        setModelCatalog({ models: [], errors: [] });
+        setModelError(`无法获取模型列表：${messageOf(reason)}`);
+      })
+      .finally(() => {
+        if (!cancelled) setModelsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, createOpen]);
 
   const closeCreate = (): void => {
     setCreateOpen(false);
@@ -385,16 +425,25 @@ export function HomePage({
                   </label>
                   <label className="field">
                     <span>模型</span>
-                    <input
+                    <select
                       name="task-model"
                       value={form.model}
                       required
-                      autoComplete="off"
-                      placeholder="provider/model"
-                      spellCheck={false}
+                      disabled={modelsLoading || modelCatalog.models.length === 0}
                       onChange={(event) => setForm({ ...form, model: event.target.value })}
-                    />
+                    >
+                      {modelsLoading && <option value="">加载中…</option>}
+                      {!modelsLoading && modelCatalog.models.length === 0 && (
+                        <option value="">无可用模型</option>
+                      )}
+                      {modelCatalog.models.map((entry) => (
+                        <option key={entry.value} value={entry.value}>
+                          {entry.value}
+                        </option>
+                      ))}
+                    </select>
                   </label>
+                  {modelError !== null && <p className="section-hint field-wide">{modelError}</p>}
                   <label className="field field-wide">
                     <span>任务说明（可选）</span>
                     <textarea

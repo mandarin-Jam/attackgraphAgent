@@ -1,6 +1,13 @@
 import { AttackgraphError } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
-import { createModelProvider, parseModelRef, resolveModel } from "./model.js";
+import {
+  createModelProvider,
+  discoverModels,
+  inferModelProvider,
+  modelProviderTargets,
+  parseModelRef,
+  resolveModel,
+} from "./model.js";
 
 describe("parseModelRef", () => {
   it("splits provider/model at the first slash", () => {
@@ -78,5 +85,93 @@ describe("createModelProvider", () => {
     expect(model).toBeDefined();
     expect(bundle.modelName).toBe("gpt-5");
     expect(bundle.provider).toBeDefined();
+  });
+});
+
+describe("inferModelProvider", () => {
+  it("recognizes DeepSeek and OpenAI by hostname", () => {
+    expect(inferModelProvider("https://api.deepseek.com/v1")).toBe("deepseek");
+    expect(inferModelProvider("https://api.openai.com/v1")).toBe("openai");
+  });
+
+  it("treats other addresses as OpenAI-compatible", () => {
+    expect(inferModelProvider("http://127.0.0.1:11434/v1")).toBe("openai-compatible");
+    expect(inferModelProvider("https://gateway.example.com/v1")).toBe("openai-compatible");
+    expect(inferModelProvider("not a url")).toBe("openai-compatible");
+  });
+});
+
+describe("modelProviderTargets", () => {
+  it("uses the configured address to pick a single provider", () => {
+    expect(
+      modelProviderTargets({
+        ATTACKGRAPH_MODEL_BASE_URL: "https://api.deepseek.com/v1",
+        DEEPSEEK_API_KEY: "deepseek-key",
+        OPENAI_API_KEY: "openai-key",
+      }),
+    ).toEqual([
+      { provider: "deepseek", baseUrl: "https://api.deepseek.com/v1", apiKey: "deepseek-key" },
+    ]);
+  });
+
+  it("lists every provider with a key when no address is set", () => {
+    expect(
+      modelProviderTargets({ DEEPSEEK_API_KEY: "deepseek-key", OPENAI_API_KEY: "openai-key" }),
+    ).toEqual([
+      { provider: "openai", baseUrl: "https://api.openai.com/v1", apiKey: "openai-key" },
+      { provider: "deepseek", baseUrl: "https://api.deepseek.com/v1", apiKey: "deepseek-key" },
+    ]);
+  });
+});
+
+describe("discoverModels", () => {
+  it("reads model ids from the provider address", async () => {
+    const requested: string[] = [];
+    const catalog = await discoverModels({
+      env: { ATTACKGRAPH_MODEL_BASE_URL: "https://api.deepseek.com/v1", DEEPSEEK_API_KEY: "key" },
+      fetch: (async (input: string | URL | Request) => {
+        requested.push(String(input));
+        return new Response(
+          JSON.stringify({ data: [{ id: "deepseek-chat" }, { id: "deepseek-reasoner" }] }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+
+    expect(requested).toEqual(["https://api.deepseek.com/v1/models"]);
+    expect(catalog.errors).toEqual([]);
+    expect(catalog.models).toEqual([
+      { value: "deepseek/deepseek-chat", provider: "deepseek", model: "deepseek-chat" },
+      { value: "deepseek/deepseek-reasoner", provider: "deepseek", model: "deepseek-reasoner" },
+    ]);
+  });
+
+  it("does not require a key for a local OpenAI-compatible endpoint", async () => {
+    let authorization: string | undefined = "unset";
+    const catalog = await discoverModels({
+      env: { ATTACKGRAPH_MODEL_BASE_URL: "http://127.0.0.1:11434/v1" },
+      fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
+        authorization = new Headers(init?.headers).get("authorization") ?? undefined;
+        return new Response(JSON.stringify({ data: [{ id: "qwen3" }] }), { status: 200 });
+      }) as typeof fetch,
+    });
+
+    expect(authorization).toBeUndefined();
+    expect(catalog.models).toEqual([
+      { value: "openai-compatible/qwen3", provider: "openai-compatible", model: "qwen3" },
+    ]);
+  });
+
+  it("reports missing keys and unreachable addresses without throwing", async () => {
+    const missing = await discoverModels({ env: {} });
+    expect(missing.models).toEqual([]);
+    expect(missing.errors[0]?.message).toMatch(/未配置/);
+
+    const failed = await discoverModels({
+      env: { OPENAI_API_KEY: "key" },
+      fetch: (async () => new Response("nope", { status: 500 })) as typeof fetch,
+    });
+    expect(failed.models).toEqual([]);
+    expect(failed.errors[0]).toMatchObject({ provider: "openai", message: "HTTP 500" });
   });
 });

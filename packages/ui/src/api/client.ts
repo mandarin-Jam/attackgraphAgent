@@ -4,6 +4,7 @@ import type { Vulnerability } from "@attackgraph/reports";
 import type {
   GraphNode,
   GraphProjection,
+  ModelCatalog,
   NoteDiscussionReplyResult,
   NoteDiscussionStartResult,
   TaskConfigFile,
@@ -164,6 +165,10 @@ export class AttackgraphApiClient {
 
   health(): Promise<{ status: string }> {
     return this.request("/api/health");
+  }
+
+  listModels(): Promise<ModelCatalog> {
+    return this.request("/api/models");
   }
 
   listTasks(): Promise<TaskRecord[]> {

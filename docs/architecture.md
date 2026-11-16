@@ -122,18 +122,18 @@ flowchart TB
 
 ### 环境变量
 
-| 变量                                             | 默认值 / 行为                                              |
-| ------------------------------------------------ | ---------------------------------------------------------- |
-| `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`            | 模型密钥；按 `task.model` 的 provider 选择，至少配置一个   |
-| `ATTACKGRAPH_MODEL_BASE_URL` / `OPENAI_BASE_URL` | 模型网关地址；DeepSeek 默认 `https://api.deepseek.com/v1`  |
-| `ATTACKGRAPH_TOOLSET_IMAGE`                      | 默认沙箱镜像；显式设为空字符串表示不使用沙箱（无动作工具） |
-| `ATTACKGRAPH_CONFIG_DIR`                         | 配置目录，默认 `~/.config/attackgraph`                     |
-| `ATTACKGRAPH_RUNS_DIR`                           | 任务快照根目录，默认 `./runs`                              |
-| `ATTACKGRAPH_DB_PATH`                            | 全局漏洞索引 SQLite 路径                                   |
-| `ATTACKGRAPH_UI_DIR` / `ATTACKGRAPH_SKILLS_DIR`  | 覆盖前端静态资源 / 技能包目录                              |
-| `ATTACKGRAPH_BUNDLED_SKILLS_DIR`                 | 首次启动复制技能的来源目录（发布包内使用）                 |
-| `ATTACKGRAPH_SERVER_URL`                         | `task create` 提交目标，默认 `http://127.0.0.1:8787`       |
-| `ATTACKGRAPH_API_URL`                            | 仅开发：Vite 代理目标，默认 `http://127.0.0.1:8787`        |
+| 变量                                             | 默认值 / 行为                                                                                      |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `DEEPSEEK_API_KEY` / `OPENAI_API_KEY`            | 模型密钥；按 `task.model` 的 provider 选择，至少配置一个                                           |
+| `ATTACKGRAPH_MODEL_BASE_URL` / `OPENAI_BASE_URL` | 模型网关地址；DeepSeek 默认 `https://api.deepseek.com/v1`。工作台按该地址的 `/models` 列出可选模型 |
+| `ATTACKGRAPH_TOOLSET_IMAGE`                      | 默认沙箱镜像；显式设为空字符串表示不使用沙箱（无动作工具）                                         |
+| `ATTACKGRAPH_CONFIG_DIR`                         | 配置目录，默认 `~/.config/attackgraph`                                                             |
+| `ATTACKGRAPH_RUNS_DIR`                           | 任务快照根目录，默认 `./runs`                                                                      |
+| `ATTACKGRAPH_DB_PATH`                            | 全局漏洞索引 SQLite 路径                                                                           |
+| `ATTACKGRAPH_UI_DIR` / `ATTACKGRAPH_SKILLS_DIR`  | 覆盖前端静态资源 / 技能包目录                                                                      |
+| `ATTACKGRAPH_BUNDLED_SKILLS_DIR`                 | 首次启动复制技能的来源目录（发布包内使用）                                                         |
+| `ATTACKGRAPH_SERVER_URL`                         | `task create` 提交目标，默认 `http://127.0.0.1:8787`                                               |
+| `ATTACKGRAPH_API_URL`                            | 仅开发：Vite 代理目标，默认 `http://127.0.0.1:8787`                                                |
 
 ### CLI 参数
 

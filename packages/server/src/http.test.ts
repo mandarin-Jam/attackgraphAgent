@@ -61,7 +61,13 @@ beforeEach(async () => {
     now: () => new Date("2026-11-14T00:00:00.000Z"),
     idFactory: () => `task-${++id}`,
   });
-  started = await startHttpServer(service, { port: 0 });
+  started = await startHttpServer(service, {
+    port: 0,
+    modelCatalog: async () => ({
+      models: [{ value: "deepseek/deepseek-chat", provider: "deepseek", model: "deepseek-chat" }],
+      errors: [],
+    }),
+  });
 });
 
 afterEach(async () => {
@@ -74,6 +80,16 @@ describe("HTTP task API", () => {
     await expect(call("/api/health")).resolves.toMatchObject({
       status: 200,
       body: { status: "ok" },
+    });
+  });
+
+  it("lists models discovered from the provider address", async () => {
+    await expect(call("/api/models")).resolves.toMatchObject({
+      status: 200,
+      body: {
+        models: [{ value: "deepseek/deepseek-chat", provider: "deepseek", model: "deepseek-chat" }],
+        errors: [],
+      },
     });
   });
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Vulnerability } from "@attackgraph/reports";
-import type { TaskRecord } from "@attackgraph/shared";
+import type { ModelCatalog, TaskRecord } from "@attackgraph/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HomePage, type HomePageApi } from "./HomePage.js";
@@ -57,11 +57,21 @@ function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
 
 interface FakeApi extends HomePageApi {
   createTask: ReturnType<typeof vi.fn>;
+  listModels: ReturnType<typeof vi.fn>;
 }
+
+const DEFAULT_MODEL_CATALOG: ModelCatalog = {
+  models: [
+    { value: "deepseek/deepseek-chat", provider: "deepseek", model: "deepseek-chat" },
+    { value: "deepseek/deepseek-reasoner", provider: "deepseek", model: "deepseek-reasoner" },
+  ],
+  errors: [],
+};
 
 function fakeApi(options: {
   tasks?: TaskRecord[];
   reports?: Record<string, Vulnerability[]>;
+  models?: ModelCatalog;
 }): FakeApi {
   const tasks = options.tasks ?? [task()];
   const entries = tasks.flatMap((record) =>
@@ -78,6 +88,7 @@ function fakeApi(options: {
   );
   return {
     listTasks: vi.fn(async () => tasks),
+    listModels: vi.fn(async () => options.models ?? DEFAULT_MODEL_CATALOG),
     createTask: vi.fn(async (file) => task({ id: "t-new", name: file.task.name })),
     pauseTask: vi.fn(async () => task({ status: "paused" })),
     resumeTask: vi.fn(async () => task({ status: "running" })),
@@ -224,8 +235,9 @@ describe("HomePage", () => {
     fireEvent.change(within(create).getByLabelText("目标"), {
       target: { value: "https://one.example\nhttps://two.example" },
     });
+    await within(create).findByRole("option", { name: "deepseek/deepseek-chat" });
     fireEvent.change(within(create).getByLabelText("模型"), {
-      target: { value: "provider/model" },
+      target: { value: "deepseek/deepseek-chat" },
     });
 
     expect(within(create).queryByLabelText("预算 USD")).toBeNull();
@@ -242,11 +254,28 @@ describe("HomePage", () => {
         name: "新评估",
         targets: ["https://one.example", "https://two.example"],
         mode: "single",
-        model: "provider/model",
+        model: "deepseek/deepseek-chat",
       },
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByText(/任务「新评估」已创建/)).toBeTruthy();
+  });
+
+  it("explains why no models are selectable", async () => {
+    const api = fakeApi({
+      tasks: [],
+      models: {
+        models: [],
+        errors: [{ provider: "unknown", message: "未配置模型 API Key 或 Base URL" }],
+      },
+    });
+    render(<HomePage client={api} onSelectTask={() => undefined} taskPollIntervalMs={1_000_000} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "新建任务" }));
+    const create = await screen.findByRole("dialog", { name: "新建任务" });
+
+    expect(await within(create).findByText("未配置模型 API Key 或 Base URL")).toBeTruthy();
+    expect((within(create).getByLabelText("模型") as HTMLSelectElement).disabled).toBe(true);
   });
 
   it("closes the create dialog without submitting", async () => {
