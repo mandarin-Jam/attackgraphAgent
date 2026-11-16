@@ -49,54 +49,8 @@ async function writeTool(scriptBody: string): Promise<string> {
   return path;
 }
 
-async function writeConfig(tools: unknown[], mcpServers: unknown[] = []): Promise<void> {
-  await writeFile(config, JSON.stringify({ version: 1, tools, mcpServers }), "utf8");
-}
-
-async function writeMcpServer(): Promise<string> {
-  const path = join(root, "fixture-mcp.mjs");
-  await writeFile(
-    path,
-    `import { createInterface } from "node:readline";
-const tools = [
-  {
-    name: "scan/target",
-    description: "scan a target",
-    inputSchema: { type: "object", properties: { target: { type: "string" } }, required: ["target"] },
-  },
-  { name: "ping", inputSchema: { type: "object", properties: {} } },
-  { name: "fail", description: "always fails", inputSchema: { type: "object", properties: {} } },
-];
-const rl = createInterface({ input: process.stdin });
-rl.on("line", (line) => {
-  let message;
-  try {
-    message = JSON.parse(line);
-  } catch {
-    return;
-  }
-  if (message === null || typeof message !== "object" || message.id === undefined) return;
-  let reply;
-  if (message.method === "initialize") {
-    reply = { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } };
-  } else if (message.method === "tools/list") {
-    reply = { tools };
-  } else if (message.method === "tools/call") {
-    if (message.params.name === "fail") {
-      reply = { content: [{ type: "text", text: "boom" }], isError: true };
-    } else {
-      reply = { content: [{ type: "text", text: JSON.stringify(message.params.arguments) }], structuredContent: { ok: true } };
-    }
-  } else {
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "method not found" } }) + "\\n");
-    return;
-  }
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: reply }) + "\\n");
-});
-`,
-    "utf8",
-  );
-  return path;
+async function writeConfig(tools: unknown[]): Promise<void> {
+  await writeFile(config, JSON.stringify({ version: 1, tools }), "utf8");
 }
 
 describe("container tool broker", () => {
@@ -104,93 +58,34 @@ describe("container tool broker", () => {
     const result = await run(["manifest"]);
     expect(result.code).toBe(0);
     const manifest = JSON.parse(result.stdout) as Record<string, unknown>;
-    expect(manifest).toMatchObject({
-      protocol: 1,
-      tools: [],
-      mcpServers: [],
-    });
+    expect(manifest).toMatchObject({ protocol: 1, tools: [] });
+    expect(manifest.mcpServers).toBeUndefined();
+    expect(manifest.mcpTools).toBeUndefined();
     expect(typeof manifest.node).toBe("string");
   });
 
-  it("returns image-declared tools and namespaced MCP tools", async () => {
-    const mcp = await writeMcpServer();
-    await writeConfig(
-      [
-        {
-          name: "image_echo",
-          description: "echo",
-          command: ["node", "/opt/tools/echo.mjs"],
-          inputSchema: { type: "object", properties: { text: { type: "string" } } },
-        },
-      ],
-      [{ name: "recon", command: [process.execPath, mcp] }],
-    );
+  it("returns image-declared tools", async () => {
+    await writeConfig([
+      {
+        name: "image_echo",
+        description: "echo",
+        command: ["node", "/opt/tools/echo.mjs"],
+        inputSchema: { type: "object", properties: { text: { type: "string" } } },
+      },
+    ]);
     const result = await run(["manifest"]);
     expect(result.code).toBe(0);
     const manifest = JSON.parse(result.stdout) as {
       tools: Array<{ name: string; timeoutMs?: number }>;
-      mcpServers: Array<{ name: string }>;
-      mcpTools: Array<{ name: string; server: string; tool: string }>;
     };
     expect(manifest.tools.map((tool) => tool.name)).toEqual(["image_echo"]);
-    expect(manifest.mcpServers.map((server) => server.name)).toEqual(["recon"]);
-    expect(manifest.mcpTools.map((tool) => tool.name)).toEqual([
-      "recon__scan_target",
-      "recon__ping",
-      "recon__fail",
-    ]);
-    expect(manifest.mcpTools[0]).toMatchObject({ server: "recon", tool: "scan/target" });
   });
 
-  it("forwards tools/call to the container-local MCP server", async () => {
-    const mcp = await writeMcpServer();
-    await writeConfig([], [{ name: "recon", command: [process.execPath, mcp] }]);
-    const request = join(root, "request.json");
-    const response = join(root, "response.json");
-    await writeFile(
-      request,
-      JSON.stringify({
-        action: "mcp_call",
-        server: "recon",
-        tool: "scan/target",
-        input: { target: "example.com" },
-      }),
-    );
-
-    const result = await run(["mcp-call", "recon", "scan/target", request, response]);
-    expect(result.code).toBe(0);
-    expect(JSON.parse(await readFile(response, "utf8"))).toEqual({
-      content: [{ type: "text", text: JSON.stringify({ target: "example.com" }) }],
-      structuredContent: { ok: true },
-    });
-  });
-
-  it("surfaces MCP tool errors as a JSON error response", async () => {
-    const mcp = await writeMcpServer();
-    await writeConfig([], [{ name: "recon", command: [process.execPath, mcp] }]);
-    const request = join(root, "request.json");
-    const response = join(root, "response.json");
-    await writeFile(
-      request,
-      JSON.stringify({ action: "mcp_call", server: "recon", tool: "fail", input: {} }),
-    );
-
-    const result = await run(["mcp-call", "recon", "fail", request, response]);
-    expect(result.code).toBe(1);
-    expect(JSON.parse(await readFile(response, "utf8"))).toMatchObject({
-      error: expect.stringContaining("boom"),
-    });
-  });
-
-  it("fails manifest discovery when an MCP server cannot start", async () => {
-    await writeConfig(
-      [],
-      [{ name: "broken", command: [process.execPath, join(root, "missing-mcp.mjs")] }],
-    );
+  it("rejects manifests that still declare mcpServers", async () => {
+    await writeFile(config, JSON.stringify({ version: 1, tools: [], mcpServers: [] }), "utf8");
     const result = await run(["manifest"]);
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain("broken");
-    expect(result.stderr).toContain("tool listing failed");
+    expect(result.stderr).toContain("mcpServers");
   });
 
   it("executes a declared tool with the JSON request/response contract", async () => {
@@ -290,29 +185,6 @@ writeFileSync(process.argv[3], JSON.stringify({ echo: request.input }), "utf8");
     const result = await run([request, response]);
     expect(result.code).toBe(0);
     expect(JSON.parse(await readFile(response, "utf8"))).toEqual({ echo: { text: "hi" } });
-  });
-
-  it("dispatches an MCP call from a host request file", async () => {
-    const mcp = await writeMcpServer();
-    await writeConfig([], [{ name: "recon", command: [process.execPath, mcp] }]);
-    const request = join(root, "request.json");
-    const response = join(root, "response.json");
-    await writeFile(
-      request,
-      JSON.stringify({
-        action: "mcp_call",
-        server: "recon",
-        tool: "scan/target",
-        input: { target: "example.com" },
-      }),
-    );
-
-    const result = await run([request, response]);
-    expect(result.code).toBe(0);
-    expect(JSON.parse(await readFile(response, "utf8"))).toEqual({
-      content: [{ type: "text", text: JSON.stringify({ target: "example.com" }) }],
-      structuredContent: { ok: true },
-    });
   });
 
   it("accepts the toolset image manifest shipped in the repository", async () => {

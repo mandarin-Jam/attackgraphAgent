@@ -223,6 +223,5 @@
       },
       "timeoutMs": 40000
     }
-  ],
-  "mcpServers": []
+  ]
 }

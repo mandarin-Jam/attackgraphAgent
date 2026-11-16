@@ -39,13 +39,12 @@ flowchart TB
     end
   end
 
-  IMG["工具集镜像<br/>node + broker/agtools + 镜像内 tools.json<br/>内置 stdio MCP 服务器"]
+  IMG["工具集镜像<br/>node + broker/agtools + 镜像内 tools.json"]
 
   subgraph BOX["Docker 沙箱容器（每任务，固定 /workspace）"]
     direction TB
     TOOLS["动作工具执行面（Docker exec）<br/>run_command / read_file / write_file<br/>exec_command / read_output / write_stdin / stop_process"]
     BROKER["Tool Broker<br/>启动时读取 manifest<br/>typed JSON 调用"]
-    MCP["MCP 服务器（镜像自带）<br/>stdio JSON-RPC<br/>tools/list · tools/call"]
     WORK["/workspace<br/>WORKDIR 固定"]
     LIMITS["每任务独立 bridge 网络<br/>容器直接出网<br/>并发配额"]
   end
@@ -56,11 +55,9 @@ flowchart TB
   AGENT --> CONTROL
   AGENT --> SESSION
   SESSION -->|"Docker exec"| TOOLS
-  SESSION -->|"Docker exec：manifest / tool call / mcp-call"| BROKER
+  SESSION -->|"Docker exec：manifest / tool call"| BROKER
   BROKER -->|"执行声明的工具命令"| TOOLS
-  BROKER -->|"stdio JSON-RPC"| MCP
   TOOLS -->|"curl / nmap / nc 等，直接 HTTP(S) / TCP"| TARGET["目标"]
-  MCP -.->|"容器直接出网（如有出网）"| TARGET
   API --> STATE
   API --> REPORTS
 
@@ -75,7 +72,7 @@ flowchart TB
 
 当前安全边界：模型密钥只留在宿主；图的证据、事件与报告不入容器。动作工具由宿主编排、在容器内执行；每个任务使用独立的非 internal Docker bridge 网络，网络动作由容器内的 `run_command`（curl / nmap / nc 等镜像工具）或 broker typed 工具直接连接目标，经 Docker NAT 出网。目标范围只保留为任务元数据与提示词语义，不再做运行期强制。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `node`、tool broker 挂载与 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区或网络。
 
-Tool Broker 与 MCP 的配置属于信任边界：`tools.json` 只能来自镜像（`/opt/attackgraph/tools.json`）或操作者在 `runs/<task-id>/.attackgraph/tools.json` 放置的覆盖文件，后者以只读 bind mount 挂载；Agent 既不在配置的读写路径内，也无法通过 `write_file` 修改只读挂载。容器返回的 manifest 仍会在宿主侧严格校验，工具名冲突、引用未声明服务器或初始化失败都会让任务启动失败。
+Tool Broker 的配置属于信任边界：`tools.json` 只能来自镜像（`/opt/attackgraph/tools.json`）或操作者在 `runs/<task-id>/.attackgraph/tools.json` 放置的覆盖文件，后者以只读 bind mount 挂载；Agent 既不在配置的读写路径内，也无法通过 `write_file` 修改只读挂载。容器返回的 manifest 仍会在宿主侧严格校验，工具名冲突或 manifest 非法都会让任务启动失败。容器内不再提供 MCP 桥接：工具随任务容器起停，没有跨调用状态；mcpServers 字段会被直接拒绝。
 
 ## 包结构
 
@@ -157,31 +154,11 @@ cp .env.example .env
       },
       "timeoutMs": 120000
     }
-  ],
-  "mcpServers": []
-}
-```
-
-工具脚本按 `command + [requestPath, responsePath]` 执行，读取请求 JSON 的 `input` 字段并写入响应 JSON。宿主只读写 JSON 文件，不做 shell 参数拼接；工具名不得与内置工具重名。任务启动时会读取 manifest，任何 manifest/传输失败都会直接让任务启动失败，不会降级。
-
-`mcpServers` 声明运行在容器内的 stdio MCP 服务器；任务启动时 broker 会初始化每个服务器并调用 `tools/list`，把工具以 `<server>__<tool>` 命名空间暴露给模型，调用时转发 `tools/call`。MCP 工具名会规范化为小写字母/数字/下划线，冲突或初始化失败同样使任务启动失败：
-
-```json
-{
-  "version": 1,
-  "tools": [],
-  "mcpServers": [
-    {
-      "name": "recon",
-      "command": ["node", "/opt/attackgraph/mcp/recon.mjs"],
-      "env": { "RECON_MODE": "safe" },
-      "timeoutMs": 120000
-    }
   ]
 }
 ```
 
-MCP 服务器必须随镜像提供，broker 不会在运行期下载依赖；其网络出口与其他容器内进程一致，直接从容器出网。
+工具脚本按 `command + [requestPath, responsePath]` 执行，读取请求 JSON 的 `input` 字段并写入响应 JSON。宿主只读写 JSON 文件，不做 shell 参数拼接；工具名不得与内置工具重名。任务启动时会读取 manifest，任何 manifest/传输失败都会直接让任务启动失败，不会降级。需要额外能力时应新增 typed 工具，而不是引入容器内 MCP：容器随任务起停，跨调用状态无法保留。
 
 ### 工具集镜像
 
