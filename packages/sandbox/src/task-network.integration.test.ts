@@ -5,9 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDockerPort } from "./docker.js";
-import { HTTP_CLIENT_SCRIPT } from "./http-client-script.js";
 import { SANDBOX_WORKSPACE_DIR, SandboxManager } from "./manager.js";
-import { NET_CLIENT_SCRIPT } from "./net-client-script.js";
 import { ShellRunner } from "./shell.js";
 import { createTaskNetwork } from "./task-network.js";
 
@@ -23,6 +21,74 @@ const image = process.env.ATTACKGRAPH_DOCKER_HTTP_IMAGE ?? "node:22-alpine";
 const docker = createDockerPort();
 const HOST_ALIAS = "host.docker.internal";
 
+const HTTP_SCRIPT = `import { readFileSync, writeFileSync } from "node:fs";
+const request = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const response = await fetch(request.url, {
+  method: request.method,
+  headers: request.headers,
+});
+const body = Buffer.from(await response.arrayBuffer());
+writeFileSync(
+  process.argv[3],
+  JSON.stringify({
+    status: response.status,
+    body: body.subarray(0, request.maxBytes).toString("base64"),
+  }),
+);
+`;
+
+const TCP_SCRIPT = `import { readFileSync, writeFileSync } from "node:fs";
+import net from "node:net";
+
+const spec = JSON.parse(readFileSync(process.argv[2], "utf8"));
+
+function connect(host, port, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host, port });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }));
+    }, timeoutMs);
+    socket.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    socket.once("connect", () => {
+      clearTimeout(timer);
+      resolve(socket);
+    });
+  });
+}
+
+function statusFor(error) {
+  return error && error.code === "ECONNREFUSED" ? "closed" : "filtered";
+}
+
+if (spec.action === "scan") {
+  try {
+    const socket = await connect(spec.host, spec.port, spec.timeoutMs);
+    socket.destroy();
+    writeFileSync(process.argv[3], JSON.stringify({ status: "open" }));
+  } catch (error) {
+    writeFileSync(process.argv[3], JSON.stringify({ status: statusFor(error) }));
+  }
+} else {
+  try {
+    const socket = await connect(spec.host, spec.port, spec.timeoutMs);
+    let body = "";
+    socket.on("data", (chunk) => {
+      body += chunk.toString("utf8");
+    });
+    socket.write(spec.payload);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    socket.destroy();
+    writeFileSync(process.argv[3], JSON.stringify({ connected: true, body }));
+  } catch (error) {
+    writeFileSync(process.argv[3], JSON.stringify({ connected: false, status: statusFor(error) }));
+  }
+}
+`;
+
 async function listen(server: Server): Promise<number> {
   await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve));
   const address = server.address();
@@ -37,15 +103,22 @@ async function listenNet(server: NetServer): Promise<number> {
   return address.port;
 }
 
+async function prepareTools(): Promise<{ dir: string; http: string; tcp: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "attackgraph-task-tools-"));
+  await chmod(dir, 0o755);
+  const http = join(dir, "http.mjs");
+  const tcp = join(dir, "tcp.mjs");
+  await writeFile(http, HTTP_SCRIPT, { encoding: "utf8", mode: 0o644 });
+  await writeFile(tcp, TCP_SCRIPT, { encoding: "utf8", mode: 0o644 });
+  return { dir, http, tcp };
+}
+
 describe.skipIf(!enabled)("per-task network integration", () => {
   it("connects to a host target directly from the container", async () => {
     const taskId = `sbx-task-net-${Date.now()}`;
     const workspace = await mkdtemp(join(tmpdir(), "attackgraph-task-workspace-"));
-    const tools = await mkdtemp(join(tmpdir(), "attackgraph-task-tools-"));
+    const tools = await prepareTools();
     await chmod(workspace, 0o777);
-    await chmod(tools, 0o755);
-    const helper = join(tools, "http-client.mjs");
-    await writeFile(helper, HTTP_CLIENT_SCRIPT, { encoding: "utf8", mode: 0o644 });
 
     const target = createServer((request, response) => {
       response.writeHead(200, { "content-type": "text/plain" });
@@ -78,7 +151,7 @@ describe.skipIf(!enabled)("per-task network integration", () => {
         extraHosts: [`${HOST_ALIAS}:host-gateway`],
         mounts: [
           { source: workspace, target: SANDBOX_WORKSPACE_DIR },
-          { source: helper, target: "/opt/attackgraph-http-client.mjs", readOnly: true },
+          { source: tools.http, target: "/opt/attackgraph/http.mjs", readOnly: true },
         ],
       });
       sandboxId = sandbox.id;
@@ -92,7 +165,6 @@ describe.skipIf(!enabled)("per-task network integration", () => {
           url: `http://${HOST_ALIAS}:${targetPort}/hello`,
           method: "GET",
           headers: { accept: "text/plain" },
-          timeoutMs: 20_000,
           maxBytes: 64 * 1024,
         }),
         { encoding: "utf8", mode: 0o644 },
@@ -101,8 +173,7 @@ describe.skipIf(!enabled)("per-task network integration", () => {
       const runner = new ShellRunner(docker);
       const result = await runner.run({
         containerId: sandbox.id,
-        command:
-          "node /opt/attackgraph-http-client.mjs /workspace/request.json /workspace/response.json",
+        command: "node /opt/attackgraph/http.mjs /workspace/request.json /workspace/response.json",
         workingDir: SANDBOX_WORKSPACE_DIR,
         timeoutMs: 60_000,
       });
@@ -110,31 +181,26 @@ describe.skipIf(!enabled)("per-task network integration", () => {
 
       const payload = JSON.parse(await readFile(responsePath, "utf8")) as {
         status?: number;
-        bodyBase64?: string;
+        body?: string;
         error?: string;
       };
       expect(payload.error).toBeUndefined();
       expect(payload.status).toBe(200);
-      expect(Buffer.from(payload.bodyBase64 ?? "", "base64").toString("utf8")).toBe(
-        "direct:/hello",
-      );
+      expect(Buffer.from(payload.body ?? "", "base64").toString("utf8")).toBe("direct:/hello");
     } finally {
       if (sandboxId !== undefined) await manager.destroy(sandboxId).catch(() => undefined);
       await network?.remove().catch(() => undefined);
       await new Promise<void>((resolve) => target.close(() => resolve()));
       await rm(workspace, { recursive: true, force: true });
-      await rm(tools, { recursive: true, force: true });
+      await rm(tools.dir, { recursive: true, force: true });
     }
   }, 180_000);
 
   it("scans ports and exchanges raw TCP directly", async () => {
     const taskId = `sbx-task-tcp-${Date.now()}`;
     const workspace = await mkdtemp(join(tmpdir(), "attackgraph-task-tcp-workspace-"));
-    const tools = await mkdtemp(join(tmpdir(), "attackgraph-task-tcp-tools-"));
+    const tools = await prepareTools();
     await chmod(workspace, 0o777);
-    await chmod(tools, 0o755);
-    const helper = join(tools, "net-client.mjs");
-    await writeFile(helper, NET_CLIENT_SCRIPT, { encoding: "utf8", mode: 0o644 });
 
     const echo: NetServer = createNetServer((socket) => socket.pipe(socket));
     const echoPort = await listenNet(echo);
@@ -159,7 +225,7 @@ describe.skipIf(!enabled)("per-task network integration", () => {
         extraHosts: [`${HOST_ALIAS}:host-gateway`],
         mounts: [
           { source: workspace, target: SANDBOX_WORKSPACE_DIR },
-          { source: helper, target: "/opt/attackgraph-net-client.mjs", readOnly: true },
+          { source: tools.tcp, target: "/opt/attackgraph/tcp.mjs", readOnly: true },
         ],
       });
       sandboxId = sandbox.id;
@@ -172,7 +238,7 @@ describe.skipIf(!enabled)("per-task network integration", () => {
         await writeFile(requestPath, JSON.stringify(input), { encoding: "utf8", mode: 0o644 });
         const result = await runner.run({
           containerId: sandbox.id,
-          command: `node /opt/attackgraph-net-client.mjs /workspace/${name}-request.json /workspace/${name}-response.json`,
+          command: `node /opt/attackgraph/tcp.mjs /workspace/${name}-request.json /workspace/${name}-response.json`,
           workingDir: SANDBOX_WORKSPACE_DIR,
           timeoutMs: 60_000,
         });
@@ -180,41 +246,38 @@ describe.skipIf(!enabled)("per-task network integration", () => {
         return JSON.parse(await readFile(responsePath, "utf8")) as Record<string, unknown>;
       };
 
-      const scan = await runHelper("scan", {
+      const open = await runHelper("open", {
         action: "scan",
-        target: { host: HOST_ALIAS },
-        ports: [echoPort, 1],
+        host: HOST_ALIAS,
+        port: echoPort,
         timeoutMs: 3_000,
-        concurrency: 2,
       });
-      expect(scan.error).toBeUndefined();
-      expect(scan.results).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ port: echoPort, status: "open" }),
-          expect.objectContaining({ port: 1, status: "closed" }),
-        ]),
-      );
+      expect(open.status).toBe("open");
+
+      const closed = await runHelper("closed", {
+        action: "scan",
+        host: HOST_ALIAS,
+        port: 1,
+        timeoutMs: 3_000,
+      });
+      expect(closed.status).toBe("closed");
 
       const exchange = await runHelper("exchange", {
         action: "exchange",
-        target: { host: HOST_ALIAS, port: echoPort },
-        payloadBase64: Buffer.from("hello-tcp\n").toString("base64"),
-        idleTimeoutMs: 500,
+        host: HOST_ALIAS,
+        port: echoPort,
+        payload: "hello-tcp\n",
         timeoutMs: 5_000,
-        maxBytes: 65_536,
       });
-      expect(exchange.error).toBeUndefined();
       expect(exchange.connected).toBe(true);
-      expect(Buffer.from(String(exchange.responseBase64), "base64").toString("utf8")).toBe(
-        "hello-tcp\n",
-      );
+      expect(exchange.body).toBe("hello-tcp\n");
 
       const refused = await runHelper("refused", {
         action: "exchange",
-        target: { host: HOST_ALIAS, port: 1 },
-        idleTimeoutMs: 500,
+        host: HOST_ALIAS,
+        port: 1,
+        payload: "",
         timeoutMs: 3_000,
-        maxBytes: 1024,
       });
       expect(refused.connected).toBe(false);
       expect(refused.status).toBe("closed");
@@ -223,7 +286,7 @@ describe.skipIf(!enabled)("per-task network integration", () => {
       await network?.remove().catch(() => undefined);
       await new Promise<void>((resolve) => echo.close(() => resolve()));
       await rm(workspace, { recursive: true, force: true });
-      await rm(tools, { recursive: true, force: true });
+      await rm(tools.dir, { recursive: true, force: true });
     }
   }, 180_000);
 });

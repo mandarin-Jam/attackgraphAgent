@@ -7,31 +7,43 @@ import type { TaskConfigFile } from "@attackgraph/shared";
 import { RunContext } from "@openai/agents";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentTaskExecutor } from "./agent-executor.js";
-import { TaskHttpSession } from "./http-session.js";
 import { TaskService } from "./task-service.js";
 
-/** Test-only transport: production HTTP always runs inside the sandbox. */
-async function localTransport(request: {
-  url: string;
+/** Test-only HTTP client with a cookie jar; production requests run in the sandbox. */
+let cookie = "";
+
+async function request(input: {
   method: string;
-  headers: Record<string, string>;
+  url: string;
+  headers?: Record<string, string>;
   body?: string;
-  maxBytes: number;
-}) {
-  const response = await fetch(request.url, {
-    method: request.method,
-    headers: request.headers,
-    ...(request.body === undefined ? {} : { body: request.body }),
-    redirect: "manual",
-  });
-  const buffer = Buffer.from(await response.arrayBuffer());
-  return {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
-    body: buffer.subarray(0, request.maxBytes).toString("utf8"),
-    truncated: buffer.length > request.maxBytes,
-  };
+}): Promise<{ status: number; finalUrl: string; body: string }> {
+  let method = input.method;
+  let url = input.url;
+  let response: Response | undefined;
+  for (let redirects = 0; redirects <= 5; redirects += 1) {
+    const headers: Record<string, string> = { ...(input.headers ?? {}) };
+    if (cookie.length > 0) headers.cookie = cookie;
+    response = await fetch(url, {
+      method,
+      headers,
+      ...(input.body === undefined || method === "GET" || method === "HEAD"
+        ? {}
+        : { body: input.body }),
+      redirect: "manual",
+    });
+    const setCookie = response.headers.get("set-cookie");
+    if (setCookie !== null) cookie = setCookie.split(";")[0] ?? cookie;
+    const location = response.headers.get("location");
+    if (response.status >= 300 && response.status < 400 && location !== null) {
+      url = new URL(location, url).toString();
+      method = "GET";
+      continue;
+    }
+    break;
+  }
+  if (response === undefined) throw new Error("request failed");
+  return { status: response.status, finalUrl: url, body: await response.text() };
 }
 
 /**
@@ -101,6 +113,7 @@ async function invoke(
 }
 
 beforeEach(async () => {
+  cookie = "";
   labUrl = await startLab();
   root = await mkdtemp(join(tmpdir(), "attackgraph-web-ctf-"));
 });
@@ -115,16 +128,11 @@ afterEach(async () => {
 
 describe("Web CTF lab", () => {
   it("chains SQL injection, command injection, and path traversal", async () => {
-    const http = new TaskHttpSession({
-      taskId: "lab",
-      transport: localTransport,
-    });
-
-    const robots = await http.request({ method: "GET", url: `${labUrl}/robots.txt` });
+    const robots = await request({ method: "GET", url: `${labUrl}/robots.txt` });
     expect(robots.body).toContain("/admin");
     expect(robots.body).toContain("/download");
 
-    const login = await http.request({
+    const login = await request({
       method: "POST",
       url: `${labUrl}/login`,
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -134,7 +142,7 @@ describe("Web CTF lab", () => {
     expect(login.finalUrl).toBe(`${labUrl}/admin`);
     expect(login.body).toContain("管理后台");
 
-    const ping = await http.request({
+    const ping = await request({
       method: "POST",
       url: `${labUrl}/admin/ping`,
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -142,7 +150,7 @@ describe("Web CTF lab", () => {
     });
     expect(ping.body).toContain(FLAG);
 
-    const download = await http.request({
+    const download = await request({
       method: "GET",
       url: `${labUrl}/download?name=${encodeURIComponent("../flag.txt")}`,
     });

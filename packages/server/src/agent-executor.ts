@@ -13,17 +13,13 @@ import {
   createBrokerTools,
   createCommunicationTool,
   createCreateAgentTool,
-  createHttpTools,
   createMessageDeliveryFilter,
   createModelProvider,
-  createNetworkTools,
   createProcessTools,
   createShellTools,
   createTaskAgent,
   LoopSubAgentExecutor,
   MultiAgentCoordinator,
-  type NetworkToolPort,
-  type PortScanResult,
   type ProcessStartInput,
   type ProcessToolPort,
   parseModelRef,
@@ -33,7 +29,6 @@ import {
   type SkillCatalog,
   SkillRegistry,
   type SubAgentExecutor,
-  type TcpRequestResult,
 } from "@attackgraph/agent";
 import {
   buildTaskSummary,
@@ -52,8 +47,6 @@ import {
   type DockerPort,
   FileReader,
   FileWriter,
-  HTTP_CLIENT_SCRIPT,
-  NET_CLIENT_SCRIPT,
   type ProcessExecResult,
   type ProcessReadResult,
   type ProcessStopResult,
@@ -78,11 +71,6 @@ import {
   type TaskSpec,
 } from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
-import {
-  type HttpTransportRequest,
-  type HttpTransportResponse,
-  TaskHttpSession,
-} from "./http-session.js";
 import {
   createEventGraphToolStore,
   type TaskExecutionControl,
@@ -117,8 +105,6 @@ export interface AgentTaskExecutorOptions {
   skills?: SkillCatalog;
 }
 
-const HTTP_CLIENT_CONTAINER_PATH = "/opt/attackgraph-http-client.mjs";
-const NET_CLIENT_CONTAINER_PATH = "/opt/attackgraph-net-client.mjs";
 const TASK_SUPPORT_DIR = ".attackgraph";
 
 function taskPromptOptions(
@@ -131,11 +117,9 @@ function taskPromptOptions(
     targets: task.targets,
     ...(description === undefined ? {} : { description }),
     capabilities: {
-      http: shell !== undefined,
       shell: shell !== undefined,
       files: shell !== undefined,
       processes: shell !== undefined,
-      network: shell !== undefined,
     },
   };
 }
@@ -152,7 +136,7 @@ async function loadReportBook(runDir: string): Promise<ReportBook> {
 }
 
 /** Lazily created task sandbox; Docker is contacted only on first command. */
-class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPort {
+class TaskShellSession implements ShellToolPort, ProcessToolPort {
   private readonly manager: SandboxManager;
   private readonly runner: ShellRunner;
   private readonly files: FileReader;
@@ -249,105 +233,8 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
   }
 
   /**
-   * Run one HTTP request inside the sandbox. The helper connects directly from
-   * the container; the host process never opens the target connection.
-   */
-  async httpRequest(input: HttpTransportRequest): Promise<HttpTransportResponse> {
-    const payload = await this.runHelper<{
-      status?: number;
-      statusText?: string;
-      headers?: Array<[string, string]>;
-      bodyBase64?: string;
-      truncated?: boolean;
-    }>({
-      scriptPath: HTTP_CLIENT_CONTAINER_PATH,
-      scriptInput: {
-        url: input.url,
-        method: input.method,
-        headers: input.headers,
-        ...(input.body === undefined
-          ? {}
-          : { bodyBase64: Buffer.from(input.body, "utf8").toString("base64") }),
-        timeoutMs: input.timeoutMs,
-        maxBytes: input.maxBytes,
-      },
-      timeoutMs: Math.min(600_000, input.timeoutMs + 5_000),
-      outputLimitBytes: Math.min(32 * 1024 * 1024, Math.ceil((input.maxBytes * 4) / 3) + 65_536),
-    });
-    const headers = new Headers();
-    for (const [name, value] of payload.headers ?? []) {
-      headers.append(name, value);
-    }
-    return {
-      status: payload.status ?? 0,
-      statusText: payload.statusText ?? "",
-      headers,
-      body: Buffer.from(payload.bodyBase64 ?? "", "base64").toString("utf8"),
-      truncated: payload.truncated === true,
-    };
-  }
-
-  /** Connect-scan ports directly from the sandbox. */
-  async scan(input: {
-    host: string;
-    ports: number[];
-    timeoutMs?: number;
-    concurrency?: number;
-  }): Promise<PortScanResult> {
-    await this.ensure();
-    const timeoutMs = input.timeoutMs ?? 3_000;
-    const concurrency = input.concurrency ?? 32;
-    return this.runHelper<PortScanResult>({
-      scriptPath: NET_CLIENT_CONTAINER_PATH,
-      scriptInput: {
-        action: "scan",
-        target: { host: input.host },
-        ports: input.ports,
-        timeoutMs,
-        concurrency,
-      },
-      timeoutMs: Math.min(
-        600_000,
-        Math.ceil(input.ports.length / concurrency) * timeoutMs + 15_000,
-      ),
-      outputLimitBytes: 4 * 1024 * 1024,
-    });
-  }
-
-  /** Exchange raw bytes with a TCP service directly from the sandbox. */
-  async exchange(input: {
-    host: string;
-    port: number;
-    payloadBase64?: string;
-    idleTimeoutMs?: number;
-    timeoutMs?: number;
-    maxBytes?: number;
-  }): Promise<TcpRequestResult> {
-    await this.ensure();
-    return this.runHelper<TcpRequestResult>({
-      scriptPath: NET_CLIENT_CONTAINER_PATH,
-      scriptInput: {
-        action: "exchange",
-        target: { host: input.host, port: input.port },
-        ...(input.payloadBase64 === undefined ? {} : { payloadBase64: input.payloadBase64 }),
-        idleTimeoutMs: input.idleTimeoutMs ?? 3_000,
-        timeoutMs: input.timeoutMs ?? 5_000,
-        maxBytes: input.maxBytes ?? 65_536,
-      },
-      timeoutMs: Math.min(
-        600_000,
-        (input.timeoutMs ?? 5_000) + (input.idleTimeoutMs ?? 3_000) + 10_000,
-      ),
-      outputLimitBytes: Math.min(
-        8 * 1024 * 1024,
-        Math.ceil(((input.maxBytes ?? 65_536) * 4) / 3) + 65_536,
-      ),
-    });
-  }
-
-  /**
-   * Write a JSON request into the container, run a mounted Node helper, and
-   * read its JSON result. Temp files live in /tmp and are always removed.
+   * Write a JSON request into the container, run a container-side Node helper,
+   * and read its JSON result. Temp files live in /tmp and are always removed.
    */
   private async runHelper<T extends object>(options: {
     scriptPath: string;
@@ -507,10 +394,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
     await mkdir(workspaceDir, { recursive: true });
     const supportDir = join(this.options.task.runDir, TASK_SUPPORT_DIR);
     await mkdir(supportDir, { recursive: true });
-    const httpClientPath = join(supportDir, "http-client.mjs");
-    await writeFile(httpClientPath, HTTP_CLIENT_SCRIPT, { encoding: "utf8", mode: 0o644 });
-    const netClientPath = join(supportDir, "net-client.mjs");
-    await writeFile(netClientPath, NET_CLIENT_SCRIPT, { encoding: "utf8", mode: 0o644 });
     const brokerPath = join(supportDir, "tool-broker.mjs");
     await writeFile(brokerPath, TOOL_BROKER_SCRIPT, { encoding: "utf8", mode: 0o644 });
     const toolsManifestPath = join(supportDir, "tools.json");
@@ -533,8 +416,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
         network: network.name,
         mounts: [
           { source: workspaceDir, target: SANDBOX_WORKSPACE_DIR },
-          { source: httpClientPath, target: HTTP_CLIENT_CONTAINER_PATH, readOnly: true },
-          { source: netClientPath, target: NET_CLIENT_CONTAINER_PATH, readOnly: true },
           { source: brokerPath, target: TOOL_BROKER_CONTAINER_PATH, readOnly: true },
           ...(toolsManifest
             ? [
@@ -555,18 +436,18 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort, NetworkToolPor
       });
       sandboxId = sandbox.id;
       await this.manager.start(sandbox.id);
-      // Fail on first sandbox use if the image cannot run the helpers or
-      // write the fixed workspace. There is no host-side fallback path.
+      // Fail on first sandbox use if the image cannot run the broker or write
+      // the fixed workspace. There is no host-side fallback path.
       const probe = await this.runner.run({
         containerId: sandbox.id,
-        command: `node --version && test -r ${HTTP_CLIENT_CONTAINER_PATH} && test -r ${NET_CLIENT_CONTAINER_PATH} && test -r ${TOOL_BROKER_CONTAINER_PATH} && test -w ${SANDBOX_WORKSPACE_DIR}`,
+        command: `node --version && test -r ${TOOL_BROKER_CONTAINER_PATH} && test -w ${SANDBOX_WORKSPACE_DIR}`,
         workingDir: SANDBOX_WORKSPACE_DIR,
         timeoutMs: 10_000,
       });
       if (probe.exitCode !== 0) {
         throw new AttackgraphError(
           "SANDBOX_ERROR",
-          "工具集镜像预检失败：需要 node，且 helper 与 /workspace 必须可用",
+          "工具集镜像预检失败：需要 node，且 tool broker 与 /workspace 必须可用",
           {
             exitCode: probe.exitCode,
             stderr: probe.stderr.slice(0, 1000),
@@ -616,26 +497,10 @@ export class AgentTaskExecutor implements TaskExecutor {
             docker: this.options.docker ?? createDockerPort(),
             ...(this.quota === undefined ? {} : { quota: this.quota }),
           });
-    // No sandbox image means no action tools at all: host-side HTTP execution
-    // was removed so every network path stays inside the task sandbox.
-    const http =
-      shell === undefined
-        ? undefined
-        : new TaskHttpSession({
-            taskId: task.id,
-            runDir,
-            transport: (input) => shell.httpRequest(input),
-            now,
-          });
+    // No sandbox image means no action tools at all. Every command and network
+    // path stays inside the task sandbox; there is no host-side fallback.
     const builtinActionTools =
-      shell === undefined || http === undefined
-        ? []
-        : [
-            ...createHttpTools(http),
-            ...createShellTools(shell),
-            ...createProcessTools(shell),
-            ...createNetworkTools(shell),
-          ];
+      shell === undefined ? [] : [...createShellTools(shell), ...createProcessTools(shell)];
     // The image declares extra typed tools through the container Tool Broker.
     // A manifest/transport failure aborts task start instead of degrading.
     const brokerManifest = shell === undefined ? undefined : await shell.prepare();
@@ -767,7 +632,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       }),
     });
 
-    const result = this.execute(request, loop, reports, shell, http, now);
+    const result = this.execute(request, loop, reports, shell, now);
     return {
       result,
       pause: () => {
@@ -784,7 +649,6 @@ export class AgentTaskExecutor implements TaskExecutor {
     loop: SingleAgentLoop,
     reports: ReportBook,
     shell: TaskShellSession | undefined,
-    http: TaskHttpSession | undefined,
     now: () => Date,
   ): Promise<TaskExecutionOutcome> {
     const taskLease = this.quota?.acquireTask(request.task.id);
@@ -811,7 +675,6 @@ export class AgentTaskExecutor implements TaskExecutor {
         },
       };
     } finally {
-      await http?.flush();
       await shell?.close();
       taskLease?.release();
     }

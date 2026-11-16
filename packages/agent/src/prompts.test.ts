@@ -77,7 +77,7 @@ describe("buildSystemPrompt", () => {
       name: "web-recon",
       description: "侦察",
       body: "先读取首页。",
-      tools: ["http_request"],
+      tools: ["run_command"],
     };
     const root = buildSystemPrompt({ ...base, mode: "multi", skillCatalog: [skill] });
     expect(root).not.toContain("先读取首页。");
@@ -91,7 +91,7 @@ describe("buildSystemPrompt", () => {
     });
     expect(subagent).toContain("## 技能：web-recon");
     expect(subagent).toContain("先读取首页。");
-    expect(subagent).toContain("推荐工具（语义建议，不限制其他可用工具）：http_request");
+    expect(subagent).toContain("推荐工具（语义建议，不限制其他可用工具）：run_command");
     expect(subagent).toContain("没有 create_agent");
     expect(subagent).not.toContain("可用技能（只能通过 create_agent 装配）");
   });
@@ -115,24 +115,23 @@ describe("buildSystemPrompt", () => {
 const taskPrompt = {
   taskName: "本地 Web CTF",
   targets: ["http://127.0.0.1:8080"],
-  capabilities: { http: true, shell: true, processes: true },
+  capabilities: { shell: true, processes: true },
 };
 
 describe("buildTaskStartPrompt", () => {
   it("lists only the enabled capabilities", () => {
     const prompt = buildTaskStartPrompt(taskPrompt);
-    expect(prompt).toContain("http_request");
     expect(prompt).toContain("run_command");
     expect(prompt).toContain("exec_command");
+    expect(prompt).toContain("nmap_scan");
 
-    const httpOnly = buildTaskStartPrompt({
+    const shellOnly = buildTaskStartPrompt({
       ...taskPrompt,
-      capabilities: { http: true },
+      capabilities: { shell: true },
     });
-    expect(httpOnly).toContain("http_request");
-    expect(httpOnly).not.toContain("run_command");
+    expect(shellOnly).toContain("run_command");
+    expect(shellOnly).not.toContain("exec_command");
     expect(prompt).toContain("/workspace");
-    expect(httpOnly).not.toContain("/workspace");
   });
 
   it("includes the web CTF workflow and anti-fabrication rule", () => {

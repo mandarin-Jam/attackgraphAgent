@@ -46,8 +46,8 @@ describe("createBrokerTools", () => {
     expect(() =>
       createBrokerTools(
         { callBrokerTool: async () => ({}) },
-        [{ ...descriptor, name: "http_request" }],
-        { reservedNames: ["http_request"] },
+        [{ ...descriptor, name: "graph_add" }],
+        { reservedNames: ["graph_add"] },
       ),
     ).toThrow(/重名/);
   });

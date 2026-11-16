@@ -4,12 +4,11 @@ name: web-recon
 description: Web 侦察与攻击面枚举：首页、响应头、静态资源、常见路径、技术栈与入口梳理。
 tools:
 
-- http_request
 - run_command
 - read_file
 - write_file
-- port_scan
-- tcp_request
+- nmap_scan
+- ffuf_scan
 
 ---
 
@@ -22,7 +21,7 @@ tools:
 1. 读取首页与关键响应头，记录 Server、框架、Cookie、CSP、重定向链。
 2. 枚举 robots.txt、sitemap、常见管理/API 路径；只对返回有差异的路径记录证据。
 3. 从 HTML/JS 静态资源中提取端点、参数名、API 版本与前端路由。
-4. 用低并发确认开放端口与服务；不要对非授权主机扫描。
+4. 用 nmap_scan 低并发确认开放端口与服务；不要对非授权主机扫描。
 5. 对每个入口注明方法、参数、认证要求与可观察行为。
 
 ## 记录

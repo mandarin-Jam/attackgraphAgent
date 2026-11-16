@@ -4,7 +4,6 @@ name: web-injection
 description: 输入验证与注入测试：SQLi、命令注入、路径遍历、模板注入与文件读取。
 tools:
 
-- http_request
 - run_command
 - read_file
 - write_file

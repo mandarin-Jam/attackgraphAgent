@@ -4,7 +4,6 @@ name: web-authz
 description: 认证、会话与访问控制测试：登录流程、令牌处理、越权与 IDOR。
 tools:
 
-- http_request
 - run_command
 - read_file
 - write_file
@@ -17,7 +16,7 @@ tools:
 
 ## 方法
 
-1. 先建立正常会话：登录、保存 Cookie/Token，确认后续请求的认证方式。
+1. 先建立正常会话：用 curl -c/-b 保存 Cookie/Token，确认后续请求的认证方式。
 2. 检查令牌生命周期：过期、篡改、算法与签名校验、注销后失效。
 3. 枚举同级资源 ID 与角色边界，验证水平/垂直越权与 IDOR。
 4. 对每个结论提供最小可复现请求、响应差异与安全影响。

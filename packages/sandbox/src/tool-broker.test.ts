@@ -4,7 +4,6 @@ import { parseBrokerManifest } from "./tool-broker.js";
 const base = {
   protocol: 1,
   node: "v22.0.0",
-  helpers: { http: true, network: true },
   tools: [
     {
       name: "image_echo",
@@ -95,8 +94,7 @@ describe("parseBrokerManifest", () => {
     ).toThrow(/timeoutMs/);
   });
 
-  it("validates helper flags and mcp server entries", () => {
-    expect(() => parseBrokerManifest({ ...base, helpers: { http: true } })).toThrow(/helpers/);
+  it("validates mcp server entries", () => {
     expect(() =>
       parseBrokerManifest({ ...base, mcpServers: [{ name: "x", command: [] }] }),
     ).toThrow(/command/);

@@ -193,11 +193,11 @@ describe("MultiAgentCoordinator", () => {
       list: () => [{ name: "web-recon", description: "侦察" }],
       get: (name: string) =>
         name === "web-recon"
-          ? { name, description: "侦察", body: "先看首页", tools: ["http_request"] }
+          ? { name, description: "侦察", body: "先看首页", tools: ["run_command"] }
           : undefined,
       require: (name: string) => {
         if (name !== "web-recon") throw new Error(`unknown ${name}`);
-        return { name, description: "侦察", body: "先看首页", tools: ["http_request"] };
+        return { name, description: "侦察", body: "先看首页", tools: ["run_command"] };
       },
     };
     const coordinator = new MultiAgentCoordinator({ parentStore: store, executor, skills });

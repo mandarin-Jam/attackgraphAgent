@@ -24,7 +24,7 @@ const valid = `---
 name: web-recon
 description: 侦察技能
 tools:
-  - http_request
+  - run_command
 ---
 # 侦察
 先看首页。`;
@@ -40,7 +40,7 @@ describe("skills", () => {
     const recon = registry.require("web-recon");
     expect(recon.description).toContain("侦察");
     expect(recon.body).toContain("首页");
-    expect(recon.tools).toContain("http_request");
+    expect(recon.tools).toContain("run_command");
   });
 
   it("parses frontmatter, body, and optional tools", async () => {
@@ -55,7 +55,7 @@ description: 无工具白名单
     const skills = loadSkills(dir);
     expect(skills).toHaveLength(2);
     expect(skills.find((skill) => skill.name === "web-recon")).toMatchObject({
-      tools: ["http_request"],
+      tools: ["run_command"],
     });
     expect(skills.find((skill) => skill.name === "no-tools")?.tools).toBeUndefined();
   });

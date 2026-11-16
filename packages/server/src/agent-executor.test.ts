@@ -79,7 +79,6 @@ class FakeWorkspaceContainer implements SandboxContainer {
   readonly manifest = JSON.stringify({
     protocol: 1,
     node: "v22.0.0",
-    helpers: { http: true, network: true },
     tools: [
       {
         name: "image_echo",
@@ -338,9 +337,6 @@ describe("SVC-3 Agent runtime wiring", () => {
       expect.arrayContaining([
         "create_agent",
         "communicate",
-        "http_request",
-        "port_scan",
-        "tcp_request",
         "run_command",
         "read_file",
         "write_file",
@@ -396,8 +392,6 @@ describe("SVC-3 Agent runtime wiring", () => {
     expect(docker.createCalls[0]?.HostConfig).toMatchObject({
       Binds: [
         `${workspace}:/workspace:rw`,
-        `${join(task.runDir, ".attackgraph", "http-client.mjs")}:/opt/attackgraph-http-client.mjs:ro`,
-        `${join(task.runDir, ".attackgraph", "net-client.mjs")}:/opt/attackgraph-net-client.mjs:ro`,
         `${join(task.runDir, ".attackgraph", "tool-broker.mjs")}:/opt/attackgraph/tool-broker.mjs:ro`,
       ],
       NetworkMode: docker.networks[0],

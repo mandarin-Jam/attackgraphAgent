@@ -105,8 +105,6 @@
 | `ATTACKGRAPH_E2E_PORT` | Playwright 后端端口 | [`playwright.config.ts`](playwright.config.ts#L18) |
 | `ATTACKGRAPH_API_URL` | UI 代理目标 | [`packages/ui/vite.config.ts`](packages/ui/vite.config.ts#L5) |
 | `ATTACKGRAPH_TOOLS_MANIFEST` | 覆盖 broker manifest 路径（默认 `/opt/attackgraph/tools.json`） | [`packages/sandbox/src/tool-broker-script.ts:27`](packages/sandbox/src/tool-broker-script.ts#L27) |
-| `ATTACKGRAPH_HTTP_HELPER_PATH` | 容器内 HTTP helper 路径 | [`packages/sandbox/src/tool-broker-script.ts:402`](packages/sandbox/src/tool-broker-script.ts#L402) |
-| `ATTACKGRAPH_NET_HELPER_PATH` | 容器内 TCP helper 路径 | [`packages/sandbox/src/tool-broker-script.ts:403`](packages/sandbox/src/tool-broker-script.ts#L403) |
 
 ---
 
@@ -147,7 +145,7 @@
 - [`packages/cli/src/serve.ts`](packages/cli/src/serve.ts) — 后端启动与运行目录
 - [`packages/server/src/agent-executor.ts`](packages/server/src/agent-executor.ts) — 镜像选择与运行时装配
 - [`packages/server/src/vuln-index.ts`](packages/server/src/vuln-index.ts) — 全局漏洞索引路径
-- [`packages/sandbox/src/tool-broker-script.ts`](packages/sandbox/src/tool-broker-script.ts) — 工具 broker 与 manifest/helper 路径
+- [`packages/sandbox/src/tool-broker-script.ts`](packages/sandbox/src/tool-broker-script.ts) — 工具 broker 与 manifest 路径
 - [`packages/ui/vite.config.ts`](packages/ui/vite.config.ts) — UI 代理目标
 
 ### 配置与镜像

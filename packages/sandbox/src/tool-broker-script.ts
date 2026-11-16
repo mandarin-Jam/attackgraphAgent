@@ -22,7 +22,7 @@
  * with `ATTACKGRAPH_TOOLS_MANIFEST` (used by tests).
  */
 export const TOOL_BROKER_SCRIPT = `import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const DEFAULT_MANIFEST = "/opt/attackgraph/tools.json";
 const DEFAULT_TIMEOUT_MS = 120000;
@@ -145,15 +145,6 @@ function readConfig() {
     fail("invalid tools manifest: " + (error instanceof Error ? error.message : String(error)));
   }
   return normalizeConfig(raw);
-}
-
-function readable(path) {
-  try {
-    accessSync(path, constants.R_OK);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function sanitizeSegment(value) {
@@ -399,8 +390,6 @@ async function listAllMcpTools(servers) {
 
 async function manifest() {
   const config = readConfig();
-  const httpHelper = process.env.ATTACKGRAPH_HTTP_HELPER_PATH || "/opt/attackgraph-http-client.mjs";
-  const netHelper = process.env.ATTACKGRAPH_NET_HELPER_PATH || "/opt/attackgraph-net-client.mjs";
   const mcpTools = await listAllMcpTools(config.mcpServers);
   if (config.tools.length + mcpTools.length > MAX_TOTAL_TOOLS) {
     throw new Error("too many tools: " + String(config.tools.length + mcpTools.length));
@@ -415,7 +404,6 @@ async function manifest() {
     JSON.stringify({
       protocol: 1,
       node: process.version,
-      helpers: { http: readable(httpHelper), network: readable(netHelper) },
       tools: config.tools,
       mcpServers: config.mcpServers.map((server) => ({
         name: server.name,

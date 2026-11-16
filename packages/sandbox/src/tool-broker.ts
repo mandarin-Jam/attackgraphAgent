@@ -46,7 +46,6 @@ export interface BrokerExposedTool {
 export interface BrokerManifest {
   protocol: number;
   node: string;
-  helpers: { http: boolean; network: boolean };
   tools: BrokerToolDescriptor[];
   mcpServers: BrokerMcpServerDescriptor[];
   mcpTools: BrokerMcpToolDescriptor[];
@@ -153,13 +152,6 @@ export function parseBrokerManifest(value: unknown): BrokerManifest {
     invalid(`不支持的 protocol: ${String(value.protocol)}`);
   }
   if (typeof value.node !== "string" || value.node.length === 0) invalid("缺少 node 版本");
-  if (
-    !isRecord(value.helpers) ||
-    typeof value.helpers.http !== "boolean" ||
-    typeof value.helpers.network !== "boolean"
-  ) {
-    invalid("helpers 必须是 { http: boolean, network: boolean }");
-  }
   if (!Array.isArray(value.tools)) invalid("tools 必须是数组");
   if (value.tools.length > MAX_BROKER_TOOLS) {
     invalid(`工具数量超过上限 ${MAX_BROKER_TOOLS}`);
@@ -203,7 +195,6 @@ export function parseBrokerManifest(value: unknown): BrokerManifest {
   return {
     protocol: TOOL_BROKER_PROTOCOL,
     node: value.node,
-    helpers: { http: value.helpers.http, network: value.helpers.network },
     tools,
     mcpServers,
     mcpTools,

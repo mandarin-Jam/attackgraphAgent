@@ -2,7 +2,6 @@ export * from "./admission.js";
 export * from "./agent-executor.js";
 export * from "./event-store.js";
 export * from "./http.js";
-export * from "./http-session.js";
 export * from "./note-discussion.js";
 export * from "./run-dir.js";
 export * from "./sse.js";

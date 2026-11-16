@@ -154,11 +154,9 @@ ${skillBody}
 }
 
 export interface TaskCapabilities {
-  http?: boolean;
   shell?: boolean;
   files?: boolean;
   processes?: boolean;
-  network?: boolean;
 }
 
 export interface TaskPromptOptions {
@@ -180,24 +178,17 @@ function descriptionSection(description: string | undefined): string {
 
 function capabilityLines(capabilities: TaskCapabilities): string[] {
   const lines: string[] = [];
-  if (capabilities.http === true) {
-    lines.push(
-      "- http_request：结构化 HTTP，任务级 Cookie 自动保持，适合登录、枚举接口与提交 payload。",
-    );
-  }
   if (capabilities.shell === true) {
     lines.push(
-      "- run_command：在隔离沙箱执行 shell（默认 /workspace）；read_file/write_file 读写容器内文件与生成 payload。",
+      "- run_command：在隔离沙箱执行 shell（默认 /workspace），可用 curl、nmap、nc 等镜像自带工具；read_file/write_file 读写容器内文件与生成 payload。",
+    );
+    lines.push(
+      "- 网络请求：HTTP 会话用 curl -c/-b 在 /workspace 保存 Cookie；端口与服务扫描优先使用工具集声明的 nmap_scan/ffuf_scan/nuclei_scan。",
     );
   }
   if (capabilities.processes === true) {
     lines.push(
       "- exec_command：启动持久后台进程（监听器、交互式工具），配合 read_output/write_stdin/stop_process 使用。",
-    );
-  }
-  if (capabilities.network === true) {
-    lines.push(
-      "- port_scan：在沙箱内直接做 TCP connect 端口扫描；tcp_request：发送/接收任意 TCP 协议字节。两者都只应用于任务授权目标。",
     );
   }
   return lines;
@@ -209,7 +200,7 @@ export function buildTaskStartPrompt(options: TaskPromptOptions): string {
   const targets = options.targets.map((target) => `- ${target}`).join("\n");
   const steps: string[] = [
     "侦察：读取首页、响应头与静态资源，枚举 robots、常见路径和可见入口；记录技术栈与端点。",
-    "认证：先用 http_request 保持 Cookie 并验证会话延续；从响应头与 Cookie 中识别会话机制。",
+    "认证：用 curl -c/-b 在 /workspace 保持 Cookie 并验证会话延续；从响应头与 Cookie 中识别会话机制。",
     "输入验证：围绕登录、搜索、文件读取与命令入口验证 SQLi、命令注入、路径遍历、模板注入等假设；payload 必须可复现。",
   ];
   if (capabilities.processes === true || capabilities.files === true) {

@@ -12,26 +12,18 @@ const execFileAsync = promisify(execFile);
 let root: string;
 let script: string;
 let config: string;
-let httpHelper: string;
-let netHelper: string;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "attackgraph-broker-"));
   script = join(root, "tool-broker.mjs");
   config = join(root, "tools.json");
-  httpHelper = join(root, "http-client.mjs");
-  netHelper = join(root, "net-client.mjs");
   await writeFile(script, TOOL_BROKER_SCRIPT, "utf8");
-  await writeFile(httpHelper, "", "utf8");
-  await writeFile(netHelper, "", "utf8");
 });
 
 function env(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   return {
     ...process.env,
     ATTACKGRAPH_TOOLS_MANIFEST: config,
-    ATTACKGRAPH_HTTP_HELPER_PATH: httpHelper,
-    ATTACKGRAPH_NET_HELPER_PATH: netHelper,
     ...overrides,
   };
 }
@@ -108,13 +100,12 @@ rl.on("line", (line) => {
 }
 
 describe("container tool broker", () => {
-  it("reports protocol, node and helper availability when no manifest exists", async () => {
+  it("reports protocol and node when no manifest exists", async () => {
     const result = await run(["manifest"]);
     expect(result.code).toBe(0);
     const manifest = JSON.parse(result.stdout) as Record<string, unknown>;
     expect(manifest).toMatchObject({
       protocol: 1,
-      helpers: { http: true, network: true },
       tools: [],
       mcpServers: [],
     });

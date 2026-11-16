@@ -27,26 +27,23 @@ flowchart TB
     MODEL["Model Provider<br/>API key 仅宿主"]
     GRAPH["图工具 / 报告工具<br/>graph_add / report_*"]
     CONTROL["Agent 控制工具<br/>create_agent / load_skill"]
-    SESSION["动作工具会话<br/>TaskHttpSession / TaskShellSession<br/>Cookie / 重定向"]
+    SESSION["动作工具会话<br/>TaskShellSession<br/>命令 / 进程"]
     MANAGER["SandboxManager<br/>镜像检查 / 缺失自动拉取 / 预检"]
 
     subgraph RUN["runs/&lt;task-id&gt;/"]
       direction LR
       STATE["run.json / events.jsonl"]
-      AUDIT["http.jsonl"]
       REPORTS["报告产物"]
       WS["workspace/"]
       CFG[".attackgraph/tools.json<br/>操作者写入"]
     end
   end
 
-  IMG["工具集镜像<br/>node + helper + 镜像内 tools.json<br/>内置 stdio MCP 服务器"]
+  IMG["工具集镜像<br/>node + broker/agtools + 镜像内 tools.json<br/>内置 stdio MCP 服务器"]
 
   subgraph BOX["Docker 沙箱容器（每任务，固定 /workspace）"]
     direction TB
-    TOOLS["动作工具执行面（Docker exec）<br/>run_command / read_file / write_file<br/>exec_command / read_output / write_stdin / stop_process<br/>port_scan / tcp_request"]
-    HTTPH["http-client.mjs<br/>容器内 Node helper"]
-    NETH["net-client.mjs<br/>直接 connect / scan / 原始 TCP"]
+    TOOLS["动作工具执行面（Docker exec）<br/>run_command / read_file / write_file<br/>exec_command / read_output / write_stdin / stop_process"]
     BROKER["Tool Broker<br/>启动时读取 manifest<br/>typed JSON 调用"]
     MCP["MCP 服务器（镜像自带）<br/>stdio JSON-RPC<br/>tools/list · tools/call"]
     WORK["/workspace<br/>WORKDIR 固定"]
@@ -59,16 +56,12 @@ flowchart TB
   AGENT --> CONTROL
   AGENT --> SESSION
   SESSION -->|"Docker exec"| TOOLS
-  SESSION -->|"Docker exec + 请求 JSON"| HTTPH
-  SESSION -->|"Docker exec + 请求 JSON"| NETH
   SESSION -->|"Docker exec：manifest / tool call / mcp-call"| BROKER
   BROKER -->|"执行声明的工具命令"| TOOLS
   BROKER -->|"stdio JSON-RPC"| MCP
-  HTTPH -->|"直接 HTTP(S)"| TARGET["目标"]
-  NETH -->|"直接 TCP"| TARGET
+  TOOLS -->|"curl / nmap / nc 等，直接 HTTP(S) / TCP"| TARGET["目标"]
   MCP -.->|"容器直接出网（如有出网）"| TARGET
   API --> STATE
-  SESSION --> AUDIT
   API --> REPORTS
 
   CFG -->|"只读 bind mount<br/>/opt/attackgraph/tools.json"| BROKER
@@ -80,7 +73,7 @@ flowchart TB
   MANAGER -.->|"创建并预检"| BOX
 ```
 
-当前安全边界：模型密钥只留在宿主；图的证据、事件、报告与请求历史不入容器。动作工具由宿主编排、在容器内执行；每个任务使用独立的非 internal Docker bridge 网络，`http_request`、`port_scan`、`tcp_request` 均由容器内 helper 直接连接目标，经 Docker NAT 出网。目标范围只保留为任务元数据与提示词语义，不再做运行期强制。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `node`、helper 挂载与 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区或网络。
+当前安全边界：模型密钥只留在宿主；图的证据、事件与报告不入容器。动作工具由宿主编排、在容器内执行；每个任务使用独立的非 internal Docker bridge 网络，网络动作由容器内的 `run_command`（curl / nmap / nc 等镜像工具）或 broker typed 工具直接连接目标，经 Docker NAT 出网。目标范围只保留为任务元数据与提示词语义，不再做运行期强制。含工具的运行镜像需提供 `node`（可用 `ATTACKGRAPH_TOOLSET_IMAGE` 指定默认工具镜像）。创建沙箱前会检查镜像：本地缺失时自动 `docker pull`，拉取失败则任务报错，绝不会回退到宿主执行。首次使用沙箱时还会预检 `node`、tool broker 挂载与 `/workspace` 可写性，不合格直接报错；未配置镜像时不会注册任何动作工具，也不存在宿主侧 HTTP 回退。容器按任务创建与销毁，任务之间不共享容器、工作区或网络。
 
 Tool Broker 与 MCP 的配置属于信任边界：`tools.json` 只能来自镜像（`/opt/attackgraph/tools.json`）或操作者在 `runs/<task-id>/.attackgraph/tools.json` 放置的覆盖文件，后者以只读 bind mount 挂载；Agent 既不在配置的读写路径内，也无法通过 `write_file` 修改只读挂载。容器返回的 manifest 仍会在宿主侧严格校验，工具名冲突、引用未声明服务器或初始化失败都会让任务启动失败。
 
@@ -145,7 +138,7 @@ cp .env.example .env
 # 自建网关可用 ATTACKGRAPH_MODEL_BASE_URL 覆盖 https://api.deepseek.com/v1
 ```
 
-`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的全部动作工具：shell/文件/进程、`http_request`、`port_scan` 与 `tcp_request`。每个任务创建独立的非 internal bridge 网络，容器直接出网；镜像内需有 `node`。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
+`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的动作工具：shell/文件/进程，以及镜像通过 Tool Broker 声明的 typed 工具（默认工具集含 `nmap_scan`、`ffuf_scan`、`nuclei_scan` 等）。每个任务创建独立的非 internal bridge 网络，容器直接出网；镜像内需有 `node`。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
 
 镜像还可以通过 Tool Broker 声明额外工具。默认读取 `/opt/attackgraph/tools.json`；也可以把同名文件放到 `runs/<task-id>/.attackgraph/tools.json`，任务启动时会只读挂载覆盖：
 
@@ -260,7 +253,6 @@ AttackGraph 是本地应用，浏览器是它的客户端；后端仅监听 loop
 - 沙箱拒绝 `host` / `container:` 网络模式，避免误配置为共享宿主网络。
 - 每个任务的工作区位于 `runs/<task-id>/workspace`，以可写 bind mount 固定挂载到容器 `/workspace`；容器内的默认工作目录始终为 `/workspace`。
 - Docker 容器按任务打标签，退出或删除任务时清理；并发受任务、agent、sandbox 三层配额约束。
-- `http.jsonl` 记录 `http_request` 的请求历史；不记录 shell、TCP 或 broker 调用。
 
 ## 开发命令
 
@@ -291,7 +283,6 @@ runs/<task-id>/
   run.json                 # 任务记录与状态
   task-spec.json           # 创建时的任务配置（预算/并发/沙箱）
   events.jsonl             # 追加式事件日志（所有画布）
-  http.jsonl               # http_request 请求历史
   task_summary.md          # 四段式任务总结
   vulnerabilities.json     # 漏洞列表
   vulnerabilities.csv
