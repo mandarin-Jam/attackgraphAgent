@@ -142,7 +142,7 @@ attackgraph serve                 # 首次启动完成配置，随后自动打�
 1. 创建 `~/.config/attackgraph/`（可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖）；
 2. 将内置技能包复制到 `~/.config/attackgraph/skills/`，之后可直接编辑，已存在的技能不会被覆盖；
 3. 交互式配置模型 API Key、Base URL 与沙箱镜像，写入 `~/.config/attackgraph/.env`（权限 600）；
-4. 配置了 API Key 但未指定镜像时，写入默认镜像 `ghcr.io/usestrix/strix-sandbox:1.3.0` 并尝试拉取。拉取失败不会阻止启动，任务执行前仍会重试。
+4. 配置了 API Key 但未指定镜像时，写入默认镜像 `attackgraph/attackgraph-toolset:latest` 并尝试拉取。拉取失败不会阻止启动，任务执行前仍会重试。
 
 之后的密钥与镜像配置直接编辑 `~/.config/attackgraph/.env`。`attackgraph serve --no-open` 适用于无图形界面的服务器。发布包不带镜像 tar，但沙箱会在首次创建容器时自动拉取默认镜像；可用 `ATTACKGRAPH_TOOLSET_IMAGE` 或任务的 `task.sandbox.image` 覆盖，显式设置空值可关闭沙箱。
 
@@ -154,7 +154,7 @@ cp .env.example .env
 # 自建网关可用 ATTACKGRAPH_MODEL_BASE_URL 覆盖 https://api.deepseek.com/v1
 ```
 
-`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。首次启动会配置默认镜像 `ghcr.io/usestrix/strix-sandbox:1.3.0`；配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的动作工具：shell/文件/进程。镜像内安装的 CLI 通过 `tools.json` 声明，启动时渲染进系统提示词，模型用 `run_command` 组合调用。每个任务创建独立的非 internal bridge 网络，容器直接出网。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
+`deepseek/deepseek-flash` 使用 Chat Completions 兼容协议。首次启动会配置默认镜像 `attackgraph/attackgraph-toolset:latest`；配置了 `task.sandbox.image`（或环境变量 `ATTACKGRAPH_TOOLSET_IMAGE`）时，Agent 获得容器内的动作工具：shell/文件/进程。镜像内安装的 CLI 通过 `tools.json` 声明，启动时渲染进系统提示词，模型用 `run_command` 组合调用。每个任务创建独立的非 internal bridge 网络，容器直接出网。首次创建容器时会探测镜像，本地不存在则自动拉取（默认超时 10 分钟），拉取失败直接报错。未配置镜像时不注册动作工具，宿主进程不会代为发起任何目标连接。
 
 镜像用 `tools.json` 描述自带的 CLI。默认读取镜像内 `/opt/attackgraph/tools.json`；操作者也可以在工作目录放置 `.attackgraph/tools.json`（或用 `serve --tools-file <path>` 指定），该文件对所有任务生效，并在每个任务创建时以只读 bind mount 覆盖镜像内目录：
 
@@ -175,7 +175,7 @@ cp .env.example .env
 
 ### 工具集镜像
 
-`docker/toolset/` 构建默认工具集镜像 `attackgraph-toolset:dev`：
+`docker/toolset/` 构建工具集镜像。本地开发默认打标签 `attackgraph-toolset:dev`；发布到 Docker Hub 的默认镜像是 `attackgraph/attackgraph-toolset:latest`，首次启动会自动使用并拉取它：
 
 - 基于固定版本 `ghcr.io/usestrix/strix-sandbox:1.3.0` 的薄层，不重复安装基座已有工具；清空基座 entrypoint，不启动 Caido，也不注入代理环境变量。
 - 通过 `/opt/attackgraph/tools.json` 声明 11 个内置 CLI：`nmap`、`ffuf`、`nuclei`、`curl`、`jq`、`nc`、`dig`、`sqlmap`、`python3`、`wget`、`openssl`；目录只用于提示词，实际调用统一走 `run_command`。
@@ -184,8 +184,9 @@ cp .env.example .env
 - 镜像默认用户为 uid 1000 的 `pentester`；若宿主进程不是 uid 1000，bind mount 的 `/workspace` 可能不可写。
 
 ```bash
-pnpm build:toolset # 构建 attackgraph-toolset:dev
-pnpm test:toolset  # --network none 下运行镜像内自检
+pnpm build:toolset   # 构建本地 attackgraph-toolset:dev
+pnpm test:toolset    # --network none 下运行镜像内自检
+pnpm publish:toolset # 构建并推送 attackgraph/attackgraph-toolset:latest（需先 docker login）
 ```
 
 启动查看器（Vite 默认代理到 `http://127.0.0.1:8787`）：
@@ -257,6 +258,7 @@ pnpm test:coverage
 pnpm test:e2e     # 构建后运行 Playwright（含 axe 可访问性检查）
 pnpm test:docker  # 可选：本机 Docker 沙箱集成测试（需要 alpine 镜像或指定 ATTACKGRAPH_DOCKER_IMAGE）
 pnpm build:toolset # 构建默认工具集镜像 attackgraph-toolset:dev（可用参数覆盖 tag）
+pnpm publish:toolset # 构建并推送 attackgraph/attackgraph-toolset:latest（需先 docker login）
 pnpm test:toolset  # 在 --network none 容器内运行工具集自检
 pnpm package       # 构建可全局安装的 tgz 发布包
 pnpm test:package  # 临时全局安装发布包并冒烟同源 UI/API

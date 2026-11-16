@@ -7,7 +7,7 @@
 - Linux x64
 - Node.js >= 22.13.0
 - Docker（执行沙箱任务时需要）
-- 沙箱镜像：首次启动会使用默认镜像 `ghcr.io/usestrix/strix-sandbox:1.3.0` 并尝试拉取；可用 `ATTACKGRAPH_TOOLSET_IMAGE` 或任务的 `task.sandbox.image` 覆盖
+- 沙箱镜像：首次启动会使用默认镜像 `attackgraph/attackgraph-toolset:latest` 并尝试拉取；可用 `ATTACKGRAPH_TOOLSET_IMAGE` 或任务的 `task.sandbox.image` 覆盖
 
 ## 安装与启动
 

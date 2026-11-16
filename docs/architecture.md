@@ -31,7 +31,7 @@ flowchart TB
   end
 
   MODEL["模型 API<br/>DeepSeek / OpenAI<br/>OpenAI-compatible"]
-  REGISTRY["镜像仓库<br/>默认 strix-sandbox:1.3.0"]
+  REGISTRY["镜像仓库<br/>默认 attackgraph-toolset:latest"]
   TARGET["目标网络"]
 
   subgraph BOX["Docker 沙箱 · 每任务独立容器"]
@@ -107,17 +107,17 @@ flowchart TB
 1. 创建配置目录（`0700`）与 `skills/`，并从内置技能包复制可编辑副本；已存在的技能不覆盖。
 2. 依次加载 `<cwd>/.env` 与 `~/.config/attackgraph/.env`，不覆盖已有进程环境变量。
 3. 没有检测到 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 时：TTY 下交互式询问 provider、密钥、Base URL 与镜像；非 TTY 只打印提示。
-4. 已有密钥但首次启动且未指定镜像时，写入默认镜像 `ghcr.io/usestrix/strix-sandbox:1.3.0` 并尝试 `docker pull`。拉取失败不阻止启动，任务执行前会重试。
+4. 已有密钥但首次启动且未指定镜像时，写入默认镜像 `attackgraph/attackgraph-toolset:latest` 并尝试 `docker pull`。拉取失败不阻止启动，任务执行前会重试。
 
 ### 运行环境
 
-| 依赖     | 要求                                                                |
-| -------- | ------------------------------------------------------------------- |
-| 操作系统 | Linux x64（发布包约束）                                             |
-| Node.js  | `>= 22.13.0`（使用 `node:sqlite`）                                  |
-| Docker   | 执行沙箱任务时需要；容器是唯一的命令执行边界                        |
-| 模型 API | DeepSeek / OpenAI / OpenAI-compatible，密钥只保留在宿主进程         |
-| 沙箱镜像 | 默认 `ghcr.io/usestrix/strix-sandbox:1.3.0`，可替换为自建工具集镜像 |
+| 依赖     | 要求                                                                  |
+| -------- | --------------------------------------------------------------------- |
+| 操作系统 | Linux x64（发布包约束）                                               |
+| Node.js  | `>= 22.13.0`（使用 `node:sqlite`）                                    |
+| Docker   | 执行沙箱任务时需要；容器是唯一的命令执行边界                          |
+| 模型 API | DeepSeek / OpenAI / OpenAI-compatible，密钥只保留在宿主进程           |
+| 沙箱镜像 | 默认 `attackgraph/attackgraph-toolset:latest`，可替换为自建工具集镜像 |
 
 ### 环境变量
 

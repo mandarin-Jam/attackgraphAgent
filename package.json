@@ -24,6 +24,7 @@
     "test:e2e:ui": "pnpm build && playwright test --ui",
     "test:docker": "ATTACKGRAPH_DOCKER_TESTS=1 vitest run packages/sandbox/src/docker.integration.test.ts",
     "build:toolset": "bash scripts/build-toolset.sh",
+    "publish:toolset": "bash scripts/publish-toolset.sh",
     "test:toolset": "bash scripts/smoke-toolset.sh",
     "lab:web-ctf": "node fixtures/web-ctf-lab/server.mjs"
   },

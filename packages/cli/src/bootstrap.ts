@@ -11,7 +11,7 @@ import type { Prompter } from "./prompt.js";
  * image once. Everything is best-effort except the config directory itself.
  */
 
-export const DEFAULT_TOOLSET_IMAGE = "ghcr.io/usestrix/strix-sandbox:1.3.0";
+export const DEFAULT_TOOLSET_IMAGE = "attackgraph/attackgraph-toolset:latest";
 
 export interface BootstrapIo {
   out: (line: string) => void;
