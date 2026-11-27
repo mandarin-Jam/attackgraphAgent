@@ -16,7 +16,7 @@ import type { LayoutResult } from "./types.js";
 function node(id: string, overrides: Partial<GraphNode> = {}): GraphNode {
   return {
     id,
-    type: "observation",
+    type: "fact",
     status: "success",
     title: `node ${id}`,
     lines: [],

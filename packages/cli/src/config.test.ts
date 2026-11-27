@@ -1,6 +1,6 @@
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -28,7 +28,6 @@ function taskFile(overrides: Partial<TaskConfigFile["task"]> = {}): TaskConfigFi
     task: {
       name: "example",
       targets: ["https://example.com"],
-      mode: "single",
       model: "provider/model",
       ...overrides,
     },
@@ -38,7 +37,6 @@ function taskFile(overrides: Partial<TaskConfigFile["task"]> = {}): TaskConfigFi
 describe("mergeTaskSpec", () => {
   it("applies defaults when nothing else is configured", () => {
     const spec = mergeTaskSpec();
-    expect(spec.mode).toBe("single");
     expect(spec.name).toBe("");
     expect(spec.targets).toEqual([]);
   });
@@ -84,7 +82,9 @@ describe("global config", () => {
     await expect(loadGlobalConfig(path)).resolves.toEqual({
       sandbox: { image: "example/toolset:latest" },
     });
-    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect((await stat(path)).mode & 0o777).toBe(0o600);
+    }
   });
 
   it("reads and writes the model connection", async () => {
@@ -106,7 +106,9 @@ describe("global config", () => {
       },
       sandbox: { image: "example/toolset:latest" },
     });
-    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect((await stat(path)).mode & 0o777).toBe(0o600);
+    }
   });
 
   it("requires base_url for openai-compatible", async () => {
@@ -145,7 +147,6 @@ describe("loadTaskConfigFile", () => {
         "task:",
         "  name: example",
         "  targets: [https://example.com]",
-        "  mode: single",
         "  model: provider/model",
         "",
       ].join("\n"),
@@ -153,7 +154,7 @@ describe("loadTaskConfigFile", () => {
     );
     expect(await loadTaskConfigFile(path)).toMatchObject({
       version: 1,
-      task: { name: "example", mode: "single" },
+      task: { name: "example" },
     });
   });
 
@@ -172,7 +173,6 @@ describe("loadTaskConfigFile", () => {
         "task:",
         "  name: example",
         "  targets: []",
-        "  mode: single",
         "  model: provider/model",
         "",
       ].join("\n"),
@@ -182,7 +182,7 @@ describe("loadTaskConfigFile", () => {
   });
 
   it("rejects budget and concurrency blocks", async () => {
-    const path = join(dir, "legacy.yaml");
+    const path = join(dir, "unsupported.yaml");
     await writeFile(
       path,
       [
@@ -190,7 +190,6 @@ describe("loadTaskConfigFile", () => {
         "task:",
         "  name: example",
         "  targets: [https://example.com]",
-        "  mode: single",
         "  model: provider/model",
         "  budget: { max_usd: 1, max_turns: 1 }",
         "  concurrency: { max_agents: 1, max_sandboxes: 1 }",
@@ -204,7 +203,7 @@ describe("loadTaskConfigFile", () => {
 
 describe("finalizeTaskConfig", () => {
   it("rejects an empty name and target list with readable paths", () => {
-    expect(() => finalizeTaskConfig({ name: "", targets: [], mode: "single", model: "" })).toThrow(
+    expect(() => finalizeTaskConfig({ name: "", targets: [], model: "" })).toThrow(
       /任务配置无效/,
     );
   });
@@ -213,19 +212,22 @@ describe("finalizeTaskConfig", () => {
     const config = finalizeTaskConfig({
       name: "example",
       targets: ["https://example.com"],
-      mode: "multi",
       model: "p/m",
     });
-    expect(config).toMatchObject({ version: 1, task: { mode: "multi" } });
+    expect(config).toMatchObject({ version: 1, task: { name: "example" } });
   });
 });
 
 describe("resolveConfigPath", () => {
   it("defaults to the working-directory task file", () => {
-    expect(resolveConfigPath("/tmp/work")).toBe("/tmp/work/attackgraph-task.yaml");
+    expect(resolveConfigPath("/tmp/work")).toBe(
+      resolve("/tmp/work", "attackgraph-task.yaml"),
+    );
   });
 
   it("resolves explicit relative paths", () => {
-    expect(resolveConfigPath("/tmp/work", "conf/task.yaml")).toBe("/tmp/work/conf/task.yaml");
+    expect(resolveConfigPath("/tmp/work", "conf/task.yaml")).toBe(
+      resolve("/tmp/work", "conf/task.yaml"),
+    );
   });
 });

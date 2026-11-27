@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Vulnerability } from "@attackgraph/reports";
 import type { TaskRecord } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,7 +14,6 @@ function taskRecord(id: string, runDir: string, name = id): TaskRecord {
     id,
     name,
     targets: ["https://example.com"],
-    mode: "single",
     model: "fake-model",
     status: "completed",
     createdAt: "2026-11-14T00:00:00.000Z",
@@ -86,13 +85,13 @@ afterEach(async () => {
 describe("defaultVulnDbPath", () => {
   it("honours ATTACKGRAPH_DB_PATH and XDG_DATA_HOME", () => {
     expect(defaultVulnDbPath({ ATTACKGRAPH_DB_PATH: "/tmp/custom.db" }, "/home/u")).toBe(
-      "/tmp/custom.db",
+      resolve("/tmp/custom.db"),
     );
     expect(defaultVulnDbPath({ XDG_DATA_HOME: "/data" }, "/home/u")).toBe(
-      "/data/attackgraph/attackgraph.db",
+      join("/data", "attackgraph", "attackgraph.db"),
     );
     expect(defaultVulnDbPath({}, "/home/u")).toBe(
-      "/home/u/.local/share/attackgraph/attackgraph.db",
+      join("/home/u", ".local", "share", "attackgraph", "attackgraph.db"),
     );
   });
 });

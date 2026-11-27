@@ -3,6 +3,32 @@ import { AttackgraphError } from "@attackgraph/shared";
 import { type DockerNetworkInspect, type DockerPort, dockerErrorMessage } from "./docker.js";
 import { MANAGED_LABEL, TASK_LABEL } from "./manager.js";
 
+/** Remove every managed network carrying the given label selector. */
+async function cleanupNetworksByLabel(docker: DockerPort, label: string): Promise<string[]> {
+  if (docker.listNetworks === undefined || docker.getNetwork === undefined) return [];
+  const networks = await docker.listNetworks({ filters: { label: [label] } });
+  const removed: string[] = [];
+  for (const network of networks) {
+    try {
+      await docker.getNetwork(network.Id).remove();
+      removed.push(network.Id);
+    } catch {
+      // Best effort: a later reaper run retries leftovers.
+    }
+  }
+  return removed;
+}
+
+/** Remove the per-task networks for one task (including duplicates). */
+export function cleanupTaskNetworks(docker: DockerPort, taskId: string): Promise<string[]> {
+  return cleanupNetworksByLabel(docker, `${TASK_LABEL}=${taskId}`);
+}
+
+/** Remove every network created by any AttackGraph task. */
+export function cleanupManagedNetworks(docker: DockerPort): Promise<string[]> {
+  return cleanupNetworksByLabel(docker, `${MANAGED_LABEL}=true`);
+}
+
 /**
  * Each task runs on its own non-internal bridge network. Containers egress
  * directly through Docker NAT; the network only isolates tasks from each other.

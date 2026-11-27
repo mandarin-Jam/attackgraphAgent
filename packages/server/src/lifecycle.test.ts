@@ -15,7 +15,6 @@ function config(): TaskConfigFile {
     task: {
       name: "example.com",
       targets: ["https://example.com"],
-      mode: "single",
       model: "provider/model",
     },
   };
@@ -92,7 +91,7 @@ describe("service startup recovery", () => {
     await first.createTask(config());
     const events = await first.eventStore("task-1");
     await events.append("root", [
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "one" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
     ]);
 
     const second = service();

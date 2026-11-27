@@ -50,14 +50,13 @@ export interface HomePageProps {
   taskPollIntervalMs?: number;
   /** Which workbench view to open first; the top bar drives this. */
   initialView?: HomeView;
-  /** Hide the legacy in-page tabs when navigation lives in the top bar. */
+  /** Hide the in-page tabs when navigation lives in the top bar. */
   showViewTabs?: boolean;
 }
 
 interface TaskFormState {
   name: string;
   targets: string;
-  mode: "single" | "multi";
   model: string;
   description: string;
 }
@@ -65,7 +64,6 @@ interface TaskFormState {
 const EMPTY_TASK_FORM: TaskFormState = {
   name: "",
   targets: "",
-  mode: "single",
   model: "",
   description: "",
 };
@@ -101,7 +99,6 @@ export function buildTaskConfig(form: TaskFormState): TaskConfigFile {
     task: {
       name,
       targets,
-      mode: form.mode,
       model,
       ...(description === "" ? {} : { description }),
     },
@@ -394,22 +391,6 @@ export function HomePage({
                       autoComplete="off"
                       onChange={(event) => setForm({ ...form, name: event.target.value })}
                     />
-                  </label>
-                  <label className="field">
-                    <span>模式</span>
-                    <select
-                      name="task-mode"
-                      value={form.mode}
-                      onChange={(event) =>
-                        setForm({
-                          ...form,
-                          mode: event.target.value === "multi" ? "multi" : "single",
-                        })
-                      }
-                    >
-                      <option value="single">单 Agent</option>
-                      <option value="multi">多 Agent</option>
-                    </select>
                   </label>
                   <label className="field field-wide">
                     <span>目标</span>

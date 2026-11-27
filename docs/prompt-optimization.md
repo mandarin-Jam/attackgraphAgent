@@ -61,17 +61,7 @@
 - 技能正文注入 subagent：[`packages/agent/src/prompts.ts:100`](../packages/agent/src/prompts.ts#L100)
 - subagent 技能装配：[`packages/agent/src/sub-agent-executor.ts:90`](../packages/agent/src/sub-agent-executor.ts#L90)
 - root 只拿 catalog：[`packages/server/src/agent-executor.ts:491`](../packages/server/src/agent-executor.ts#L491)
-- 默认技能目录：[`packages/agent/src/skills.ts:42`](../packages/agent/src/skills.ts#L42)
-- 首次启动复制技能包：[`packages/cli/src/bootstrap.ts:198`](../packages/cli/src/bootstrap.ts#L198)
-- 配置目录下的技能目录：[`packages/cli/src/bootstrap.ts:203`](../packages/cli/src/bootstrap.ts#L203)
-- 内置技能包来源：[`packages/cli/src/bootstrap.ts:211`](../packages/cli/src/bootstrap.ts#L211)
-
-四个技能包正文：
-
-- [`packages/agent/skills/toolset/SKILL.md:13`](../packages/agent/skills/toolset/SKILL.md#L13)
-- [`packages/agent/skills/web-recon/SKILL.md:16`](../packages/agent/skills/web-recon/SKILL.md#L16)
-- [`packages/agent/skills/web-injection/SKILL.md:13`](../packages/agent/skills/web-injection/SKILL.md#L13)
-- [`packages/agent/skills/web-authz/SKILL.md:13`](../packages/agent/skills/web-authz/SKILL.md#L13)
+- 技能目录：`~/.config/attackgraph/skills`（用户自管，不随包内置或复制）
 
 ## P1：交付质量与协作
 
@@ -104,7 +94,7 @@
 - `create_agent` 工具定义：[`packages/agent/src/multi-agent.ts:224`](../packages/agent/src/multi-agent.ts#L224)
 - `create_agent` 工具描述：[`packages/agent/src/multi-agent.ts:235`](../packages/agent/src/multi-agent.ts#L235)
 - 任务书参数说明：[`packages/agent/src/multi-agent.ts:225`](../packages/agent/src/multi-agent.ts#L225)
-- 多 Agent 模式提示：[`packages/agent/src/prompts.ts:115`](../packages/agent/src/prompts.ts#L115)
+- 多 Agent 编排提示（始终启用）：[`packages/agent/src/prompts.ts`](../packages/agent/src/prompts.ts)
 - 子 Agent 边界：[`packages/agent/src/prompts.ts:123`](../packages/agent/src/prompts.ts#L123)
 - 跨链回执强制规则：[`packages/agent/src/prompts.ts:131`](../packages/agent/src/prompts.ts#L131)
 - 技能必填校验：[`packages/agent/src/multi-agent.ts:140`](../packages/agent/src/multi-agent.ts#L140)

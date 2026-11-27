@@ -28,7 +28,7 @@ describe("golden: full task lifecycle", () => {
         op: "node.add",
         data: {
           id: "N1",
-          type: "observation",
+          type: "fact",
           status: "success",
           title: "Banner grab",
           lines: ["SSH-2.0-OpenSSH_8.9"],
@@ -46,7 +46,7 @@ describe("golden: full task lifecycle", () => {
       },
       {
         op: "edge.add",
-        data: { from: "N1", to: "N2", kind: "ready", label: "leads to" },
+        data: { from: "N1", to: "N2", kind: "ready", },
       },
     ]);
 
@@ -103,7 +103,7 @@ describe("golden: full task lifecycle", () => {
     nodes: [
       {
         id: "N1",
-        type: "observation",
+        type: "fact",
         status: "success",
         title: "Banner grab",
         lines: ["SSH-2.0-OpenSSH_8.9"],
@@ -137,7 +137,7 @@ describe("golden: full task lifecycle", () => {
       },
       {
         id: "N3",
-        type: "report",
+        type: "milestone",
         status: "success",
         title: "Task complete",
         lines: ["root obtained"],
@@ -147,9 +147,9 @@ describe("golden: full task lifecycle", () => {
       },
     ],
     edges: [
-      { from: "N1", to: "N2", kind: "ready", label: "leads to", style: "" },
-      { from: "N2", to: "MS1", kind: "success", label: "", style: "" },
-      { from: "MS1", to: "N3", kind: "success", label: "", style: "" },
+      { from: "N1", to: "N2", kind: "ready", style: "" },
+      { from: "N2", to: "MS1", kind: "success", style: "" },
+      { from: "MS1", to: "N3", kind: "success", style: "" },
     ],
     revision: 11,
   };
@@ -187,7 +187,7 @@ describe("golden: full task lifecycle", () => {
     log.append([
       {
         op: "node.add",
-        data: { id: "N1", type: "observation", status: "success", title: "one" },
+        data: { id: "N1", type: "fact", status: "success", title: "one" },
       },
     ]);
 
@@ -213,7 +213,7 @@ describe("golden: cross-canvas refs and chain summaries", () => {
     first.append([
       {
         op: "node.add",
-        data: { id: "N1", type: "observation", status: "success", title: "host up" },
+        data: { id: "N1", type: "fact", status: "success", title: "host up" },
       },
     ]);
 
@@ -280,72 +280,5 @@ describe("golden: cross-canvas refs and chain summaries", () => {
         refCount: 4,
       },
     ]);
-  });
-});
-
-describe("golden: legacy workspace log", () => {
-  it("replays a damaged v0.4 log with warnings", () => {
-    const envelope = (seq: number, op: string, data: unknown) =>
-      JSON.stringify({
-        v: 1,
-        seq,
-        ts: TS,
-        chain: "legacy",
-        agent: "claude",
-        op,
-        client_event_id: null,
-        data,
-      });
-
-    const text = [
-      envelope(1, "chain.create", { title: "Legacy" }),
-      envelope(2, "lane.add", { id: "recon" }),
-      "{not json",
-      envelope(4, "node.add", {
-        type: "lead",
-        status: "success",
-        title: "legacy lead",
-        lane: "recon",
-      }),
-      envelope(5, "node.add", { type: "info", status: "success", title: "new observation" }),
-      envelope(6, "edge.add", { from: "N1", to: "N9", kind: "success" }),
-    ].join("\n");
-
-    const parsed = parseEventLog(`${text}\n`, { chain: "legacy" });
-
-    expect(parsed.warnings.map((warning) => [warning.line, warning.code])).toEqual([
-      [2, "legacy_op"],
-      [3, "corrupt_line"],
-    ]);
-    expect(parsed.events.map((event) => event.seq)).toEqual([1, 4, 5, 6]);
-
-    const { projection, warnings } = projectEventsTolerant(parsed.events, { chain: "legacy" });
-
-    expect(projection.title).toBe("Legacy");
-    expect(projection.nodes).toEqual([
-      {
-        id: "N1",
-        type: "observation",
-        status: "success",
-        title: "legacy lead",
-        lines: [],
-        refs: [],
-        significance: null,
-        archived: false,
-      },
-      {
-        id: "N2",
-        type: "observation",
-        status: "success",
-        title: "new observation",
-        lines: [],
-        refs: [],
-        significance: null,
-        archived: false,
-      },
-    ]);
-    expect(projection.edges).toEqual([]);
-    expect(projection.revision).toBe(6);
-    expect(warnings).toEqual([expect.objectContaining({ seq: 6, code: "unknown_node" })]);
   });
 });

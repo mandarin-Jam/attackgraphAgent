@@ -268,7 +268,6 @@ describe("SDK wiring", () => {
       name: "评估任务",
       chain: "task-chain",
       targets: ["https://example.com"],
-      mode: "single",
       model: "gpt-4.1",
       store: new MemoryStore(),
     });
@@ -284,7 +283,6 @@ describe("SDK wiring", () => {
       chain: "root.auth",
       parentChain: "root",
       targets: ["https://example.com"],
-      mode: "multi",
       model: "gpt-4.1",
       store: new MemoryStore(),
     });
@@ -298,7 +296,6 @@ describe("SDK wiring", () => {
       name: "评估任务",
       chain: "task-chain",
       targets: ["https://example.com"],
-      mode: "single",
       model: "gpt-4.1",
       store: new MemoryStore(),
       reports: new ReportBook(),
@@ -322,7 +319,6 @@ describe("SDK wiring", () => {
       name: "评估任务",
       chain: "task-chain",
       targets: ["https://example.com"],
-      mode: "single",
       model: "gpt-4.1",
       store: new MemoryStore(),
     });

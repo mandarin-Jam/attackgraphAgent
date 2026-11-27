@@ -12,7 +12,7 @@ import { BODY_PADDING_Y, HEADER_HEIGHT, NODE_MIN_WIDTH, TITLE_LINE_HEIGHT } from
 function node(id: string, overrides: Partial<GraphNode> = {}): GraphNode {
   return {
     id,
-    type: "observation",
+    type: "fact",
     status: "success",
     title: `node ${id}`,
     lines: [],
@@ -24,7 +24,7 @@ function node(id: string, overrides: Partial<GraphNode> = {}): GraphNode {
 }
 
 function edge(from: string, to: string): GraphEdge {
-  return { from, to, kind: "success", label: "", style: "" };
+  return { from, to, kind: "success", style: "" };
 }
 
 function projection(nodes: GraphNode[], edges: GraphEdge[] = []): GraphProjection {

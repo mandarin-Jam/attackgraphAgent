@@ -42,7 +42,6 @@ describe("AttackgraphApiClient", () => {
       task: {
         name: "评估",
         targets: ["https://example.com"],
-        mode: "single",
         model: "gpt-4.1",
       },
     });

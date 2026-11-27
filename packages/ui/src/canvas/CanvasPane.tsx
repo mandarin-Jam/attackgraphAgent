@@ -11,6 +11,7 @@ import {
 import {
   Background,
   Controls,
+  MarkerType,
   MiniMap,
   ReactFlow,
   type ReactFlowInstance,
@@ -331,10 +332,19 @@ export function CanvasPane({
       });
     }
 
+    // Edges convey direction only: an arrowhead, never a text label.
+    const routedEdges = base.edges.map((edge) =>
+      edge.type === "routedEdge"
+        ? {
+            ...edge,
+            markerEnd: { type: MarkerType.ArrowClosed, color: STATUS_COLORS[edge.data.edge.kind] },
+          }
+        : edge,
+    );
     const next: FlowGraph = {
       ...base,
       nodes,
-      edges: [...base.edges, ...bindingEdges],
+      edges: [...routedEdges, ...bindingEdges],
     };
     latestFlowRef.current = next;
     return next;

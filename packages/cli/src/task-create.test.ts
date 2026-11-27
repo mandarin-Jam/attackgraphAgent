@@ -47,7 +47,6 @@ async function writeTaskYaml(): Promise<string> {
       "task:",
       "  name: yaml-name",
       "  targets: [https://yaml.example]",
-      "  mode: single",
       "  model: yaml/model",
       "  sandbox:",
       "    image: attackgraph/pentest:latest",
@@ -78,7 +77,6 @@ class FakePrompter implements Prompter {
     private readonly answers: {
       text?: Record<string, string>;
       targets?: string[];
-      mode?: "single" | "multi";
       confirm?: boolean;
     } = {},
   ) {}
@@ -102,7 +100,7 @@ class FakePrompter implements Prompter {
     _choices: readonly T[],
     defaultValue: T,
   ): Promise<T> {
-    return (this.answers.mode as T | undefined) ?? defaultValue;
+    return defaultValue;
   }
 
   async confirm(): Promise<boolean> {
@@ -147,7 +145,6 @@ describe("runTaskCreate", () => {
     const prompter = new FakePrompter({
       text: { 任务名称: "cli-name", "模型（provider/model）": "cli/model" },
       targets: ["https://cli.example"],
-      mode: "multi",
     });
 
     const code = await runTaskCreate(
@@ -167,7 +164,6 @@ describe("runTaskCreate", () => {
     expect(task).toMatchObject({
       name: "cli-name",
       targets: ["https://cli.example"],
-      mode: "multi",
       model: "cli/model",
     });
   });
@@ -210,7 +206,7 @@ describe("runTaskCreate", () => {
 
     expect(code).toBe(1);
     expect(errOut.join("\n")).toContain("请先运行");
-    expect(errOut.join("\n")).toContain("attackgraph serve");
+    expect(errOut.join("\n")).toContain("attackgraph");
   });
 
   it("rejects an explicitly requested missing config file", async () => {

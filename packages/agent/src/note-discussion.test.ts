@@ -16,7 +16,7 @@ function node(overrides: Partial<GraphNode> & Pick<GraphNode, "id">): GraphNode 
 }
 
 function edge(from: string, to: string, overrides: Partial<GraphEdge> = {}): GraphEdge {
-  return { from, to, kind: "success", label: "", style: "", ...overrides };
+  return { from, to, kind: "success", style: "", ...overrides };
 }
 
 function projection(nodes: GraphNode[], edges: GraphEdge[] = []): GraphProjection {
@@ -45,7 +45,7 @@ const anchor = node({
   lines: ["POST /rest/user/login", "返回 200 + token"],
 });
 
-const upstream = node({ id: "N1", type: "observation", title: "发现登录页", lines: ["/login"] });
+const upstream = node({ id: "N1", type: "fact", title: "发现登录页", lines: ["/login"] });
 const downstream = node({
   id: "N3",
   type: "suspicion",
@@ -58,7 +58,7 @@ describe("buildNoteDiscussionContext", () => {
     const context = buildNoteDiscussionContext(
       projection(
         [upstream, anchor, note, downstream],
-        [edge("N1", "N2", { label: "发现" }), edge("N2", "N3", { kind: "partial" })],
+        [edge("N1", "N2", { }), edge("N2", "N3", { kind: "partial" })],
       ),
       "U1",
     );

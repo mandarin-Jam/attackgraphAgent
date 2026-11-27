@@ -28,6 +28,10 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
 
   const highlightClass = data.highlighted === true ? " graph-node-highlighted" : "";
   const dimmedClass = data.dimmed === true && data.highlighted !== true ? " graph-node-dimmed" : "";
+  // Every running node is a current semantic focus; suspended nodes stay marked
+  // but do not compete for the breathing light.
+  const liveRunning = node.status === "running" && !isNote;
+  const suspended = node.status === "suspended" && !isNote;
   const noteTitle = isNote ? (node.lines[0] ?? node.title) : node.title;
   const bodyLines = isNote ? node.lines.slice(1) : node.lines;
 
@@ -35,7 +39,9 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
     <div
       className={`graph-node graph-node-${node.status}${isNote ? " graph-node-note" : ""}${
         selected ? " graph-node-selected" : ""
-      }${highlightClass}${dimmedClass}`}
+      }${highlightClass}${dimmedClass}${liveRunning ? " graph-node-live-host" : ""}${
+        suspended ? " graph-node-suspended-host" : ""
+      }`}
       style={{ borderColor: selected || data.highlighted ? "#ffffff" : undefined }}
     >
       <Handle type="target" position={Position.Left} className="flow-handle-hidden" />
@@ -45,7 +51,9 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
         </span>
         <span className="graph-node-type">{NODE_TYPE_LABELS[node.type]}</span>
         {isNote && <span className="graph-node-origin">用户</span>}
-        {!isNote && <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>}
+        {!isNote && !liveRunning && (
+          <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>
+        )}
         {data.onAnnotate !== undefined && (
           <button
             type="button"
@@ -123,11 +131,13 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
         )}
       </div>
 
+      {liveRunning && <span className="graph-node-live" aria-hidden="true" />}
+      {suspended && <span className="graph-node-suspended-dot" aria-hidden="true" />}
       <span className="graph-node-id" translate="no">
         {node.id}
       </span>
       <span className="visually-hidden" role="status">
-        {copied ? "节点内容已复制到剪贴板" : ""}
+        {liveRunning ? "进行中" : suspended ? "已挂起" : copied ? "节点内容已复制到剪贴板" : ""}
       </span>
       <Handle type="source" position={Position.Right} className="flow-handle-hidden" />
     </div>

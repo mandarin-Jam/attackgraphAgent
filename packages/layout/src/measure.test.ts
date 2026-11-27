@@ -17,7 +17,7 @@ import {
 function node(overrides: Partial<GraphNode> = {}): GraphNode {
   return {
     id: "N1",
-    type: "observation",
+    type: "fact",
     status: "success",
     title: "short",
     lines: [],

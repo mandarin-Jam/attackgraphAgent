@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { TASK_CONFIG_VERSION } from "./constants.js";
-import { TaskModeSchema } from "./ontology.js";
 
 const EXTRA_HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*:(?:host-gateway|[0-9A-Fa-f:.]+)$/;
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -15,11 +14,13 @@ export const SandboxConfigSchema = z.strictObject({
 
 export type SandboxConfig = z.infer<typeof SandboxConfigSchema>;
 
-/** `task:` block of `attackgraph-task.yaml` (IMPLEMENTATION §2.5). */
+/**
+ * `task:` block of `attackgraph-task.yaml` (IMPLEMENTATION §2.5). Tasks always
+ * run as multi-agent; there is no mode field.
+ */
 export const TaskSpecSchema = z.strictObject({
   name: z.string().min(1).max(2000),
   targets: z.array(z.string().min(1)).min(1),
-  mode: TaskModeSchema,
   model: z.string().min(1).max(200),
   /** Free-form task context (credentials, hints, token) shown to the agent. */
   description: z.string().max(4000).optional(),

@@ -4,41 +4,36 @@
 
 ## 环境要求
 
-- Linux x64
+- Linux x64、macOS，或 Windows（Windows 使用 Docker Desktop 的 Linux 容器）
 - Node.js >= 22.13.0
 - Docker（执行沙箱任务时需要）
 - 沙箱镜像：首次启动会使用默认镜像 `gammer0/attackgraph-toolset:latest` 并尝试拉取；可用 `~/.config/attackgraph/config.yaml` 的 `sandbox.image` 或任务的 `task.sandbox.image` 覆盖
 
 ## 安装与启动
 
-```bash
-npm install -g attackgraph-<version>.tgz
-attackgraph serve
-```
-
-`serve` 会：
-
-1. 创建 `~/.config/attackgraph/`；
-2. 把内置技能包复制到 `~/.config/attackgraph/skills/`（已存在则不覆盖，方便手工修改）；
-3. 首次启动时交互式配置模型 provider、API Key（输入不回显）与 Base URL，以及沙箱镜像；模型与镜像都写入 `~/.config/attackgraph/config.yaml`（权限 600）；
-4. 尝试拉取沙箱镜像，随后启动后端，并在终端为 TTY 时打开默认浏览器访问工作台。
-
-常用选项：
+从 [GitHub Releases](https://github.com/mandarin-Jam/attackgraphAgent/releases) 下载 `attackgraph-<version>.tgz`，然后全局安装并启动：
 
 ```bash
-attackgraph serve --no-open                 # 不自动打开浏览器
-attackgraph serve --port 8787              # 指定端口
-attackgraph serve --runs-dir ./runs        # 指定任务快照目录
-attackgraph serve --ui-dir <目录>          # 使用其他前端构建产物
-attackgraph serve --skills-dir <目录>      # 使用其他技能包目录
+npm install -g ./attackgraph-<version>.tgz
+attackgraph
 ```
+
+启动后会：
+
+1. 创建 `~/.config/attackgraph/` 与空的 `skills/`；
+2. 首次启动时交互式配置模型 provider、API Key（输入不回显）与 Base URL，以及沙箱镜像；模型与镜像都写入 `~/.config/attackgraph/config.yaml`（权限 600）；
+3. 尝试拉取沙箱镜像，随后启动后端，并在终端为 TTY 时打开默认浏览器访问工作台。
+
+技能包与工具目录都只从 `~/.config/attackgraph/` 读取，发布包不再内置或复制这些文件。
+
+`attackgraph` 默认监听 `127.0.0.1:8787`；如需换端口使用 `attackgraph --port <端口>`。
 
 首次启动之后，可直接编辑 `~/.config/attackgraph/config.yaml` 修改模型连接（`model.provider` / `model.api_key` / `model.base_url`）与默认镜像（`sandbox.image`）；任务配置仍使用当前工作目录下的 `attackgraph-task.yaml`。
 
 ## 数据位置
 
 - 任务快照：`./runs/<task-id>/`（当前工作目录）
-- 全局配置与技能：`~/.config/attackgraph/`
-- 全局漏洞索引：`~/.local/share/attackgraph/attackgraph.db`
+- 全局配置与技能：`~/.config/attackgraph/`；Windows 默认 `%APPDATA%\attackgraph\`
+- 全局漏洞索引：`~/.local/share/attackgraph/attackgraph.db`；Windows 默认 `%LOCALAPPDATA%\attackgraph\attackgraph.db`
 
 完整文档见仓库 README。

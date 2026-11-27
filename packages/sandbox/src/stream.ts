@@ -62,7 +62,7 @@ export interface DemuxedOutput {
 
 /**
  * Decode Docker's multiplexed stream format (8-byte header: type + length).
- * Plain (non-framed) streams are returned as stdout so TTY/legacy output works.
+ * Plain (non-framed) streams are returned as stdout so TTY output works.
  */
 export function demuxDockerOutput(buffer: Buffer): DemuxedOutput {
   if (buffer.length === 0) return { stdout: "", stderr: "" };

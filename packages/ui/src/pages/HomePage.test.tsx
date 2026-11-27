@@ -45,7 +45,6 @@ function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
     id: "t-1",
     name: "外部评估",
     targets: ["https://example.com"],
-    mode: "single",
     model: "fake-model",
     status: "completed",
     createdAt: "2026-11-14T00:00:00.000Z",
@@ -253,7 +252,6 @@ describe("HomePage", () => {
       task: {
         name: "新评估",
         targets: ["https://one.example", "https://two.example"],
-        mode: "single",
         model: "deepseek/deepseek-chat",
       },
     });

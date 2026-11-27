@@ -1,17 +1,17 @@
 import type { LayoutEdgeSection, LayoutResult } from "@attackgraph/layout";
 import type { GraphEdge, GraphNode, GraphProjection, NodeType } from "@attackgraph/shared";
+import type { EdgeMarker } from "@xyflow/react";
 
 /** UI-4: pure projection from server graph + layout into read-only flow data. */
 
 /** Display-only Chinese labels; persisted node types stay in English. */
 export const NODE_TYPE_LABELS: Readonly<Record<NodeType, string>> = Object.freeze({
-  observation: "探索",
+  intent: "意图",
   suspicion: "疑点",
-  asset: "资产",
   action: "行动",
-  vulnerability: "漏洞",
+  verification: "验证",
+  fact: "事实",
   milestone: "里程碑",
-  report: "报告",
   communication: "通信",
   note: "注释",
 });
@@ -66,6 +66,8 @@ export interface FlowRoutedEdge {
   target: string;
   selectable: false;
   data: RoutedEdgeData;
+  /** Direction-only edge: an arrowhead, never a text label. */
+  markerEnd?: EdgeMarker;
 }
 
 /** Solid line linking a note to its immutable anchor. */
@@ -96,10 +98,6 @@ export function filtersActive(filters: CanvasFilters): boolean {
 
 export function matchesFilters(node: GraphNode, filters: CanvasFilters): boolean {
   return filters.type === "all" || node.type === filters.type;
-}
-
-export function truncateEdgeLabel(label: string, max = 16): string {
-  return label.length > max ? `${label.slice(0, max)}…` : label;
 }
 
 export interface FlowGraphOptions {
@@ -142,11 +140,14 @@ export function buildFlowGraph(
         height: box.height,
         draggable: false,
         selectable: true,
-        data: { node, dimmed: active && !matchedIds.has(node.id) },
+        data: {
+          node,
+          dimmed: active && !matchedIds.has(node.id),
+        },
       };
     }),
     edges: edges.map((edge) => ({
-      id: `${edge.from}->${edge.to}:${edge.label}`,
+      id: `${edge.from}->${edge.to}`,
       type: "routedEdge",
       source: edge.from,
       target: edge.to,

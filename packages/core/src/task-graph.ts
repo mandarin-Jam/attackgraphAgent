@@ -154,8 +154,8 @@ export function resolveTaskRefs(projections: readonly GraphProjection[]): TaskRe
 
 /**
  * Canvas list for `graph_chains`: counts include archived nodes, with
- * `archivedCount` reported separately. `summaryCount` counts visible REPORT
- * nodes; `refCount` counts visible communication refs (DESIGN §8.1).
+ * `archivedCount` reported separately. `summaryCount` counts visible milestone
+ * nodes (graph summaries); `refCount` counts visible communication refs.
  */
 export function summarizeChains(projections: readonly GraphProjection[]): ChainSummary[] {
   return projections.map((projection) => {
@@ -169,7 +169,7 @@ export function summarizeChains(projections: readonly GraphProjection[]): ChainS
       nodeCount: projection.nodes.length,
       archivedCount: projection.nodes.length - visible.length,
       edgeCount: projection.edges.length,
-      summaryCount: visible.filter((node) => node.type === "report").length,
+      summaryCount: visible.filter((node) => node.type === "milestone").length,
       refCount: visible
         .filter((node) => node.type === "communication")
         .reduce((total, node) => total + node.refs.length, 0),

@@ -62,7 +62,7 @@ export class ApiClient {
 }
 
 export function connectionHint(baseUrl: string): string {
-  return `无法连接到 AttackGraph 服务（${baseUrl}）。请先运行 \`attackgraph serve\`，或通过 ATTACKGRAPH_SERVER_URL 指定服务地址。`;
+  return `无法连接到 AttackGraph 服务（${baseUrl}）。请先运行 \`attackgraph\`，或通过 ATTACKGRAPH_SERVER_URL 指定服务地址。`;
 }
 
 /** Turn transport failures into a message a CLI user can act on. */

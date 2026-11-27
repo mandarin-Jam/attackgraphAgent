@@ -18,15 +18,13 @@ const NODE_HEADER_FILL = "#161b24";
 const NODE_BORDER = "#2a3140";
 const TEXT = "#e6e8ee";
 const MUTED = "#9aa0b0";
-const LABEL_BG = "#0f1218";
-const LABEL_BORDER = "#3a4150";
+const REF_BORDER = "#3a4150";
 
 const MARGIN = 24;
 const LEGEND_HEIGHT = 40;
 const FOOTER_HEIGHT = 36;
 const MIN_WIDTH = 640;
 const NODE_RADIUS = 8;
-const EDGE_LABEL_MAX = 16;
 
 export function escapeXml(value: string): string {
   return value
@@ -53,27 +51,6 @@ function attrs(values: Readonly<Record<string, string | number>>): string {
 
 function pointAttr(point: LayoutPoint): string {
   return `${formatNumber(point.x)},${formatNumber(point.y)}`;
-}
-
-function truncateLabel(label: string): string {
-  const chars = [...label];
-  return chars.length > EDGE_LABEL_MAX ? `${chars.slice(0, EDGE_LABEL_MAX).join("")}…` : label;
-}
-
-interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-function intersects(left: Rect, right: Rect): boolean {
-  return !(
-    left.x + left.width < right.x ||
-    right.x + right.width < left.x ||
-    left.y + left.height < right.y ||
-    right.y + right.height < left.y
-  );
 }
 
 function routePoints(
@@ -319,7 +296,7 @@ function renderNode(node: GraphNode, box: LayoutNodeBox): string {
         height: REF_CHIP_HEIGHT - 4,
         rx: 4,
         fill: "none",
-        stroke: LABEL_BORDER,
+        stroke: REF_BORDER,
         "stroke-width": 1,
       })} />`,
       `<text ${attrs({
@@ -361,58 +338,9 @@ function renderMarker(status: NodeStatus): string {
   })}><path ${attrs({ d: "M 0 0 L 10 5 L 0 10 z", fill: color })} /></marker>`;
 }
 
-function placeEdgeLabel(
-  points: readonly LayoutPoint[],
-  label: string,
-  nodeRects: readonly Rect[],
-  placed: readonly Rect[],
-): { rect: Rect; anchor: "start" | "middle" | "end"; textX: number; textY: number } {
-  const midIndex = Math.max(0, Math.floor((points.length - 1) / 2));
-  const start = points[midIndex] ?? { x: 0, y: 0 };
-  const end = points[midIndex + 1] ?? start;
-  const mx = (start.x + end.x) / 2;
-  const my = (start.y + end.y) / 2;
-  const textWidth = measureText(label) * 0.62 + 10;
-
-  const candidates = [
-    { dx: 8, dy: -13, anchor: "start" as const },
-    { dx: -8, dy: -13, anchor: "end" as const },
-    { dx: 0, dy: -18, anchor: "middle" as const },
-    { dx: 0, dy: 10, anchor: "middle" as const },
-    { dx: 0, dy: -32, anchor: "middle" as const },
-  ];
-
-  for (const candidate of candidates) {
-    const left =
-      candidate.anchor === "start"
-        ? mx + candidate.dx
-        : candidate.anchor === "end"
-          ? mx + candidate.dx - textWidth
-          : mx + candidate.dx - textWidth / 2;
-    const rect: Rect = { x: left, y: my + candidate.dy, width: textWidth, height: 18 };
-
-    const blocked =
-      nodeRects.some((nodeRect) => intersects(rect, nodeRect)) ||
-      placed.some((other) => intersects(rect, other));
-    if (!blocked) {
-      const textX =
-        candidate.anchor === "start"
-          ? rect.x + 5
-          : candidate.anchor === "end"
-            ? rect.x + rect.width - 5
-            : rect.x + rect.width / 2;
-      return { rect, anchor: candidate.anchor, textX, textY: rect.y + 13 };
-    }
-  }
-
-  const rect: Rect = { x: mx - textWidth / 2, y: my - 52, width: textWidth, height: 18 };
-  return { rect, anchor: "middle", textX: mx, textY: rect.y + 13 };
-}
-
 function renderEdges(
   projection: GraphProjection,
   layout: LayoutResult,
-  nodeById: ReadonlyMap<string, GraphNode>,
   boxById: ReadonlyMap<string, LayoutNodeBox>,
 ): string {
   const edgeByKey = new Map<string, GraphEdge>();
@@ -420,14 +348,6 @@ function renderEdges(
     edgeByKey.set(`${edge.from}>${edge.to}`, edge);
   }
 
-  const nodeRects: Rect[] = [];
-  for (const box of layout.nodes) {
-    const node = nodeById.get(box.id);
-    if (node === undefined || node.archived) continue;
-    nodeRects.push({ x: box.x - 4, y: box.y - 4, width: box.width + 8, height: box.height + 8 });
-  }
-
-  const placedLabels: Rect[] = [];
   const parts: string[] = [`<g class="edges">`];
 
   for (const route of layout.edges) {
@@ -452,33 +372,6 @@ function renderEdges(
         "marker-end": `url(#arrow-${edge.kind})`,
       })} />`,
     );
-
-    if (edge.label.length > 0) {
-      const label = truncateLabel(edge.label);
-      const placed = placeEdgeLabel(points, label, nodeRects, placedLabels);
-      placedLabels.push(placed.rect);
-
-      parts.push(
-        `<rect ${attrs({
-          x: placed.rect.x,
-          y: placed.rect.y,
-          width: placed.rect.width,
-          height: placed.rect.height,
-          rx: 4,
-          fill: LABEL_BG,
-          stroke: LABEL_BORDER,
-          "stroke-width": 1,
-        })} />`,
-        `<text ${attrs({
-          x: placed.textX,
-          y: placed.textY,
-          fill: "#c8cede",
-          "font-size": 11,
-          "text-anchor": placed.anchor,
-          "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
-        })}>${escapeXml(label)}</text>`,
-      );
-    }
   }
 
   parts.push(`</g>`);
@@ -521,7 +414,7 @@ export function renderSvg(projection: GraphProjection, layout: LayoutResult): st
     `<rect ${attrs({ x: 0, y: 0, width, height, fill: BACKGROUND })} />`,
     renderLegend(width),
     `<g class="graph" ${attrs({ transform: `translate(${MARGIN}, ${MARGIN + LEGEND_HEIGHT})` })}>`,
-    renderEdges(projection, layout, nodeById, boxById),
+    renderEdges(projection, layout, boxById),
     nodeParts.join(""),
     `</g>`,
     renderFooter(width, height, nodes, projection.revision),

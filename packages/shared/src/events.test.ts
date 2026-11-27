@@ -45,7 +45,7 @@ describe("event payloads", () => {
     const event = EventSchema.parse({
       ...base,
       op: "node.add",
-      data: { id: "V1", type: "observation", status: "success", title: "GET /" },
+      data: { id: "V1", type: "fact", status: "success", title: "GET /" },
     });
 
     if (event.op !== "node.add") throw new Error("expected node.add");
@@ -58,7 +58,7 @@ describe("event payloads", () => {
       ...base,
       op: "node.add",
       data: {
-        type: "observation",
+        type: "fact",
         status: "ready",
         title: "线索",
         refs: ["other-chain"],

@@ -15,7 +15,7 @@ import {
 import { NodeStatusSchema } from "./ontology.js";
 import { ChainNameSchema, NodeIdSchema } from "./refs.js";
 
-/** The seven event operations; lane.* and other removed ops are ignored on replay. */
+/** The seven event operations; unknown ops are rejected and skipped on replay. */
 export const EVENT_OPS = [
   "chain.create",
   "node.add",

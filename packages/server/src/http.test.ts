@@ -23,7 +23,6 @@ const config: TaskConfigFile = {
   task: {
     name: "example.com",
     targets: ["https://example.com"],
-    mode: "single",
     model: "provider/model",
   },
 };
@@ -165,7 +164,7 @@ describe("HTTP graph endpoints", () => {
     const events = await service.eventStore(taskId);
     await events.append("root", [
       { op: "chain.create", data: { title: "Root" } },
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "one" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
       { op: "node.add", data: { id: "N2", type: "action", status: "running", title: "two" } },
       { op: "edge.add", data: { from: "N1", to: "N2" } },
     ]);
@@ -196,7 +195,7 @@ describe("HTTP graph endpoints", () => {
     const taskId = await createTask();
     const base = `/api/tasks/${taskId}/chains/root/nodes`;
     await (await service.eventStore(taskId)).append("root", [
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "扫描" } },
     ]);
 
     const created = await call(base, {
@@ -234,7 +233,7 @@ describe("HTTP graph endpoints", () => {
         nodes: Array<{ id: string; x: number; y: number; width: number }>;
       }
     ).nodes.find((node) => node.id === "U1");
-    // Automatic placement owns notes; a legacy drag position must not win.
+    // Automatic placement owns notes; a stored drag position must not win.
     expect(layoutNote).toBeDefined();
     expect(layoutNote).not.toMatchObject({ x: 120, y: 80 });
 
@@ -248,7 +247,7 @@ describe("HTTP graph endpoints", () => {
     const bad = await call(base, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ anchor: "N1", type: "observation" }),
+      body: JSON.stringify({ anchor: "N1", type: "fact" }),
     });
     expect(bad.status).toBe(400);
     expect(
@@ -312,7 +311,7 @@ describe("HTTP SSE", () => {
       await events.append("root", [
         {
           op: "node.add",
-          data: { id: "N1", type: "observation", status: "success", title: "one" },
+          data: { id: "N1", type: "fact", status: "success", title: "one" },
         },
       ]);
       await readUntil((value) => value.includes("event: graph.revision"));

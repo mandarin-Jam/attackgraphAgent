@@ -89,7 +89,6 @@ function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
     id: TASK_ID,
     name: "任务一",
     targets: ["https://example.com"],
-    mode: "single",
     model: "fake-model",
     status: "running",
     createdAt: "2026-11-14T00:00:00.000Z",

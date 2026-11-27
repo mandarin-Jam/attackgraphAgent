@@ -1,65 +1,34 @@
 # AttackGraph
 
-图原生的垂直渗透 Agent。Agent 的每一步判断、证据与结论都会写入追加式事件日志，并实时投影为可查看、可导出的攻击图。
+图原生的垂直渗透 Agent。
 
-## 功能
+## 核心功能
 
-- **攻击图谱**：节点、边与证据自动沉淀为图，支持画布查看、实时更新与 SVG 导出。
-- **单 / 多 Agent**：任务可选择单 Agent 或 root + 子 Agent 协作模式。
-- **沙箱执行**：每个任务使用独立的 Docker 容器与网络，命令、文件与进程操作都在容器内完成。
-- **工具集镜像**：内置 nmap、ffuf、nuclei、sqlmap、curl 等渗透工具及 nuclei 模板、字典。
-- **任务总结与报告**：生成任务总结、漏洞列表、Markdown 报告、CSV/JSON/SARIF 与覆盖率数据。
-- **本地工作台**：浏览器中查看任务、攻击图、报告与产出物，支持暂停、恢复、取消与删除任务。
-- **漏洞索引**：跨任务、跨工作目录检索与统计漏洞。
-- **操作者注释**：在画布上为节点添加只读讨论注释，注释会进入后续模型上下文。
+把每一步判断、证据与结论写入追加式事件日志，实时投影为可查看、可导出的攻击图；任务在独立 Docker 沙箱中由 root Agent 协调子 Agent 执行，并生成任务总结与漏洞报告。
 
 ## 环境要求
 
-- Linux x64
+- Linux x64、macOS，或 Windows（Windows 使用 Docker Desktop 的 Linux 容器）
 - Node.js >= 22.13.0
-- Docker（执行沙箱任务时需要）
+- Docker（执行沙箱任务时需要；Windows 会自动连接 `//./pipe/docker_engine`）
 - 可访问模型 API；首次启动会拉取默认工具集镜像
 
 ## 安装与启动
 
 ### 发布包
 
-```bash
-npm install -g attackgraph-<version>.tgz
-attackgraph serve
-```
-
-`serve` 默认监听 `127.0.0.1:8787`，启动后自动打开浏览器工作台。常用选项：
+从 [GitHub Releases](https://github.com/mandarin-Jam/attackgraphAgent/releases) 下载 `attackgraph-<version>.tgz`，然后全局安装并启动：
 
 ```bash
-attackgraph serve --port 8787 --runs-dir ./runs --no-open
+npm install -g ./attackgraph-<version>.tgz
+attackgraph
 ```
 
-| 选项                  | 说明                                               |
-| --------------------- | -------------------------------------------------- |
-| `--port <端口>`       | 监听端口，默认 `8787`                              |
-| `--runs-dir <目录>`   | 任务快照目录，默认 `./runs`                        |
-| `--tools-file <文件>` | 工具目录覆盖文件，默认 `./.attackgraph/tools.json` |
-| `--db <路径>`         | 全局漏洞索引数据库路径                             |
-| `--no-open`           | 不自动打开浏览器                                   |
-| `--ui-dir <目录>`     | 指定前端构建产物                                   |
-| `--skills-dir <目录>` | 指定技能包目录                                     |
-
-### 从源码运行
-
-```bash
-pnpm install
-pnpm build
-node packages/cli/dist/main.js serve
-
-# 或者构建可全局安装的发布包
-pnpm package
-npm install -g packages/release/dist/attackgraph-<version>.tgz
-```
+`attackgraph` 默认监听 `127.0.0.1:8787`，启动后自动打开浏览器工作台；如需换端口使用 `attackgraph --port <端口>`。
 
 ## 首次配置
 
-首次启动会创建 `~/.config/attackgraph/`，复制可编辑的技能包，并提示配置模型与沙箱镜像。所有配置写入 `~/.config/attackgraph/config.yaml`（权限 `600`）：
+首次启动会创建 `~/.config/attackgraph/` 与 `skills/`，并提示配置模型与沙箱镜像。所有配置写入 `~/.config/attackgraph/config.yaml`（权限 `600`）：
 
 ```yaml
 model:
@@ -73,9 +42,8 @@ sandbox:
 - `model.provider` 必须与任务的 `task.model` 前缀一致。
 - 省略 `base_url` 时使用 provider 的默认地址；`openai-compatible` 必须显式填写。
 - 删除 `sandbox.image` 表示不使用沙箱，此时任务没有命令执行能力。
-- 配置目录可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
 
-模型连接只从该文件读取，不读取环境变量或 `.env`。
+模型连接只从该文件读取，不读取环境变量或 `.env`。技能包（`skills/<name>/SKILL.md`）与工具目录（`tools.json`）不会自动生成，需要时在 `~/.config/attackgraph/` 下自行创建。
 
 ## 创建任务
 
@@ -87,8 +55,8 @@ task:
   name: example-assessment
   targets:
     - https://example.com
-  mode: single # single | multi
   model: deepseek/deepseek-flash
+  description: 凭据、范围或提示等上下文，会提供给 Agent # 可省略
   sandbox:
     image: gammer0/attackgraph-toolset:latest # 可省略，沿用全局配置
 ```
@@ -101,44 +69,55 @@ attackgraph task create --config ./attackgraph-task.yaml
 
 任务创建后立即开始执行，可在工作台中暂停、恢复、取消或删除。`task.model` 支持 `deepseek/<model>`、`openai/<model>` 与 `openai-compatible/<model>`。`targets` 只用于提示词与报告语义，不作为运行期访问限制。
 
-## 工具集镜像
+## 攻击图节点类型
 
-默认镜像 `gammer0/attackgraph-toolset:latest` 会在首次使用沙箱时自动拉取，本地已存在则直接使用。
+节点类型定义在 [`packages/shared/src/ontology.ts`](packages/shared/src/ontology.ts)，Agent 可写 7 类，`note` 仅由操作者创建：
+
+| type | 含义 | 创建方式 |
+| --- | --- | --- |
+| `intent` | 意图：根据已有事实和其他 agent 信息，下一步想尝试什么 | `graph_add` |
+| `suspicion` | 疑点：怀疑可能存在漏洞的接口、功能或配置 | `graph_add` |
+| `action` | 行动：由 intent/suspicion 驱动的执行指令或尝试 | `graph_add` |
+| `verification` | 验证：动作执行后对疑点/意图的验证结果 | `graph_add` / `graph_update` |
+| `fact` | 事实：已经获得或已经证实的信息 | `graph_add`，通常由 verification 成功产生 |
+| `milestone` | 里程碑：阶段性成果或任务总结 | 人工规则 / `graph_summary` |
+| `communication` | 通信：跨 chain / agent 的引用与回执 | `graph_link` / `communicate` |
+| `note` | 注释：操作者批注，绑定到已有节点 | 仅操作者，Agent 不得创建 |
+
+节点类型创建后不可修改。状态表示语义进度：
+
+- `ready`：已创建但尚未开始推理；
+- `running`：LLM 当前正在推理这个节点的语义，同一 chain 最多一个；
+- `suspended`：被通信/用户代理/任务暂停打断，保留上下文，可恢复；
+- `success` / `fail` / `partial`：语义已有结论；
+- `abandoned`：主动放弃，不再恢复。
+
+蓝光跟随所有 `running` 节点，而不是最新节点；`suspended` 节点使用独立的挂起标记。
+
+## 工具集镜像与工具目录
+
+默认镜像 `gammer0/attackgraph-toolset:latest` 会在首次使用沙箱时自动拉取，本地已存在则直接使用。镜像内置 nmap、ffuf、nuclei、sqlmap、curl 等工具，并固化 nuclei 模板与常用字典，运行期扫描不需要访问 GitHub。
 
 - 使用其他镜像：修改 `config.yaml` 的 `sandbox.image`，或为单个任务设置 `task.sandbox.image`。
-- 镜像内已固化 nuclei 模板与常用字典，运行期扫描不需要访问 GitHub。
 - 镜像默认用户为 uid 1000 的 `pentester`；若宿主进程 uid 不同，挂载到容器的 `/workspace` 可能不可写。
 - 自定义工具集可基于 `docker/toolset/Dockerfile` 构建，构建方式见该目录与 `scripts/build-toolset.sh`。
 
-## 工具目录（可选）
-
-默认读取镜像内的 `/opt/attackgraph/tools.json`。如需为当前工作目录追加或调整工具说明，可创建 `.attackgraph/tools.json`：
+工具目录只用于提示词展示，实际调用仍由 Agent 通过 `run_command` 组合执行。目录只从 `~/.config/attackgraph/tools.json` 读取，需要自行创建，可自由编辑或替换：
 
 ```json
 {
   "version": 1,
   "tools": [
-    {
-      "name": "nmap",
-      "description": "端口与服务扫描；-sV 识别版本，-oX 输出 XML。",
-      "usage": "nmap -Pn -sT -sV --top-ports 100 <target> -oX /workspace/nmap.xml"
-    }
+    { "name": "nmap", "description": "端口与服务扫描；-sV 识别版本，-oX 输出 XML。" }
   ]
 }
 ```
 
-该文件对所有任务生效，并以只读方式挂载进容器。目录只用于提示词展示，实际调用仍由 Agent 通过 `run_command` 组合执行。目录格式非法会导致任务启动失败。
+目录格式非法会导致任务启动失败；删除该文件表示不再向提示词注入工具目录。
 
 ## 数据位置
 
 - 任务快照：`./runs/<task-id>/`，包含事件日志、攻击图、任务总结、漏洞报告与导出文件；删除任务时整目录删除。
-- 全局漏洞索引：默认 `~/.local/share/attackgraph/attackgraph.db`，可用 `ATTACKGRAPH_DB_PATH` 或 `--db` 覆盖。
-- 全局配置与技能包：`~/.config/attackgraph/`。
+- 全局漏洞索引：默认 `~/.local/share/attackgraph/attackgraph.db`；Windows 默认 `%LOCALAPPDATA%\attackgraph\attackgraph.db`。
+- 全局配置、技能包与工具目录：默认 `~/.config/attackgraph/`；Windows 默认 `%APPDATA%\attackgraph\`。
 - 用 `attackgraph index scan` 可将已有任务快照导入全局漏洞索引。
-
-## 运行说明
-
-- 本地后端只监听 loopback 地址，浏览器是唯一客户端。
-- 每个任务使用独立的 Docker 容器与非 internal bridge 网络，容器直接访问目标；容器是唯一的执行边界。
-- 未配置沙箱镜像时不会注册任何动作工具，也不会回退到宿主执行。
-- 任务、Agent 与沙箱数量不设上限，由宿主资源控制。

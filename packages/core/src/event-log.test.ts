@@ -72,7 +72,7 @@ describe("EventLog append", () => {
     const log = makeLog();
 
     try {
-      log.append([{ op: "node.add", data: { type: "observation" } }]);
+      log.append([{ op: "node.add", data: { type: "fact" } }]);
       throw new Error("expected append to throw");
     } catch (error) {
       expect(error).toBeInstanceOf(AttackgraphError);

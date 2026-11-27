@@ -5,12 +5,12 @@ import { graphStatus } from "./graph-tools.js";
 
 function projection(
   nodes: number,
-  options: { running?: number; report?: boolean } = {},
+  options: { running?: number; milestone?: boolean } = {},
 ): GraphProjection {
   const running = options.running ?? 0;
   const list: GraphProjection["nodes"] = Array.from({ length: nodes }, (_value, index) => ({
     id: `N${index + 1}`,
-    type: options.report && index === nodes - 1 ? "report" : "action",
+    type: options.milestone && index === nodes - 1 ? "milestone" : "action",
     status: index < running ? "running" : "success",
     title: `节点 ${index + 1} 的标题`,
     lines: [],
@@ -30,7 +30,6 @@ function projection(
       from: `N${index + 1}`,
       to: node.id,
       kind: "success" as const,
-      label: "",
       style: "" as const,
     })),
   };
@@ -43,7 +42,7 @@ describe("formatGraphContext", () => {
 
     expect(text).toContain("chain: root | revision: 3");
     expect(text).toContain("running: 1");
-    expect(text).toContain("未收尾的 running 节点");
+    expect(text).toContain("当前 running 节点");
     expect(text).toContain("跨 chain 引用");
     expect(text).toContain("other/N1");
     expect(text).toContain("提示");
@@ -80,13 +79,13 @@ describe("buildCheckpoint", () => {
 
   it("lists unresolved checks before finishing", () => {
     const text = buildCheckpoint(graphStatus(projection(4, { running: 1 })), "before_finish");
-    expect(text).toContain("尚无 REPORT 总结");
+    expect(text).toContain("尚无里程碑总结");
     expect(text).toContain("running 节点未收尾");
     expect(text).toContain("不会阻塞");
   });
 
   it("reports a clean checkpoint when the graph is ready", () => {
-    const text = buildCheckpoint(graphStatus(projection(3, { report: true })), "phase_switch");
+    const text = buildCheckpoint(graphStatus(projection(3, { milestone: true })), "phase_switch");
     expect(text).toContain("当前检查未发现问题");
     expect(text).toContain("graph_summary");
   });
@@ -102,7 +101,7 @@ function operatorProjection(options: { archiveAnchor?: boolean; empty?: boolean 
     nodes: [
       {
         id: "N1",
-        type: "observation" as const,
+        type: "fact" as const,
         status: "fail" as const,
         title: "/admin 返回 403",
         lines: ["GET /admin -> 403"],

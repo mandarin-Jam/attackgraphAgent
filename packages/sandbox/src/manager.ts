@@ -157,6 +157,21 @@ export function assertExtraHosts(values: readonly string[] | undefined): string[
   });
 }
 
+/** Windows drive paths (`C:\dir`) contain a colon that is part of the path. */
+function isWindowsDrivePath(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(path);
+}
+
+/** Colons are only legal as the Windows drive separator, never mid-path. */
+function hasIllegalColon(path: string): boolean {
+  return isWindowsDrivePath(path) ? path.slice(2).includes(":") : path.includes(":");
+}
+
+/** Docker Desktop accepts forward slashes for Windows bind sources. */
+function dockerBindSource(source: string): string {
+  return isWindowsDrivePath(source) ? source.replace(/\\/g, "/") : source;
+}
+
 /** Validate bind mounts before building Docker `Binds` entries. */
 export function assertMounts(mounts: readonly SandboxMount[] | undefined): string[] {
   if (mounts === undefined) return [];
@@ -167,7 +182,7 @@ export function assertMounts(mounts: readonly SandboxMount[] | undefined): strin
     if (
       !isAbsolute(source) ||
       !isAbsolute(target) ||
-      source.includes(":") ||
+      hasIllegalColon(source) ||
       target.includes(":") ||
       source.includes("\0") ||
       target.includes("\0")
@@ -181,7 +196,7 @@ export function assertMounts(mounts: readonly SandboxMount[] | undefined): strin
       throw new AttackgraphError("VALIDATION_ERROR", "挂载目标重复", { target });
     }
     targets.add(target);
-    return `${source}:${target}:${mount.readOnly === true ? "ro" : "rw"}`;
+    return `${dockerBindSource(source)}:${target}:${mount.readOnly === true ? "ro" : "rw"}`;
   });
 }
 
@@ -396,14 +411,10 @@ export class SandboxManager {
     return taskId === undefined ? all : all.filter((sandbox) => sandbox.taskId === taskId);
   }
 
-  /** Docker-side view, including containers from earlier processes. */
-  async listContainers(taskId: string): Promise<SandboxContainerInfo[]> {
+  private async listContainersByLabel(label: string): Promise<SandboxContainerInfo[]> {
     try {
       return await this.withTimeout(
-        this.docker.listContainers({
-          all: true,
-          filters: { label: [`${TASK_LABEL}=${taskId}`] },
-        }),
+        this.docker.listContainers({ all: true, filters: { label: [label] } }),
         "列出容器",
       );
     } catch (error) {
@@ -411,9 +422,17 @@ export class SandboxManager {
     }
   }
 
-  /** Best-effort cleanup of every container carrying the task label. */
-  async cleanupTask(taskId: string): Promise<string[]> {
-    const containers = await this.listContainers(taskId);
+  /** Docker-side view, including containers from earlier processes. */
+  async listContainers(taskId: string): Promise<SandboxContainerInfo[]> {
+    return this.listContainersByLabel(`${TASK_LABEL}=${taskId}`);
+  }
+
+  /** Every container created by any AttackGraph task, including old processes. */
+  async listManagedContainers(): Promise<SandboxContainerInfo[]> {
+    return this.listContainersByLabel(`${MANAGED_LABEL}=true`);
+  }
+
+  private async cleanupContainers(containers: readonly SandboxContainerInfo[]): Promise<string[]> {
     const removed: string[] = [];
     for (const info of containers) {
       try {
@@ -424,6 +443,16 @@ export class SandboxManager {
       }
     }
     return removed;
+  }
+
+  /** Best-effort cleanup of every container carrying the task label. */
+  async cleanupTask(taskId: string): Promise<string[]> {
+    return this.cleanupContainers(await this.listContainers(taskId));
+  }
+
+  /** Best-effort cleanup of every managed container (startup recovery). */
+  async cleanupManagedContainers(): Promise<string[]> {
+    return this.cleanupContainers(await this.listManagedContainers());
   }
 
   /** Destroy every container this manager created; safe to call on shutdown. */

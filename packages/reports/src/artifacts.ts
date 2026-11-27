@@ -135,7 +135,8 @@ async function statArtifact(
     if (!info.isFile()) return null;
     return {
       kind,
-      name: relativePath,
+      // API artifact names always use POSIX separators, even on Windows.
+      name: relativePath.replace(/\\/g, "/"),
       bytes: info.size,
       modifiedAt: info.mtime.toISOString(),
     };

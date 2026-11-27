@@ -3,7 +3,51 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiClient } from "./client.js";
-import { describeServeError, runServe, type ServeIo, startServe } from "./serve.js";
+import {
+  browserCommand,
+  describeServeError,
+  resolveSkillsDir,
+  resolveToolsFile,
+  runServe,
+  type ServeIo,
+  startServe,
+} from "./serve.js";
+
+describe("browserCommand", () => {
+  it("uses a platform-appropriate opener", () => {
+    expect(browserCommand("http://127.0.0.1:8787", "win32")).toEqual({
+      command: "cmd",
+      args: ["/c", "start", "", "http://127.0.0.1:8787"],
+    });
+    expect(browserCommand("http://127.0.0.1:8787", "darwin")).toEqual({
+      command: "open",
+      args: ["http://127.0.0.1:8787"],
+    });
+    expect(browserCommand("http://127.0.0.1:8787", "linux")).toEqual({
+      command: "xdg-open",
+      args: ["http://127.0.0.1:8787"],
+    });
+  });
+});
+
+describe("resolve per-user paths", () => {
+  it("reads skills and the tool catalog only from the config directory", () => {
+    const previous = process.env.ATTACKGRAPH_CONFIG_DIR;
+    process.env.ATTACKGRAPH_CONFIG_DIR = join(tmpdir(), "attackgraph-config-test");
+    try {
+      expect(resolveSkillsDir(process.cwd())).toBe(
+        join(tmpdir(), "attackgraph-config-test", "skills"),
+      );
+      expect(resolveToolsFile(process.cwd())).toBe(
+        join(tmpdir(), "attackgraph-config-test", "tools.json"),
+      );
+      expect(resolveSkillsDir(process.cwd(), "./custom")).toBe(join(process.cwd(), "custom"));
+    } finally {
+      if (previous === undefined) delete process.env.ATTACKGRAPH_CONFIG_DIR;
+      else process.env.ATTACKGRAPH_CONFIG_DIR = previous;
+    }
+  });
+});
 
 let dir: string;
 let running: Array<{ close: () => Promise<void> }>;
@@ -65,7 +109,6 @@ describe("startServe", () => {
       task: {
         name: "example",
         targets: ["https://example.com"],
-        mode: "single",
         model: "provider/model",
       },
     });

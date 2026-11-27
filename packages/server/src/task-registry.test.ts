@@ -22,7 +22,6 @@ async function create(instance: TaskRegistry, name = "example.com") {
   return instance.create({
     name,
     targets: ["https://example.com"],
-    mode: "single",
     model: "provider/model",
   });
 }
@@ -64,7 +63,6 @@ describe("TaskRegistry.create", () => {
       chain: "web",
       name: "custom",
       targets: ["https://example.com"],
-      mode: "multi",
       model: "provider/model",
     });
 
@@ -80,7 +78,6 @@ describe("TaskRegistry.create", () => {
       id: "task-1",
       name: "duplicate",
       targets: ["https://example.com"],
-      mode: "single" as const,
       model: "provider/model",
     };
 
@@ -95,7 +92,6 @@ describe("TaskRegistry.create", () => {
         id: "../escape",
         name: "bad",
         targets: ["https://example.com"],
-        mode: "single",
         model: "provider/model",
       }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
@@ -104,7 +100,7 @@ describe("TaskRegistry.create", () => {
   it("rejects invalid task input", async () => {
     const tasks = registry();
     await expect(
-      tasks.create({ name: "", targets: [], mode: "single", model: "m" }),
+      tasks.create({ name: "", targets: [], model: "m" }),
     ).rejects.toBeInstanceOf(Error);
   });
 });

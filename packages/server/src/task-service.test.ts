@@ -23,7 +23,6 @@ function config(overrides: Partial<TaskConfigFile["task"]> = {}): TaskConfigFile
     task: {
       name: "example.com",
       targets: ["https://example.com"],
-      mode: "single",
       model: "provider/model",
       ...overrides,
     },
@@ -66,7 +65,7 @@ describe("TaskService tasks", () => {
     const tasks = service();
     expect(() => tasks.getTask("missing")).toThrow(/task not found/);
     await expect(
-      tasks.createTask({ version: 1, task: { name: "", targets: [], mode: "single", model: "m" } }),
+      tasks.createTask({ version: 1, task: { name: "", targets: [], model: "m" } }),
     ).rejects.toBeDefined();
   });
 
@@ -91,7 +90,7 @@ describe("TaskService graph, layout, and SVG", () => {
     const events = await tasks.eventStore("task-1");
     await events.append("root", [
       { op: "chain.create", data: { title: "Root canvas" } },
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "one" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
     ]);
 
     const graph = await tasks.graph("task-1", "root");
@@ -108,7 +107,7 @@ describe("TaskService graph, layout, and SVG", () => {
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
     await events.append("root", [
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "one" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
       { op: "node.add", data: { id: "N2", type: "action", status: "running", title: "two" } },
       { op: "edge.add", data: { from: "N1", to: "N2" } },
     ]);
@@ -127,7 +126,7 @@ describe("TaskService graph, layout, and SVG", () => {
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
     await events.append("root", [
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "one" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
     ]);
     const first = await tasks.layout("task-1", "root");
 
@@ -151,8 +150,8 @@ describe("TaskService graph, layout, and SVG", () => {
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
     await events.append("root", [
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
-      { op: "node.add", data: { id: "N2", type: "asset", status: "success", title: "主机" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "扫描" } },
+      { op: "node.add", data: { id: "N2", type: "fact", status: "success", title: "主机" } },
     ]);
 
     const created = await tasks.createUserNode("task-1", "root", {
@@ -185,23 +184,23 @@ describe("TaskService graph, layout, and SVG", () => {
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
     await events.append("root", [
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "扫描" } },
     ]);
 
     await expect(
-      tasks.createUserNode("task-1", "root", { anchor: "N1", type: "observation" }),
+      tasks.createUserNode("task-1", "root", { anchor: "N1", type: "fact" }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(
       tasks.createUserNode("task-1", "root", { anchor: "N9", lines: ["无绑定"] }),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 
-  it("keeps automatic note placement even when a legacy drag position exists", async () => {
+  it("keeps automatic note placement even when a stored drag position exists", async () => {
     const tasks = service();
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
     await events.append("root", [
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "扫描" } },
     ]);
     await tasks.createUserNode("task-1", "root", { anchor: "N1", lines: ["人工备注"] });
     await tasks.layout("task-1", "root");
@@ -222,7 +221,7 @@ describe("TaskService graph, layout, and SVG", () => {
     );
 
     await events.append("root", [
-      { op: "node.add", data: { id: "N2", type: "observation", status: "success", title: "扫描" } },
+      { op: "node.add", data: { id: "N2", type: "fact", status: "success", title: "扫描" } },
     ]);
     await expect(
       tasks.setUserNodePosition("task-1", "root", "N2", { x: 1, y: 2 }),

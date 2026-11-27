@@ -80,9 +80,8 @@ describe("loadRulesetFromYaml", () => {
     });
   });
 
-  it("accepts and ignores the legacy lane field", () => {
-    const ruleset = oneRule({ lane: "recon" });
-    expect(ruleset.rules[0]?.rule.lane).toBe("recon");
+  it("rejects the removed lane field", () => {
+    expect(() => oneRule({ lane: "recon" })).toThrow();
   });
 
   it("rejects invalid YAML", () => {
@@ -159,15 +158,15 @@ describe("renderRuleTitle", () => {
 
   it("substitutes every supported placeholder", () => {
     expect(
-      renderRuleTitle("{match}|{g1}|{g2}|{g:user}|{kind}|{rule}|{lane}|{node}", {
+      renderRuleTitle("{match}|{g1}|{g2}|{g:user}|{kind}|{rule}|{node}", {
         ...baseContext,
         nodeId: "N7",
       }),
-    ).toBe("full|g-one|g-two|alice|flag|r1|-|N7");
+    ).toBe("full|g-one|g-two|alice|flag|r1|N7");
   });
 
-  it("renders {node} as observation when there is no trigger node", () => {
-    expect(renderRuleTitle("{node}", baseContext)).toBe("observation");
+  it("renders {node} as intent when there is no trigger node", () => {
+    expect(renderRuleTitle("{node}", baseContext)).toBe("intent");
   });
 
   it("renders missing capture groups as empty strings", () => {

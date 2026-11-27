@@ -37,7 +37,6 @@ const config: TaskConfigFile = {
   task: {
     name: "integration.example",
     targets: ["https://example.com"],
-    mode: "multi",
     model: "fake-model",
   },
 };
@@ -128,7 +127,7 @@ describe("INT-1 service → graph → layout → SSE", () => {
     const events = await service.eventStore(record.id);
     await events.append("root", [
       { op: "chain.create", data: { title: "Integration root" } },
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "入口" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "入口" } },
       { op: "node.add", data: { id: "N2", type: "action", status: "running", title: "扫描" } },
       { op: "edge.add", data: { from: "N1", to: "N2" } },
     ]);
@@ -152,7 +151,7 @@ describe("INT-1 service → graph → layout → SSE", () => {
     const record = await service.createTask(config);
     const events = await service.eventStore(record.id);
     await events.append("root", [
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "A" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "A" } },
       { op: "node.add", data: { id: "N2", type: "action", status: "success", title: "B" } },
       { op: "edge.add", data: { from: "N1", to: "N2" } },
     ]);
@@ -182,7 +181,7 @@ describe("INT-2 multi-agent chains and refs", () => {
             op: "node.add",
             data: {
               id: "N1",
-              type: "observation",
+              type: "fact",
               status: "success",
               title: `${context.agent} 发现`,
             },
@@ -230,7 +229,7 @@ describe("INT-3 restart recovery", () => {
     await events.append("root", [
       {
         op: "node.add",
-        data: { id: "N1", type: "observation", status: "success", title: "持久化" },
+        data: { id: "N1", type: "fact", status: "success", title: "持久化" },
       },
     ]);
 

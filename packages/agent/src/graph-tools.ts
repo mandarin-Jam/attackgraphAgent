@@ -1,6 +1,5 @@
 import { type NewEventInput, nextNodeId, planSummary, SUMMARY_STATUSES } from "@attackgraph/core";
 import {
-  AgentNodeTypeSchema,
   AttackgraphError,
   ChainNameSchema,
   EdgeAddSchema,
@@ -49,7 +48,6 @@ const GraphUpdateInputSchema = z.strictObject({
   chain: ChainArgSchema,
   id: NodeIdSchema,
   status: NodeStatusSchema.optional(),
-  type: AgentNodeTypeSchema.optional(),
   title: TitleSchema.optional(),
   lines: LinesSchema.optional(),
   refs: RefsSchema.optional(),
@@ -111,12 +109,13 @@ export interface GraphStatus {
     nodes: number;
     edges: number;
     running: number;
+    suspended: number;
     milestones: number;
-    reports: number;
   };
   running: NodeRef[];
+  suspended: NodeRef[];
   isolated: NodeRef[];
-  summaries: NodeRef[];
+  milestones: NodeRef[];
   refs: Array<{ id: string; refs: string[] }>;
   recent: NodeRef[];
   operatorNotes: OperatorNoteContext[];
@@ -145,9 +144,9 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
   }
 
   const running = visible.filter((node) => node.status === "running").map(toNodeRef);
+  const suspended = visible.filter((node) => node.status === "suspended").map(toNodeRef);
   const isolated = visible.filter((node) => (degree.get(node.id) ?? 0) === 0).map(toNodeRef);
-  const summaries = visible.filter((node) => node.type === "report").map(toNodeRef);
-  const milestones = visible.filter((node) => node.type === "milestone");
+  const milestones = visible.filter((node) => node.type === "milestone").map(toNodeRef);
   const refs = visible
     .filter((node) => node.refs.length > 0 && node.type !== "note")
     .map((node) => ({ id: node.id, refs: [...node.refs] }));
@@ -171,11 +170,14 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
   if (running.length > 0) {
     hints.push(`有 ${running.length} 个 running 节点未收尾，完成或放弃后请 graph_update`);
   }
+  if (suspended.length > 0) {
+    hints.push(`有 ${suspended.length} 个 suspended 节点；处理完打断后恢复为 running 或收尾`);
+  }
   if (isolated.length >= 2) {
     hints.push(`有 ${isolated.length} 个节点没有连线，检查是否需要补因果/时序边`);
   }
-  if (visible.length >= 4 && summaries.length === 0) {
-    hints.push("任务尚无 REPORT 总结；结果明确时调用 graph_summary");
+  if (visible.length >= 4 && milestones.length === 0) {
+    hints.push("任务尚无里程碑总结；结果明确时调用 graph_summary");
   }
   const userNodes = visible.filter((node) => node.type === "note");
   if (userNodes.length > 0) {
@@ -191,12 +193,13 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
       nodes: visible.length,
       edges: projection.edges.length,
       running: running.length,
+      suspended: suspended.length,
       milestones: milestones.length,
-      reports: summaries.length,
     },
     running,
+    suspended,
     isolated,
-    summaries,
+    milestones,
     refs,
     recent: visible.slice(-5).map(toNodeRef),
     operatorNotes,
@@ -310,10 +313,14 @@ export class GraphToolService {
         id: input.id,
       });
     }
+    if (input.refs !== undefined && input.refs.length > 0 && existing?.type !== "communication") {
+      throw new AttackgraphError("VALIDATION_ERROR", "refs 只能写在 communication 节点", {
+        id: input.id,
+      });
+    }
     const data = {
       id: input.id,
       ...(input.status === undefined ? {} : { status: input.status }),
-      ...(input.type === undefined ? {} : { type: input.type }),
       ...(input.title === undefined ? {} : { title: input.title }),
       ...(input.lines === undefined ? {} : { lines: input.lines }),
       ...(input.refs === undefined ? {} : { refs: input.refs }),
@@ -414,14 +421,15 @@ export class GraphToolService {
       }),
       tool({
         name: "graph_update",
-        description: "推进已有节点：状态、类型、标题、lines 或 refs。必须用于收尾 running 节点。",
+        description:
+          "推进已有节点：状态、标题、lines 或 refs。类型不可修改；必须用于收尾 running 节点。",
         parameters: GraphUpdateInputSchema,
         execute: async (input) => json(await this.update(input)),
       }),
       tool({
         name: "graph_summary",
         description:
-          "任务收尾：原子创建 REPORT 总结节点，并把任务前沿（或 node_ids 指定节点）连到总结。",
+          "任务收尾：原子创建里程碑总结节点，并把任务前沿（或 node_ids 指定节点）连到总结。",
         parameters: GraphSummaryInputSchema,
         execute: async (input) => json(await this.summary(input)),
       }),

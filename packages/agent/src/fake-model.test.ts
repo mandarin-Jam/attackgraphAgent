@@ -121,7 +121,6 @@ function setup(steps: readonly Step[]) {
     name: "评估任务",
     chain: graph.chain,
     targets: ["https://example.com"],
-    mode: "single",
     model: "fake-model",
     store: graph,
     reports,
@@ -141,7 +140,7 @@ describe("fake-model integration (AGT-8)", () => {
             args: {
               nodes: [
                 {
-                  type: "observation",
+                  type: "fact",
                   status: "success",
                   title: "发现登录接口",
                   lines: ["POST /login 接受 username/password"],
@@ -177,7 +176,7 @@ describe("fake-model integration (AGT-8)", () => {
     expect(result.usage).toEqual({ inputTokens: 500, outputTokens: 100 });
 
     const projection = graph.projection();
-    expect(projection.nodes.map((node) => node.type)).toEqual(["observation", "report"]);
+    expect(projection.nodes.map((node) => node.type)).toEqual(["fact", "milestone"]);
     expect(projection.edges).toHaveLength(1);
     expect(projection.edges[0]).toMatchObject({ from: "N1", to: "N2" });
 

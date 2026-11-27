@@ -1,14 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { AttackgraphError } from "@attackgraph/shared";
 import { parse } from "yaml";
 import { z } from "zod";
 
 /**
- * Repo-backed skill packs. A skill is a `SKILL.md` file with YAML frontmatter:
- * the catalog (name/description) is visible to the root agent, while the body
- * is injected only into the spawned subagent's system prompt.
+ * User-managed skill packs, read from `~/.config/attackgraph/skills`. A skill
+ * is a `SKILL.md` file with YAML frontmatter: the catalog (name/description) is
+ * visible to the root agent, while the body is injected only into the spawned
+ * subagent's system prompt.
  */
 
 export const SKILL_FILE = "SKILL.md";
@@ -38,14 +38,14 @@ export interface SkillCatalog {
   require(name: string): AgentSkill;
 }
 
-/** `dist/skills.js` and `src/skills.ts` both resolve to `packages/agent/skills`. */
-export function defaultSkillsDir(): string {
-  // A CommonJS release bundle has no meaningful import.meta.url; __dirname is
-  // the bundle directory, so `../skills` still resolves inside the package.
-  const base =
-    typeof __dirname === "string" ? __dirname : fileURLToPath(new URL(".", import.meta.url));
-  return join(base, "..", "skills");
-}
+/** Catalog used when no skills directory is configured. */
+export const EMPTY_SKILL_CATALOG: SkillCatalog = {
+  list: () => [],
+  get: () => undefined,
+  require(name: string): AgentSkill {
+    throw new AttackgraphError("VALIDATION_ERROR", `未知技能: ${name}`, { available: [] });
+  },
+};
 
 function parseSkillFile(path: string): AgentSkill {
   const text = readFileSync(path, "utf8");
@@ -82,7 +82,7 @@ function parseSkillFile(path: string): AgentSkill {
 }
 
 /** Load every `<skillsDir>/<name>/SKILL.md`; a missing directory means no skills. */
-export function loadSkills(dir = defaultSkillsDir()): AgentSkill[] {
+export function loadSkills(dir: string): AgentSkill[] {
   let entries: string[];
   try {
     entries = readdirSync(dir, { withFileTypes: true })
@@ -118,7 +118,7 @@ export class SkillRegistry implements SkillCatalog {
   private readonly skills: readonly AgentSkill[];
   private readonly byName: ReadonlyMap<string, AgentSkill>;
 
-  constructor(dir = defaultSkillsDir()) {
+  constructor(dir: string) {
     this.skills = loadSkills(dir);
     this.byName = new Map(this.skills.map((skill) => [skill.name, skill]));
   }

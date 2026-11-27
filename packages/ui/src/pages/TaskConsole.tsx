@@ -249,7 +249,6 @@ export function TaskConsole({
               <tr>
                 <th scope="col">任务</th>
                 <th scope="col">状态</th>
-                <th scope="col">模式</th>
                 <th scope="col">目标</th>
                 <th scope="col">创建时间</th>
                 <th scope="col">操作</th>
@@ -282,7 +281,6 @@ export function TaskConsole({
                         <div className="muted small">{task.errorSummary}</div>
                       )}
                     </td>
-                    <td>{task.mode === "multi" ? "多 Agent" : "单 Agent"}</td>
                     <td className="targets" title={task.targets.join(", ")}>
                       {task.targets.join(", ")}
                     </td>

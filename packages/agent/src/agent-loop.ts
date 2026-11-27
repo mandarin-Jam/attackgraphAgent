@@ -1,5 +1,5 @@
 import type { ReportStore } from "@attackgraph/reports";
-import { AttackgraphError, type GraphProjection, type TaskMode } from "@attackgraph/shared";
+import { AttackgraphError, type GraphProjection } from "@attackgraph/shared";
 import {
   Agent,
   type CallModelInputFilter,
@@ -15,6 +15,8 @@ import { buildSystemPrompt, type ToolCatalogEntry } from "./prompts.js";
 import { createReportTools } from "./report-tools.js";
 import type { AgentSkill, SkillSummary } from "./skills.js";
 import { type TokenUsage, UsageTracker } from "./usage.js";
+
+type FilterWithFinalize = CallModelInputFilter & { finalize?: () => Promise<void> };
 
 export type AgentControlState = "running" | "pause_requested" | "cancelled";
 
@@ -94,14 +96,16 @@ export const PAUSE_INSTRUCTION = `## 暂停请求（必须执行）
 export function createPauseAwareFilter(
   control: AgentControl,
   base?: CallModelInputFilter,
-): CallModelInputFilter {
+): FilterWithFinalize {
   const filter = (async (args) => {
     const modelData = base === undefined ? args.modelData : await base(args);
     if (!control.pauseRequested) return modelData;
     const instructions = `${modelData.instructions ?? ""}\n\n${PAUSE_INSTRUCTION}`.trimStart();
     return { ...modelData, instructions };
-  }) as CallModelInputFilter;
+  }) as FilterWithFinalize;
   filter.preserveInputIdentity = base?.preserveInputIdentity ?? false;
+  const baseFinalize = (base as FilterWithFinalize | undefined)?.finalize;
+  if (baseFinalize !== undefined) filter.finalize = baseFinalize;
   return filter;
 }
 
@@ -271,11 +275,12 @@ export class SingleAgentLoop {
     this.error = undefined;
     this.emit();
 
+    const inputFilter = createPauseAwareFilter(this.control, this.baseFilter);
     try {
       const outcome = await this.runner.run({
         prompt,
         serializedState: this.serializedState,
-        inputFilter: createPauseAwareFilter(this.control, this.baseFilter),
+        inputFilter,
         signal: this.control.signal,
         maxTurns: UNLIMITED_TURNS,
         control: this.control,
@@ -295,6 +300,15 @@ export class SingleAgentLoop {
       if (this.control.pauseRequested) return this.finish("paused");
       if (isAbortError(error)) return this.finish("cancelled");
       return this.finish("error", describeRunError(error));
+    } finally {
+      const finalize = inputFilter.finalize;
+      if (finalize !== undefined) {
+        try {
+          await finalize();
+        } catch {
+          // Best effort: focus cleanup must not mask the run outcome.
+        }
+      }
     }
   }
 
@@ -321,11 +335,19 @@ function identityFilter(filterArgs: { modelData: ModelInputData }): ModelInputDa
 function composeFilters(
   first: CallModelInputFilter,
   second: CallModelInputFilter,
-): CallModelInputFilter {
+): FilterWithFinalize {
   const filter = (async (args) =>
-    second({ ...args, modelData: await first(args) })) as CallModelInputFilter;
+    second({ ...args, modelData: await first(args) })) as FilterWithFinalize;
   filter.preserveInputIdentity =
     first.preserveInputIdentity === true && second.preserveInputIdentity === true;
+  const finalizers = [first, second]
+    .map((entry) => (entry as FilterWithFinalize).finalize)
+    .filter((entry): entry is () => Promise<void> => entry !== undefined);
+  if (finalizers.length > 0) {
+    filter.finalize = async () => {
+      for (const finalize of finalizers) await finalize();
+    };
+  }
   return filter;
 }
 
@@ -430,7 +452,6 @@ export interface CreateTaskAgentOptions {
   name: string;
   chain: string;
   targets: readonly string[];
-  mode: TaskMode;
   /** Model name passed to the run port's provider. */
   model: string;
   store: GraphToolStore;
@@ -454,7 +475,6 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
   const instructions = buildSystemPrompt({
     taskName: options.name,
     targets: options.targets,
-    mode: options.mode,
     chain: options.chain,
     ...(options.parentChain === undefined ? {} : { parentChain: options.parentChain }),
     ...(options.skillCatalog === undefined ? {} : { skillCatalog: options.skillCatalog }),

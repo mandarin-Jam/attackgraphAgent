@@ -83,6 +83,13 @@ export interface DockerNetworkHandle {
   remove(): Promise<unknown>;
 }
 
+/** Subset of `docker network ls` used by the resource reaper. */
+export interface DockerNetworkInfo {
+  Id: string;
+  Name: string;
+  Labels?: Record<string, string>;
+}
+
 /** Narrow image surface used to verify a sandbox image exists. */
 export interface DockerImageHandle {
   inspect(): Promise<unknown>;
@@ -96,15 +103,33 @@ export interface DockerPort {
   ping(): Promise<unknown>;
   /** Optional: required when a task creates its own network. */
   createNetwork?(options: Dockerode.NetworkCreateOptions): Promise<DockerNetworkHandle>;
+  /** Optional: used by the startup reaper to find managed networks. */
+  listNetworks?(options?: Dockerode.NetworkListOptions): Promise<DockerNetworkInfo[]>;
+  /** Optional: used by the startup reaper to remove managed networks. */
+  getNetwork?(id: string): DockerNetworkHandle;
   /** Optional image lookup used to auto-pull a missing sandbox image. */
   getImage?(name: string): DockerImageHandle;
   /** Optional pull used when `getImage` reports a missing image. */
   pull?(name: string): Promise<NodeJS.ReadableStream>;
 }
 
+/** Default endpoint when neither `DOCKER_HOST` nor explicit options are set. */
+export function defaultDockerSocket(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Dockerode.DockerOptions {
+  if (platform === "win32") return { socketPath: "//./pipe/docker_engine" };
+  return { socketPath: env.DOCKER_SOCKET ?? "/var/run/docker.sock" };
+}
+
 /** Create the real Docker client; kept behind a port for fake-model tests. */
 export function createDockerPort(options?: Dockerode.DockerOptions): DockerPort {
-  return new Dockerode(options) as unknown as DockerPort;
+  if (options !== undefined) return new Dockerode(options) as unknown as DockerPort;
+  // dockerode honours DOCKER_HOST itself; only infer a socket when unset.
+  if (process.env.DOCKER_HOST !== undefined && process.env.DOCKER_HOST.length > 0) {
+    return new Dockerode() as unknown as DockerPort;
+  }
+  return new Dockerode(defaultDockerSocket()) as unknown as DockerPort;
 }
 
 export interface DockerErrorLike {

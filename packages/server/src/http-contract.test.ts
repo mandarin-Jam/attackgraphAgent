@@ -17,7 +17,6 @@ const config: TaskConfigFile = {
   task: {
     name: "contract.example",
     targets: ["https://contract.example"],
-    mode: "single",
     model: "fake-model",
   },
 };

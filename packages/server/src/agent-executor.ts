@@ -1,4 +1,4 @@
-import { access, mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AGENT_MESSAGE_LOG,
@@ -15,6 +15,7 @@ import {
   createProcessTools,
   createShellTools,
   createTaskAgent,
+  EMPTY_SKILL_CATALOG,
   LoopSubAgentExecutor,
   MultiAgentCoordinator,
   type ProcessStartInput,
@@ -37,6 +38,8 @@ import {
   writeVulnerabilityArtifacts,
 } from "@attackgraph/reports";
 import {
+  cleanupManagedNetworks,
+  cleanupTaskNetworks,
   createDockerPort,
   createTaskNetwork,
   type DockerPort,
@@ -53,7 +56,6 @@ import {
   ShellProcessManager,
   ShellRunner,
   type TaskNetwork,
-  TOOL_CATALOG_CONTAINER_PATH,
   type ToolCatalog,
 } from "@attackgraph/sandbox";
 import {
@@ -93,14 +95,11 @@ export interface AgentTaskExecutorOptions {
    * all action tools run in the container instead of the host process.
    */
   toolsetImage?: string;
-  /**
-   * Working-directory tool catalog override. When the file exists, it is
-   * mounted read-only over `/opt/attackgraph/tools.json` for every task.
-   */
+  /** Host-side tool catalog, normally `~/.config/attackgraph/tools.json`. */
   toolsFile?: string;
-  /** Repo skill catalog; defaults to `packages/agent/skills`. */
+  /** Pre-built skill catalog; takes precedence over `skillsDir`. */
   skills?: SkillCatalog;
-  /** Directory seeded with skill packs (for example `~/.config/attackgraph/skills`). */
+  /** User skill directory, normally `~/.config/attackgraph/skills`. */
   skillsDir?: string;
 }
 
@@ -144,6 +143,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
   private network: TaskNetwork | undefined;
   private catalog: ToolCatalog | undefined;
   private loadingCatalog: Promise<ToolCatalog> | undefined;
+  private closed = false;
 
   constructor(
     private readonly options: {
@@ -228,20 +228,51 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     return this.processes.stop(sessionId);
   }
 
+  /**
+   * Stop and release every resource owned by this task. Sets the closed flag
+   * first so an in-flight `open()` cannot publish a container afterwards.
+   */
   async close(): Promise<void> {
-    await this.processes.closeAll();
-    if (this.containerId !== undefined) {
-      await this.manager.destroy(this.containerId).catch(() => undefined);
-      this.containerId = undefined;
+    if (this.closed) return;
+    this.closed = true;
+
+    const opening = this.opening;
+    if (opening !== undefined) await opening.catch(() => undefined);
+    await this.processes.closeAll().catch(() => undefined);
+
+    const failures: unknown[] = [];
+    const containerId = this.containerId;
+    this.containerId = undefined;
+    if (containerId !== undefined) {
+      try {
+        await this.manager.destroy(containerId);
+      } catch (error) {
+        failures.push(error);
+      }
     }
-    if (this.network !== undefined) {
-      const network = this.network;
-      this.network = undefined;
-      await network.remove().catch(() => undefined);
+
+    const network = this.network;
+    this.network = undefined;
+    if (network !== undefined) {
+      try {
+        await network.remove();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+
+    if (failures.length > 0) {
+      // Label-based sweep also catches containers/networks whose id we lost
+      // (for example during an interrupted open) or a transient destroy error.
+      await this.manager.cleanupTask(this.options.task.id).catch(() => undefined);
+      await cleanupTaskNetworks(this.options.docker, this.options.task.id).catch(() => undefined);
     }
   }
 
   private ensure(): Promise<string> {
+    if (this.closed) {
+      return Promise.reject(new AttackgraphError("SANDBOX_ERROR", "沙箱会话已关闭"));
+    }
     if (this.containerId !== undefined) return Promise.resolve(this.containerId);
     if (this.opening !== undefined) return this.opening;
     this.opening = this.open().catch((error: unknown) => {
@@ -251,10 +282,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     return this.opening;
   }
 
-  /**
-   * Start the sandbox and read the display-only tool catalog declared by the
-   * image or by the working-directory override file.
-   */
+  /** Read the display-only catalog directly from the host config file. */
   async prepareCatalog(): Promise<ToolCatalog> {
     if (this.catalog !== undefined) return this.catalog;
     if (this.loadingCatalog !== undefined) return this.loadingCatalog;
@@ -266,20 +294,26 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
   }
 
   private async loadCatalog(): Promise<ToolCatalog> {
-    const containerId = await this.ensure();
-    const result = await this.runner.run({
-      containerId,
-      command: `cat ${TOOL_CATALOG_CONTAINER_PATH}`,
-      workingDir: SANDBOX_WORKSPACE_DIR,
-      timeoutMs: 10_000,
-    });
-    // A catalog is optional: images without one still expose shell tools.
-    if (result.exitCode !== 0) return EMPTY_TOOL_CATALOG;
+    const path = this.options.toolsFile;
+    if (path === undefined) return EMPTY_TOOL_CATALOG;
+
+    let text: string;
+    try {
+      text = await readFile(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return EMPTY_TOOL_CATALOG;
+      throw new AttackgraphError("SANDBOX_ERROR", "无法读取工具目录", {
+        path,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+
     let parsed: unknown;
     try {
-      parsed = JSON.parse(result.stdout);
+      parsed = JSON.parse(text);
     } catch (error) {
       throw new AttackgraphError("SANDBOX_ERROR", "工具目录不是有效 JSON", {
+        path,
         reason: error instanceof Error ? error.message : String(error),
       });
     }
@@ -292,17 +326,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     // The host directory is task-specific; the container path never changes.
     const workspaceDir = join(this.options.task.runDir, TASK_RUN_DIRS.workspace);
     await mkdir(workspaceDir, { recursive: true });
-    // The override is shared by every task in this working directory.
-    const toolsFile = this.options.toolsFile;
-    let toolsCatalog = false;
-    if (toolsFile !== undefined) {
-      try {
-        await access(toolsFile);
-        toolsCatalog = true;
-      } catch {
-        // Images may instead bake /opt/attackgraph/tools.json into the image.
-      }
-    }
 
     let network: TaskNetwork | undefined;
     let sandboxId: string | undefined;
@@ -313,18 +336,7 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
         command: ["sleep", "infinity"],
         workingDir: SANDBOX_WORKSPACE_DIR,
         network: network.name,
-        mounts: [
-          { source: workspaceDir, target: SANDBOX_WORKSPACE_DIR },
-          ...(toolsCatalog && toolsFile !== undefined
-            ? [
-                {
-                  source: toolsFile,
-                  target: TOOL_CATALOG_CONTAINER_PATH,
-                  readOnly: true,
-                },
-              ]
-            : []),
-        ],
+        mounts: [{ source: workspaceDir, target: SANDBOX_WORKSPACE_DIR }],
         ...(this.options.spec?.sandbox?.env === undefined
           ? {}
           : { env: this.options.spec.sandbox.env }),
@@ -345,6 +357,16 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
           stderr: probe.stderr.slice(0, 1000),
         });
       }
+      // `close()` may have run while Docker was creating the resources; if so,
+      // release what was just created instead of publishing it.
+      if (this.closed) {
+        await this.manager.destroy(sandbox.id).catch(() => undefined);
+        await network.remove().catch(() => undefined);
+        sandboxId = undefined;
+        network = undefined;
+        throw new AttackgraphError("SANDBOX_ERROR", "沙箱会话在启动过程中被关闭");
+      }
+
       this.network = network;
       this.containerId = sandbox.id;
       return sandbox.id;
@@ -358,9 +380,37 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
 
 export class AgentTaskExecutor implements TaskExecutor {
   private readonly skills: SkillCatalog;
+  private dockerPort: DockerPort | undefined;
 
   constructor(private readonly options: AgentTaskExecutorOptions = {}) {
-    this.skills = options.skills ?? new SkillRegistry(options.skillsDir);
+    this.skills =
+      options.skills ??
+      (options.skillsDir === undefined
+        ? EMPTY_SKILL_CATALOG
+        : new SkillRegistry(options.skillsDir));
+  }
+
+  private getDocker(): DockerPort {
+    if (this.options.docker !== undefined) return this.options.docker;
+    this.dockerPort ??= createDockerPort();
+    return this.dockerPort;
+  }
+
+  /**
+   * Startup recovery: no task is auto-resumed, so every managed container and
+   * network is a leftover from a previous process or a crash. Docker being
+   * unavailable is not fatal here; tasks still fail later on first use.
+   */
+  async reap(): Promise<void> {
+    const docker = this.getDocker();
+    try {
+      await docker.ping();
+    } catch {
+      return;
+    }
+    const manager = new SandboxManager({ docker });
+    await manager.cleanupManagedContainers().catch(() => []);
+    await cleanupManagedNetworks(docker).catch(() => []);
   }
 
   async start(request: TaskExecutionRequest): Promise<TaskExecutionControl> {
@@ -378,7 +428,7 @@ export class AgentTaskExecutor implements TaskExecutor {
             task,
             ...(spec === undefined ? {} : { spec }),
             image: sandboxImage,
-            docker: this.options.docker ?? createDockerPort(),
+            docker: this.getDocker(),
             ...(this.options.toolsFile === undefined ? {} : { toolsFile: this.options.toolsFile }),
           });
     // No sandbox image means no action tools at all. Every command and network
@@ -424,49 +474,42 @@ export class AgentTaskExecutor implements TaskExecutor {
       store: rootStore,
     });
 
-    let coordinator: MultiAgentCoordinator | undefined;
-    if (task.mode === "multi") {
-      const storeFor = (context: { chain: string; agent: string }) =>
-        createEventGraphToolStore(events, context.chain, context.agent);
-      const subagents = new LoopSubAgentExecutor({
-        task: {
-          targets: task.targets,
-          mode: task.mode,
-          ...(this.options.language === undefined ? {} : { language: this.options.language }),
-        },
-        model: modelName,
-        storeFor,
-        ...(resolved === undefined ? {} : { modelProvider: resolved }),
-        reports,
-        control,
-        extraTools: runtimeTools,
-        ...(toolCatalog.length === 0 ? {} : { toolCatalog }),
-        bus: messageBus,
-        presence,
-      });
-      coordinator = new MultiAgentCoordinator({
-        parentStore: rootStore,
-        executor: subagents,
-        skills: this.skills,
-        signal: control.signal,
-        now,
-      });
-    }
+    // Every task runs as a multi-agent engagement: the root orchestrates and
+    // can spawn specialist subagents on their own chains.
+    const storeFor = (context: { chain: string; agent: string }) =>
+      createEventGraphToolStore(events, context.chain, context.agent);
+    const subagents = new LoopSubAgentExecutor({
+      task: {
+        targets: task.targets,
+        ...(this.options.language === undefined ? {} : { language: this.options.language }),
+      },
+      model: modelName,
+      storeFor,
+      ...(resolved === undefined ? {} : { modelProvider: resolved }),
+      reports,
+      control,
+      extraTools: runtimeTools,
+      ...(toolCatalog.length === 0 ? {} : { toolCatalog }),
+      bus: messageBus,
+      presence,
+    });
+    const coordinator = new MultiAgentCoordinator({
+      parentStore: rootStore,
+      executor: subagents,
+      skills: this.skills,
+      signal: control.signal,
+      now,
+    });
 
-    const extraTools = [
-      ...runtimeTools,
-      ...(coordinator === undefined ? [] : [createCreateAgentTool(coordinator)]),
-      communication,
-    ];
+    const extraTools = [...runtimeTools, createCreateAgentTool(coordinator), communication];
     const agent = createTaskAgent({
       name: task.name,
       chain: rootStore.chain,
       targets: task.targets,
-      mode: task.mode,
       model: modelName,
       store: rootStore,
       reports,
-      ...(task.mode === "multi" ? { skillCatalog: this.skills.list() } : {}),
+      skillCatalog: this.skills.list(),
       ...(this.options.language === undefined ? {} : { language: this.options.language }),
       ...(toolCatalog.length === 0 ? {} : { toolCatalog }),
       ...(extraTools.length === 0 ? {} : { extraTools }),

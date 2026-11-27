@@ -9,20 +9,21 @@ import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
 export const HELP = `AttackGraph CLI
 
 用法:
-  attackgraph serve [--port 8787] [--runs-dir ./runs] [--tools-file ./.attackgraph/tools.json] [--ui-dir <构建目录>] [--skills-dir <目录>] [--db <path>] [--no-open]
+  attackgraph [--port 8787] [--runs-dir ./runs] [--ui-dir <构建目录>] [--db <path>] [--no-open]
   attackgraph task create [--config ./attackgraph-task.yaml] [--server http://127.0.0.1:8787] [--yes]
   attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
 命令:
-  serve          启动 AttackGraph 本地后端与内置前端（默认自动打开浏览器）
+  (默认)         启动 AttackGraph 本地后端与内置前端（默认自动打开浏览器）
   task create    交互式确认初始任务配置并提交给本地后端（创建后立即启动）
   index scan     把一个工作目录的任务快照导入全局漏洞索引
 
 数据位置:
   runs/<task-id>/                     当前工作目录下的任务快照
   <XDG_DATA_HOME>/attackgraph/*.db    跨工作目录的全局漏洞索引
-  ~/.config/attackgraph/              config.yaml、技能包（首次启动创建）
-  ~/.config/attackgraph/skills/       可编辑的技能包
+  ~/.config/attackgraph/              配置目录（首次启动创建）
+  ~/.config/attackgraph/skills/       技能包（仅从此处读取）
+  ~/.config/attackgraph/tools.json    工具目录（可选，仅从此处读取）
   ~/.config/attackgraph/config.yaml   模型 API 配置 model.*、默认镜像 sandbox.image
 
 配置优先级（高 → 低）: CLI 交互值 > 任务 YAML > 默认值
@@ -38,8 +39,6 @@ export interface CliDependencies {
   openUrl?: ServeIo["openUrl"];
   /** Per-user config/skills directory; defaults to `~/.config/attackgraph`. */
   configDir?: string;
-  /** Test seam for the bundled skill source tree. */
-  bundledSkillsDir?: string;
   /** Test seam for first-run questions. */
   prompter?: Prompter;
   /** Test seam for the first-run image pull. */
@@ -112,11 +111,6 @@ function uiOption(value: string | undefined, cwd: string): { uiDir?: string } {
   return raw === undefined ? {} : { uiDir: resolve(cwd, raw) };
 }
 
-function skillsOption(value: string | undefined, cwd: string): { skillsDir?: string } {
-  const raw = value ?? process.env.ATTACKGRAPH_SKILLS_DIR;
-  return raw === undefined ? {} : { skillsDir: resolve(cwd, raw) };
-}
-
 function parsePort(raw: string | undefined): number {
   if (raw === undefined) return 8787;
   if (!/^\d+$/.test(raw)) throw new UsageError(`端口必须是整数: ${raw}`);
@@ -125,72 +119,69 @@ function parsePort(raw: string | undefined): number {
   return port;
 }
 
+/** Default command: start the local backend (name kept for tests/embedding). */
+async function runServeCommand(
+  args: string[],
+  deps: CliDependencies,
+  out: (line: string) => void,
+  err: (line: string) => void,
+  cwd: string,
+): Promise<number> {
+  const parsed = parseOptions(args, ["port", "runs-dir", "db", "ui-dir"], ["no-open"]);
+  if (parsed.positionals.length > 0) {
+    throw new UsageError(`未知命令: ${parsed.positionals.join(" ")}`);
+  }
+  const interactive = deps.interactive ?? Boolean(process.stdin.isTTY);
+  const prepared = await bootstrap({
+    configDir: deps.configDir,
+    interactive,
+    ...(deps.prompter === undefined
+      ? interactive
+        ? { prompter: new ReadlinePrompter() }
+        : {}
+      : { prompter: deps.prompter }),
+    ...(deps.imagePuller === undefined ? {} : { imagePuller: deps.imagePuller }),
+    out,
+    err,
+  });
+  const defaults = defaultServeIo();
+  const io: ServeIo = {
+    out,
+    err,
+    waitForSignal: deps.waitForSignal ?? defaults.waitForSignal,
+    ...(deps.openUrl === undefined ? { openUrl: defaults.openUrl } : { openUrl: deps.openUrl }),
+  };
+  return runServe(
+    {
+      port: parsePort(parsed.values.get("port")),
+      runsDir: resolveRunsDir(cwd, parsed.values.get("runs-dir")),
+      ...(parsed.values.get("db") === undefined
+        ? {}
+        : { vulnDbPath: resolve(cwd, parsed.values.get("db") as string) }),
+      ...(prepared.toolsetImage === undefined ? {} : { toolsetImage: prepared.toolsetImage }),
+      ...(prepared.model === undefined ? {} : { modelConfig: prepared.model }),
+      ...uiOption(parsed.values.get("ui-dir"), cwd),
+      skillsDir: prepared.skillsDir,
+      open: !parsed.flags.has("no-open"),
+      cwd,
+    },
+    io,
+  );
+}
+
 export async function runCli(argv: string[], deps: CliDependencies = {}): Promise<number> {
   const cwd = deps.cwd ?? process.cwd();
   const out = deps.out ?? ((line: string) => process.stdout.write(`${line}\n`));
   const err = deps.err ?? ((line: string) => process.stderr.write(`${line}\n`));
 
-  if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) {
-    const help = argv.length === 0 ? err : out;
-    help(HELP.trimEnd());
-    return argv.length === 0 ? 2 : 0;
+  if (argv.includes("--help") || argv.includes("-h")) {
+    out(HELP.trimEnd());
+    return 0;
   }
 
   const [command, ...rest] = argv;
 
   try {
-    if (command === "serve") {
-      const parsed = parseOptions(
-        rest,
-        ["port", "runs-dir", "tools-file", "db", "ui-dir", "skills-dir"],
-        ["no-open"],
-      );
-      if (parsed.positionals.length > 0) {
-        throw new UsageError(`serve 不接受位置参数: ${parsed.positionals.join(" ")}`);
-      }
-      const interactive = deps.interactive ?? Boolean(process.stdin.isTTY);
-      const prepared = await bootstrap({
-        configDir: deps.configDir,
-        bundledSkillsDir: deps.bundledSkillsDir,
-        interactive,
-        ...(deps.prompter === undefined
-          ? interactive
-            ? { prompter: new ReadlinePrompter() }
-            : {}
-          : { prompter: deps.prompter }),
-        ...(deps.imagePuller === undefined ? {} : { imagePuller: deps.imagePuller }),
-        out,
-        err,
-      });
-      const skills = skillsOption(parsed.values.get("skills-dir"), cwd);
-      const defaults = defaultServeIo();
-      const io: ServeIo = {
-        out,
-        err,
-        waitForSignal: deps.waitForSignal ?? defaults.waitForSignal,
-        ...(deps.openUrl === undefined ? { openUrl: defaults.openUrl } : { openUrl: deps.openUrl }),
-      };
-      return await runServe(
-        {
-          port: parsePort(parsed.values.get("port")),
-          runsDir: resolveRunsDir(cwd, parsed.values.get("runs-dir")),
-          ...(parsed.values.get("db") === undefined
-            ? {}
-            : { vulnDbPath: resolve(cwd, parsed.values.get("db") as string) }),
-          ...(parsed.values.get("tools-file") === undefined
-            ? {}
-            : { toolsFile: resolve(cwd, parsed.values.get("tools-file") as string) }),
-          ...(prepared.toolsetImage === undefined ? {} : { toolsetImage: prepared.toolsetImage }),
-          ...(prepared.model === undefined ? {} : { modelConfig: prepared.model }),
-          ...uiOption(parsed.values.get("ui-dir"), cwd),
-          ...(skills.skillsDir === undefined ? { skillsDir: prepared.skillsDir } : skills),
-          open: !parsed.flags.has("no-open"),
-          cwd,
-        },
-        io,
-      );
-    }
-
     if (command === "index") {
       const [subcommand, ...indexArgs] = rest;
       if (subcommand !== "scan") {
@@ -243,9 +234,11 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
       );
     }
 
-    err(`未知命令: ${command}`);
-    err(HELP.trimEnd());
-    return 2;
+    if (command === "serve") {
+      throw new UsageError("serve 子命令已移除，请直接运行 attackgraph");
+    }
+
+    return await runServeCommand(argv, deps, out, err, cwd);
   } catch (error) {
     if (error instanceof UsageError) {
       err(`参数错误: ${error.message}`);

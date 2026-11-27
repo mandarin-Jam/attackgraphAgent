@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import {
   AttackgraphError,
-  type TaskMode,
   type TaskRecord,
   TaskRecordSchema,
   type TaskState,
@@ -17,7 +16,6 @@ import {
 export interface CreateTaskInput {
   name: string;
   targets: string[];
-  mode: TaskMode;
   model: string;
   configPath?: string;
   /** Optional overrides used by tests and the CLI resume path. */
@@ -85,7 +83,6 @@ export class TaskRegistry {
       id,
       name: input.name,
       targets: input.targets,
-      mode: input.mode,
       model: input.model,
       status: "pending",
       createdAt: now,

@@ -44,7 +44,7 @@ export function formatGraphContext(status: GraphStatus, options: ContextOptions 
   const lines: string[] = [
     "## 当前图上下文（自动注入）",
     `- chain: ${status.chain} | revision: ${status.revision}`,
-    `- 节点: ${status.counts.nodes} | 边: ${status.counts.edges} | running: ${status.counts.running} | milestone: ${status.counts.milestones} | REPORT: ${status.counts.reports}`,
+    `- 节点: ${status.counts.nodes} | 边: ${status.counts.edges} | running: ${status.counts.running} | suspended: ${status.counts.suspended} | milestone: ${status.counts.milestones}`,
   ];
 
   if (status.operatorNotes.length > 0) {
@@ -63,8 +63,12 @@ export function formatGraphContext(status: GraphStatus, options: ContextOptions 
     );
   }
   if (status.running.length > 0) {
-    lines.push("### 未收尾的 running 节点");
+    lines.push("### 当前 running 节点");
     for (const node of status.running) lines.push(nodeLine(node, maxTitleChars));
+  }
+  if (status.suspended.length > 0) {
+    lines.push("### 被挂起的 suspended 节点");
+    for (const node of status.suspended) lines.push(nodeLine(node, maxTitleChars));
   }
   if (status.isolated.length > 0) {
     lines.push("### 无连线节点");
@@ -72,9 +76,9 @@ export function formatGraphContext(status: GraphStatus, options: ContextOptions 
       lines.push(nodeLine(node, maxTitleChars));
     }
   }
-  if (status.summaries.length > 0) {
-    lines.push("### 已有总结");
-    for (const node of status.summaries) lines.push(nodeLine(node, maxTitleChars));
+  if (status.milestones.length > 0) {
+    lines.push("### 已有里程碑/总结");
+    for (const node of status.milestones) lines.push(nodeLine(node, maxTitleChars));
   }
   if (status.refs.length > 0) {
     lines.push("### 跨 chain 引用");
@@ -104,12 +108,15 @@ export function buildCheckpoint(
 ): string {
   if (trigger === "before_finish" || trigger === "phase_switch") {
     const problems: string[] = [];
-    if (status.counts.reports === 0) problems.push("尚无 REPORT 总结");
+    if (status.counts.milestones === 0) problems.push("尚无里程碑总结");
     if (status.counts.running > 0) problems.push(`${status.counts.running} 个 running 节点未收尾`);
+    if (status.counts.suspended > 0) {
+      problems.push(`${status.counts.suspended} 个 suspended 节点未恢复或收尾`);
+    }
     if (status.isolated.length >= 2) problems.push(`${status.isolated.length} 个节点无连线`);
 
     return `## 阶段检查点（软提醒）
-在切换目标/交接/结束前自检：REPORT 总结、running 收尾、孤立节点解释。
+在切换目标/交接/结束前自检：里程碑总结、running/suspended 收尾、孤立节点解释。
 ${problems.length === 0 ? "当前检查未发现问题；如任务结果已明确，调用 graph_summary 收尾。" : `当前发现：${problems.join("；")}。请先补齐记录或说明，再继续。`}
 这一步不会阻塞；但不要用编造内容通过检查。`;
   }

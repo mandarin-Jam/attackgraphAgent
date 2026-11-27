@@ -7,13 +7,12 @@ import {
   filtersActive,
   matchesFilters,
   NODE_TYPE_LABELS,
-  truncateEdgeLabel,
 } from "./model.js";
 
 function node(overrides: Partial<GraphNode> = {}): GraphNode {
   return {
     id: "N1",
-    type: "observation",
+    type: "fact",
     status: "success",
     title: "发现登录接口",
     lines: ["POST /login"],
@@ -38,15 +37,15 @@ const projection: GraphProjection = {
       title: "SQL 注入利用",
       lines: ["' OR 1=1", "返回 302"],
     }),
-    node({ id: "N3", type: "report", status: "running", title: "任务总结", lines: [] }),
-    node({ id: "N4", type: "observation", status: "fail", title: "归档节点", archived: true }),
-    node({ id: "N5", type: "asset", status: "success", title: "无布局节点" }),
+    node({ id: "N3", type: "milestone", status: "running", title: "任务总结", lines: [] }),
+    node({ id: "N4", type: "fact", status: "fail", title: "归档节点", archived: true }),
+    node({ id: "N5", type: "fact", status: "success", title: "无布局节点" }),
   ],
   edges: [
-    { from: "N1", to: "N2", kind: "success", label: "利用", style: "" },
-    { from: "N2", to: "N3", kind: "partial", label: "汇总", style: "dashed" },
-    { from: "N1", to: "N4", kind: "success", label: "已归档", style: "" },
-    { from: "N4", to: "N5", kind: "success", label: "不可见", style: "" },
+    { from: "N1", to: "N2", kind: "success", style: "" },
+    { from: "N2", to: "N3", kind: "partial", style: "dashed" },
+    { from: "N1", to: "N4", kind: "success", style: "" },
+    { from: "N4", to: "N5", kind: "success", style: "" },
   ],
 };
 
@@ -83,14 +82,14 @@ describe("matchesFilters", () => {
     const target = node({ id: "N2", type: "action" });
     expect(matchesFilters(target, { type: "all" })).toBe(true);
     expect(matchesFilters(target, { type: "action" })).toBe(true);
-    expect(matchesFilters(target, { type: "report" })).toBe(false);
+    expect(matchesFilters(target, { type: "milestone" })).toBe(false);
   });
 });
 
 describe("filtersActive", () => {
   it("is active only for a concrete type", () => {
     expect(filtersActive(EMPTY_FILTERS)).toBe(false);
-    expect(filtersActive({ type: "asset" })).toBe(true);
+    expect(filtersActive({ type: "fact" })).toBe(true);
   });
 });
 
@@ -110,7 +109,7 @@ describe("buildFlowGraph", () => {
     });
     expect(flow.nodes.every((item) => item.data.dimmed === false)).toBe(true);
     expect(flow.totalEdges).toBe(2);
-    expect(flow.edges.map((edge) => edge.id)).toEqual(["N1->N2:利用", "N2->N3:汇总"]);
+    expect(flow.edges.map((edge) => edge.id)).toEqual(["N1->N2", "N2->N3"]);
     const first = flow.edges[0];
     const second = flow.edges[1];
     expect(first?.type).toBe("routedEdge");
@@ -124,7 +123,7 @@ describe("buildFlowGraph", () => {
   });
 
   it("keeps every node visible and dims non-matches when filters are active", () => {
-    const flow = buildFlowGraph(projection, layout, { type: "observation" });
+    const flow = buildFlowGraph(projection, layout, { type: "fact" });
 
     expect(flow.nodes.map((item) => item.id)).toEqual(["N1", "N2", "N3"]);
     expect(flow.nodes.map((item) => item.data.dimmed)).toEqual([false, true, true]);
@@ -181,17 +180,18 @@ describe("buildFlowGraph", () => {
     expect(hidden.edges).toEqual(shown.edges);
   });
 
-  it("truncates long edge labels", () => {
-    expect(truncateEdgeLabel("short")).toBe("short");
-    expect(truncateEdgeLabel("12345678901234567")).toBe("1234567890123456…");
+  it("leaves in-progress highlighting to node status, not node order", () => {
+    const graph = buildFlowGraph(projection, layout);
+    expect(graph.nodes.some((item) => "latest" in item.data)).toBe(false);
+    expect(graph.nodes.find((item) => item.id === "N3")?.data.node.status).toBe("running");
   });
 
   it("labels every node type in Chinese for display only", () => {
     for (const type of [...NODE_TYPES, "note" as const]) {
       expect(NODE_TYPE_LABELS[type]).toMatch(/[一-鿿]/);
     }
-    expect(NODE_TYPE_LABELS.observation).toBe("探索");
+    expect(NODE_TYPE_LABELS.intent).toBe("意图");
     expect(NODE_TYPE_LABELS.suspicion).toBe("疑点");
-    expect(NODE_TYPE_LABELS.vulnerability).toBe("漏洞");
+    expect(NODE_TYPE_LABELS.verification).toBe("验证");
   });
 });

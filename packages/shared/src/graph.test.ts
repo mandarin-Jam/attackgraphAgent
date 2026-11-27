@@ -11,7 +11,7 @@ import {
 describe("node.add", () => {
   it("defaults lines and refs", () => {
     const parsed = NodeAddSchema.parse({
-      type: "observation",
+      type: "fact",
       status: "success",
       title: "GET /",
     });
@@ -39,7 +39,7 @@ describe("node.add", () => {
     expect(communication.success).toBe(true);
 
     const observation = NodeAddSchema.safeParse({
-      type: "observation",
+      type: "fact",
       status: "success",
       title: "普通观测",
       refs: ["sub-1"],
@@ -54,14 +54,8 @@ describe("node.update", () => {
     expect(NodeUpdateSchema.safeParse({ id: "N1", status: "success" }).success).toBe(true);
   });
 
-  it("rejects refs when the target type is explicitly non-communication", () => {
-    expect(
-      NodeUpdateSchema.safeParse({
-        id: "N1",
-        type: "asset",
-        refs: ["other-chain"],
-      }).success,
-    ).toBe(false);
+  it("rejects type changes", () => {
+    expect(NodeUpdateSchema.safeParse({ id: "N1", type: "fact" }).success).toBe(false);
   });
 });
 
@@ -93,7 +87,7 @@ describe("operator nodes", () => {
 
     expect(
       StoredNodeAddSchema.safeParse({
-        type: "observation",
+        type: "fact",
         status: "success",
         title: "普通节点",
         anchor: "N1",
@@ -111,7 +105,7 @@ describe("operator nodes", () => {
       lines: ["检查 /admin"],
     });
     expect(UserNodeAddSchema.safeParse({ lines: ["无绑定"] }).success).toBe(false);
-    expect(UserNodeAddSchema.safeParse({ anchor: "N1", type: "observation" }).success).toBe(false);
+    expect(UserNodeAddSchema.safeParse({ anchor: "N1", type: "fact" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", title: "多余标题" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", status: "success" }).success).toBe(false);
     expect(UserNodeAddSchema.safeParse({ anchor: "N1", refs: ["N2"] }).success).toBe(false);
@@ -119,9 +113,9 @@ describe("operator nodes", () => {
 });
 
 describe("edge.add", () => {
-  it("defaults kind, label, and style", () => {
+  it("defaults kind and style", () => {
     const parsed = EdgeAddSchema.parse({ from: "N1", to: "N2" });
-    expect(parsed).toEqual({ from: "N1", to: "N2", kind: "success", label: "", style: "" });
+    expect(parsed).toEqual({ from: "N1", to: "N2", kind: "success", style: "" });
   });
 });
 
@@ -135,7 +129,7 @@ describe("projection", () => {
       nodes: [
         {
           id: "N1",
-          type: "observation",
+          type: "fact",
           status: "success",
           title: "GET /",
           lines: ["LSSF Session Portal"],

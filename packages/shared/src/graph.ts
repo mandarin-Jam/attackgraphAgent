@@ -42,12 +42,11 @@ export const GraphNodeSchema = z.strictObject({
 
 export type GraphNode = z.infer<typeof GraphNodeSchema>;
 
-/** Projected edge shape (DESIGN §4.4). */
+/** Projected edge shape (DESIGN §4.4); direction is conveyed by the arrow. */
 export const GraphEdgeSchema = z.strictObject({
   from: NodeIdSchema,
   to: NodeIdSchema,
   kind: NodeStatusSchema,
-  label: z.string().max(256),
   style: EdgeStyleSchema,
 });
 
@@ -119,12 +118,14 @@ export const UserNodeAddSchema = z.strictObject({
 
 export type UserNodeAddInput = z.input<typeof UserNodeAddSchema>;
 
-/** `node.update` payload; at least one mutable field is required (DESIGN §6.2). */
+/**
+ * `node.update` payload; at least one mutable field is required (DESIGN §6.2).
+ * `type` is immutable: changing a node's semantic identity requires a new node.
+ */
 export const NodeUpdateSchema = z
   .strictObject({
     id: NodeIdSchema,
     status: NodeStatusSchema.optional(),
-    type: NodeTypeSchema.optional(),
     title: TitleSchema.optional(),
     lines: LinesSchema.optional(),
     refs: RefsSchema.optional(),
@@ -132,7 +133,6 @@ export const NodeUpdateSchema = z
   .superRefine((value, ctx) => {
     const hasChange =
       value.status !== undefined ||
-      value.type !== undefined ||
       value.title !== undefined ||
       value.lines !== undefined ||
       value.refs !== undefined;
@@ -143,16 +143,6 @@ export const NodeUpdateSchema = z
         message: "node.update requires at least one field to change",
       });
     }
-
-    if (value.refs !== undefined && value.refs.length > 0 && value.type !== undefined) {
-      if (value.type !== "communication") {
-        ctx.addIssue({
-          code: "custom",
-          path: ["refs"],
-          message: "refs are only allowed on communication nodes",
-        });
-      }
-    }
   });
 
 /** `edge.add` payload (DESIGN §6.2). */
@@ -160,6 +150,5 @@ export const EdgeAddSchema = z.strictObject({
   from: NodeIdSchema,
   to: NodeIdSchema,
   kind: NodeStatusSchema.default("success"),
-  label: z.string().max(256).default(""),
   style: EdgeStyleSchema.default(""),
 });

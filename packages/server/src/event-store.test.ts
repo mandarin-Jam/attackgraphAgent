@@ -12,7 +12,7 @@ let time: number;
 function nodeAdd(id: string): NewEventInput {
   return {
     op: "node.add",
-    data: { id, type: "observation", status: "success", title: `node ${id}` },
+    data: { id, type: "fact", status: "success", title: `node ${id}` },
   };
 }
 
@@ -83,7 +83,7 @@ describe("TaskEventStore.append", () => {
 
     await expect(
       events.append("root", [
-        { op: "edge.add", data: { from: "N1", to: "N9", kind: "success", label: "", style: "" } },
+        { op: "edge.add", data: { from: "N1", to: "N9", kind: "success", style: "" } },
       ]),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
 

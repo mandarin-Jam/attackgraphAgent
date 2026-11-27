@@ -21,6 +21,8 @@ import { GraphToolService, type GraphToolStore } from "./graph-tools.js";
 
 export const COMMUNICATE_TOOL = "communicate";
 export const AGENT_MESSAGE_LOG = "agent-messages.jsonl";
+/** Offline reply target for the operator's user proxy. */
+export const USER_PROXY_TARGET = "user-proxy";
 
 export type CommunicationRole = "root" | "subagent" | "user-proxy";
 export type CommunicationIntent = "inform" | "delegate";
@@ -160,6 +162,9 @@ export class AgentMessageBus {
       if (consumed.has(message.id)) return false;
       if (message.from.id === target.id) return false;
       if (message.to.id === target.id || message.to.chain === target.chain) return true;
+      // Replies to the user proxy are addressed to an offline participant and
+      // must never be adopted by the root orphan fallback.
+      if (message.to.id === USER_PROXY_TARGET) return false;
       if (options.includeOrphans !== true) return false;
       // A completed subagent leaves no consumer; root picks its messages up.
       return options.activeChain?.(message.to.chain) !== true;
@@ -221,7 +226,7 @@ const CommunicationInputSchema = z.strictObject({
     .min(1)
     .max(64)
     .optional()
-    .describe("目标 agent 的 id、名称或 chain；用户代理会忽略此字段"),
+    .describe("目标 agent 的 id、名称或 chain；回复用户代理用 user-proxy；用户代理自身会忽略此字段"),
   intent: z.enum(["inform", "delegate"]).default("inform"),
   message: z.string().trim().min(1).max(8000).describe("要传递的信息或委托内容"),
   refs: RefsSchema.max(8).optional().describe("可选：附加来源引用（chain 或 chain/node）"),
@@ -240,15 +245,20 @@ export function createCommunicationTool(
   return tool({
     name: COMMUNICATE_TOOL,
     description:
-      "向另一个 agent 传递信息或委托任务。普通 agent 的通信会在发送方 chain 记录 communication 节点，接收方会创建回执；用户代理的转交只有接收方一条来源节点，没有回执。目标必须处于活跃状态（root 始终活跃）。",
+      "向另一个 agent 传递信息或委托任务。普通 agent 的通信会在发送方 chain 记录 communication 节点，接收方会创建回执；用户代理的转交只有接收方一条来源节点，没有回执。回复用户代理时 target 用 user-proxy。目标必须处于活跃状态（root 始终活跃，user-proxy 可离线接收）。",
     parameters: CommunicationInputSchema,
     execute: async (input) => {
       const targetName = options.fixedTarget?.chain ?? input.target;
       if (targetName === undefined) {
         throw new AttackgraphError("VALIDATION_ERROR", "communicate 必须指定 target");
       }
+      const userProxy =
+        targetName === USER_PROXY_TARGET || targetName === "用户通信代理"
+          ? { id: USER_PROXY_TARGET, name: "用户通信代理", chain: "" }
+          : undefined;
       const resolved =
         options.fixedTarget ??
+        userProxy ??
         options.presence?.resolve(targetName) ??
         (options.store === undefined
           ? { id: targetName, name: targetName, chain: targetName }
@@ -264,17 +274,18 @@ export function createCommunicationTool(
         8,
       );
       const id = options.idFactory?.() ?? randomUUID();
+      const targetRefs = [...new Set(resolved.chain.length === 0 ? refs : [resolved.chain, ...refs])];
       let senderNode: string | undefined;
-      if (options.store !== undefined) {
+      if (options.store !== undefined && targetRefs.length > 0) {
         const linked = await new GraphToolService(options.store).link({
           title: `通信：${resolved.name}`,
           lines: [
             `意图：${input.intent}`,
             `消息：${input.message}`,
-            `目标 chain：${resolved.chain}`,
+            resolved.chain.length === 0 ? "目标：用户代理" : `目标 chain：${resolved.chain}`,
           ],
           status: "success",
-          refs: [...new Set([resolved.chain, ...refs])].slice(0, 8),
+          refs: targetRefs.slice(0, 8),
           client_event_id: `msg:${id}:send`,
         });
         senderNode = linked.id;
@@ -319,10 +330,40 @@ function clip(value: string, max: number): string {
  * filter running on its behalf) writes the graph record before the model sees
  * the message, so pause/restart cannot silently drop the communication.
  */
+export type FilterWithFinalize = CallModelInputFilter & {
+  finalize?: () => Promise<void>;
+};
+
 export function createMessageDeliveryFilter(
   options: MessageDeliveryFilterOptions,
-): CallModelInputFilter {
-  return (async ({ modelData }: { modelData: ModelInputData }): Promise<ModelInputData> => {
+): FilterWithFinalize {
+  let focus: { communicationIds: string[]; suspendedIds: string[] } | undefined;
+
+  const settle = async (resume: boolean): Promise<void> => {
+    const current = focus;
+    if (current === undefined) return;
+    focus = undefined;
+    const links = new GraphToolService(options.store);
+    const byId = new Map(options.store.projection().nodes.map((node) => [node.id, node]));
+    for (const id of current.communicationIds) {
+      if (byId.get(id)?.status === "running") {
+        await links.update({ id, status: "success" });
+      }
+    }
+    if (!resume) return;
+    for (const id of current.suspendedIds) {
+      if (byId.get(id)?.status === "suspended") {
+        await links.update({ id, status: "running" });
+      }
+    }
+  };
+
+  const filter = (async ({
+    modelData,
+  }: {
+    modelData: ModelInputData;
+  }): Promise<ModelInputData> => {
+    await settle(true);
     const messages = await options.bus.pendingFor(
       { id: options.agentId, chain: options.chain },
       {
@@ -333,8 +374,20 @@ export function createMessageDeliveryFilter(
     if (messages.length === 0) return modelData;
 
     const links = new GraphToolService(options.store);
+    const currentlyRunning = options.store
+      .projection()
+      .nodes.filter((node) => node.status === "running" && node.type !== "note");
+    for (const node of currentlyRunning) {
+      await links.update({ id: node.id, status: "suspended" });
+    }
+    const proxyCount = messages.filter((message) => message.from.role === "user-proxy").length;
+    const ordered = [
+      ...messages.filter((message) => message.from.role === "user-proxy"),
+      ...messages.filter((message) => message.from.role !== "user-proxy"),
+    ];
     const blocks: string[] = [];
-    for (const message of messages) {
+    const communicationIds: string[] = [];
+    for (const message of ordered) {
       const userProxy = message.from.role === "user-proxy";
       const refs = message.refs.length > 0 ? message.refs : userProxy ? [] : [message.from.chain];
       if (refs.length === 0) {
@@ -351,26 +404,46 @@ export function createMessageDeliveryFilter(
             ? ["来源：用户注释（单向引用，无回执）"]
             : [`来源 chain：${message.from.chain}`]),
         ],
-        status: "success",
+        status: "running",
         refs,
         client_event_id: userProxy ? `msg:${message.id}:in` : `msg:${message.id}:receipt`,
       });
+      communicationIds.push(node.id);
       blocks.push(
-        [
-          `- 来自 ${userProxy ? "用户代理" : message.from.name}（${message.intent}，节点 ${node.id}）`,
-          `  ${clip(message.content, 2000)}`,
-          userProxy
-            ? "  处理：这是用户代理转交，已在当前 chain 创建单向来源节点，不要创建回执。"
-            : "  处理：已创建回执；delegate 视为任务要求继续执行，inform 作为上下文。",
-        ].join("\n"),
+        userProxy
+          ? [
+              `- 来自 用户代理（${message.intent}，节点 ${node.id}）【最高优先级】`,
+              `  ${clip(message.content, 2000)}`,
+              `  来源引用：${refs.join(", ")}`,
+              "  处理：这是操作者通过用户代理下达的最新指令，优先级高于当前计划和其他通信。",
+              "  立即按其中要求调整执行轨迹；与现有计划冲突时以该指令为准。",
+              "  若需要回复或确认，先调用 communicate（target: user-proxy，refs 使用上面的来源引用）回复，再继续其他动作，不要等任务结束。",
+              `  处理完后把通信节点 ${node.id} 置为 success；被挂起的节点由运行时恢复，不要立即新建同义节点。`,
+              "  已在当前 chain 创建单向来源节点，不要创建回执。",
+            ].join("\n")
+          : [
+              `- 来自 ${message.from.name}（${message.intent}，节点 ${node.id}）`,
+              `  ${clip(message.content, 2000)}`,
+              `  处理：已创建回执；delegate 视为任务要求继续执行，inform 作为上下文。处理完后把节点 ${node.id} 置为 success。`,
+            ].join("\n"),
       );
     }
     await options.bus.consume(messages.map((message) => message.id));
+    focus = {
+      communicationIds,
+      suspendedIds: currentlyRunning.map((node) => node.id),
+    };
 
-    const block = `## 待处理通信（${messages.length}）\n${blocks.join("\n")}`;
+    const header =
+      proxyCount === 0
+        ? `## 待处理通信（${messages.length}）`
+        : `## 待处理通信（${messages.length}）\n其中 ${proxyCount} 条来自用户代理，优先级最高：先按用户代理指令调整执行轨迹，再处理其他通信。`;
+    const block = `${header}\n${blocks.join("\n")}`;
     return {
       ...modelData,
       instructions: `${modelData.instructions ?? ""}\n\n${block}`.trimStart(),
     };
-  }) as CallModelInputFilter;
+  }) as FilterWithFinalize;
+  filter.finalize = async () => settle(false);
+  return filter;
 }

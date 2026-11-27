@@ -9,7 +9,6 @@ import { AttackgraphError } from "@attackgraph/shared";
  * every field is validated before it is rendered into a prompt.
  */
 
-export const TOOL_CATALOG_CONTAINER_PATH = "/opt/attackgraph/tools.json";
 export const TOOL_CATALOG_VERSION = 1;
 export const MAX_CATALOG_TOOLS = 128;
 export const TOOL_CATALOG_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$/;
@@ -17,8 +16,6 @@ export const TOOL_CATALOG_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$/;
 export interface ToolCatalogEntry {
   name: string;
   description: string;
-  /** One-line example invocation shown to the model. */
-  usage?: string;
 }
 
 export interface ToolCatalog {
@@ -54,21 +51,7 @@ function parseEntry(value: unknown, index: number): ToolCatalogEntry {
   ) {
     invalid(`工具 ${name} 的 description 必须是单行、1..1000 字符`);
   }
-  if (value.usage !== undefined) {
-    if (
-      typeof value.usage !== "string" ||
-      value.usage.length === 0 ||
-      value.usage.length > 2000 ||
-      !singleLine(value.usage)
-    ) {
-      invalid(`工具 ${name} 的 usage 必须是单行、1..2000 字符`);
-    }
-  }
-  return {
-    name,
-    description: value.description,
-    ...(value.usage === undefined ? {} : { usage: value.usage }),
-  };
+  return { name, description: value.description };
 }
 
 export function parseToolCatalog(value: unknown): ToolCatalog {

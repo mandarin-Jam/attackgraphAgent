@@ -34,7 +34,6 @@ const rootManifest = JSON.parse(await readFile(join(repoRoot, "package.json"), "
 const version = String(rootManifest.version ?? "0.0.0");
 
 await assertNonEmpty(join(repoRoot, "packages", "ui", "dist", "web"), "UI 构建产物");
-await assertNonEmpty(join(repoRoot, "packages", "agent", "skills"), "技能包目录");
 
 await rm(stage, { recursive: true, force: true });
 await rm(join(distDir, `attackgraph-${version}.tgz`), { force: true });
@@ -61,9 +60,6 @@ await chmod(bundle, 0o755);
 await cp(join(repoRoot, "packages", "ui", "dist", "web"), join(stage, "web"), {
   recursive: true,
 });
-await cp(join(repoRoot, "packages", "agent", "skills"), join(stage, "skills"), {
-  recursive: true,
-});
 await cp(join(packageDir, "README.md"), join(stage, "README.md"));
 await cp(join(repoRoot, "THIRD_PARTY_NOTICES.md"), join(stage, "THIRD_PARTY_NOTICES.md"));
 
@@ -73,9 +69,9 @@ const manifest = {
   description: "图原生的垂直渗透 Agent：本地后端、内置工作台与命令行",
   type: "commonjs",
   bin: { attackgraph: "./dist/main.cjs" },
-  files: ["dist/main.cjs", "web", "skills", "README.md", "THIRD_PARTY_NOTICES.md"],
+  files: ["dist/main.cjs", "web", "README.md", "THIRD_PARTY_NOTICES.md"],
   engines: { node: ">=22.13.0" },
-  os: ["linux"],
+  os: ["linux", "darwin", "win32"],
   cpu: ["x64"],
   license: "UNLICENSED",
 };
@@ -85,11 +81,11 @@ const assetFiles = await readdir(join(stage, "web", "assets"));
 if (!assetFiles.some((entry) => entry.endsWith(".js"))) {
   throw new Error("UI 构建产物缺少 assets/*.js");
 }
-await assertNonEmpty(join(stage, "skills"), "技能包");
 
 execFileSync("npm", ["pack", "--pack-destination", distDir], {
   cwd: stage,
   stdio: "inherit",
+  shell: process.platform === "win32",
 });
 
 console.log(`发布包: ${join(distDir, `attackgraph-${version}.tgz`)}`);

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadSkills, SkillRegistry } from "./skills.js";
+import { EMPTY_SKILL_CATALOG, loadSkills, SkillRegistry } from "./skills.js";
 
 let root: string | undefined;
 
@@ -30,20 +30,6 @@ tools:
 先看首页。`;
 
 describe("skills", () => {
-  it("loads the repo skill catalog", () => {
-    const registry = new SkillRegistry();
-    expect(registry.list().map((skill) => skill.name)).toEqual([
-      "toolset",
-      "web-authz",
-      "web-injection",
-      "web-recon",
-    ]);
-    const recon = registry.require("web-recon");
-    expect(recon.description).toContain("侦察");
-    expect(recon.body).toContain("首页");
-    expect(recon.tools).toContain("run_command");
-  });
-
   it("parses frontmatter, body, and optional tools", async () => {
     const dir = await skillDir({
       "web-recon": valid,
@@ -59,6 +45,10 @@ description: 无工具白名单
       tools: ["run_command"],
     });
     expect(skills.find((skill) => skill.name === "no-tools")?.tools).toBeUndefined();
+
+    const registry = new SkillRegistry(dir);
+    expect(registry.list().map((skill) => skill.name)).toEqual(["no-tools", "web-recon"]);
+    expect(registry.require("web-recon").body).toContain("首页");
   });
 
   it("rejects missing frontmatter, invalid fields, empty bodies, and name mismatches", async () => {
@@ -77,13 +67,17 @@ description: 无工具白名单
     expect(() => loadSkills(badName)).toThrow(/frontmatter 校验失败/);
   });
 
-  it("reports unknown skills with the available catalog", () => {
-    const registry = new SkillRegistry();
+  it("reports unknown skills with the available catalog", async () => {
+    const dir = await skillDir({ "web-recon": valid });
+    const registry = new SkillRegistry(dir);
     expect(() => registry.require("nope")).toThrow(/未知技能: nope/);
-    expect(registry.get("web-authz")?.name).toBe("web-authz");
+    expect(registry.get("web-recon")?.name).toBe("web-recon");
   });
 
   it("treats a missing directory as an empty catalog", () => {
     expect(loadSkills("/definitely/not/a/skill/dir")).toEqual([]);
+    expect(EMPTY_SKILL_CATALOG.list()).toEqual([]);
+    expect(EMPTY_SKILL_CATALOG.get("web-recon")).toBeUndefined();
+    expect(() => EMPTY_SKILL_CATALOG.require("web-recon")).toThrow(/未知技能/);
   });
 });

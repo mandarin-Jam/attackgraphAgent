@@ -94,7 +94,7 @@ describe("findCommunicationCounterpart", () => {
   it("accepts a ref that names the source node and skips non-matches", () => {
     const target = projection("sub-1", [
       node({ id: "N1", refs: ["root/N2"] }),
-      node({ id: "N2", type: "observation", refs: [] }),
+      node({ id: "N2", type: "fact", refs: [] }),
       node({ id: "N3", refs: ["root/N1"] }),
       node({ id: "N4", refs: ["root/N2"], archived: true }),
     ]);

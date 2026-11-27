@@ -1,6 +1,5 @@
-import { cp, mkdir, stat } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { createDockerPort, SandboxManager } from "@attackgraph/sandbox";
 import {
   defaultModelBaseUrl,
@@ -19,10 +18,10 @@ import {
 import type { Prompter } from "./prompt.js";
 
 /**
- * First-run bootstrap: create `~/.config/attackgraph`, seed editable skill
- * packs, configure the model connection and default sandbox image in
- * `config.yaml`, and pull the image once. Everything is best-effort except
- * the config directory itself.
+ * First-run bootstrap: create `~/.config/attackgraph` and its `skills/`
+ * directory, configure the model connection and default sandbox image in
+ * `config.yaml`, and pull the image once. Skill packs and the tool catalog are
+ * read only from this directory; nothing is copied from the package.
  */
 
 export const DEFAULT_TOOLSET_IMAGE = "gammer0/attackgraph-toolset:latest";
@@ -34,7 +33,6 @@ export interface BootstrapIo {
 
 export interface BootstrapOptions extends BootstrapIo {
   configDir?: string;
-  bundledSkillsDir?: string;
   interactive: boolean;
   prompter?: Prompter;
   /** Test seam; defaults to Docker via SandboxManager. */
@@ -49,46 +47,10 @@ export interface BootstrapResult {
   model?: ModelProviderSettings;
   /** Default toolset image; omitted when the sandbox is disabled. */
   toolsetImage?: string;
-  firstRun: boolean;
-}
-
-export function defaultBundledSkillsDir(): string | undefined {
-  const fromEnv = process.env.ATTACKGRAPH_BUNDLED_SKILLS_DIR;
-  if (fromEnv !== undefined && fromEnv.length > 0) return fromEnv;
-  try {
-    // packages/cli/dist/bootstrap.js -> packages/agent/skills
-    return fileURLToPath(new URL("../../agent/skills", import.meta.url));
-  } catch {
-    return undefined;
-  }
-}
-
-async function directoryExists(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 export function hasModelConfig(config: GlobalConfig): boolean {
   return config.model !== undefined;
-}
-
-async function copySkills(source: string, target: string, io: BootstrapIo): Promise<boolean> {
-  if (await directoryExists(target)) return false;
-  try {
-    await cp(source, target, { recursive: true, force: false, errorOnExist: false });
-    io.out(`已写入技能包: ${target}`);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      io.err(`技能包源目录不存在，跳过复制: ${source}`);
-      await mkdir(target, { recursive: true });
-      return false;
-    }
-    throw error;
-  }
 }
 
 async function configureInteractive(
@@ -151,9 +113,9 @@ export async function pullDockerImage(image: string): Promise<void> {
 }
 
 /**
- * Prepare per-user state before `serve`. A missing config directory is created
- * on first start; skills are copied only when `skills/` does not exist yet so
- * user edits always win.
+ * Prepare per-user state before starting the backend. A missing config
+ * directory and `skills/` directory are created on first start; existing user
+ * content is never overwritten.
  */
 export async function bootstrap(options: BootstrapOptions): Promise<BootstrapResult> {
   const configDir = options.configDir ?? defaultConfigDir();
@@ -161,18 +123,9 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
   const globalConfigFile = join(configDir, DEFAULT_GLOBAL_CONFIG_FILENAME);
 
   await mkdir(configDir, { recursive: true, mode: 0o700 });
-  const firstRun = !(await directoryExists(skillsDir));
+  await mkdir(skillsDir, { recursive: true });
 
   let globalConfig = await loadGlobalConfig(globalConfigFile);
-
-  const bundledSkillsDir = options.bundledSkillsDir ?? defaultBundledSkillsDir();
-  if (firstRun) {
-    if (bundledSkillsDir !== undefined) {
-      await copySkills(bundledSkillsDir, skillsDir, options);
-    } else {
-      await mkdir(skillsDir, { recursive: true });
-    }
-  }
 
   if (!hasModelConfig(globalConfig)) {
     if (options.interactive) {
@@ -193,7 +146,7 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
       }
     } else {
       options.err(
-        `未检测到模型 API Key。请在 ${globalConfigFile} 写入 model.provider 与 model.api_key，或交互式运行 attackgraph serve 完成首次配置。`,
+        `未检测到模型 API Key。请在 ${globalConfigFile} 写入 model.provider 与 model.api_key，或交互式运行 attackgraph 完成首次配置。`,
       );
     }
   }
@@ -206,6 +159,5 @@ export async function bootstrap(options: BootstrapOptions): Promise<BootstrapRes
     globalConfigFile,
     ...(model === undefined ? {} : { model }),
     ...(toolsetImage === undefined ? {} : { toolsetImage }),
-    firstRun,
   };
 }

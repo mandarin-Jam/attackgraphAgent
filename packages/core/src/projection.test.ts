@@ -55,9 +55,9 @@ describe("chain metadata", () => {
 describe("node projection", () => {
   it("auto-assigns N1, N2 and honors explicit ids", () => {
     const projection = project([
-      { op: "node.add", data: { type: "observation", status: "success", title: "one" } },
-      { op: "node.add", data: { type: "observation", status: "success", title: "two" } },
-      { op: "node.add", data: { id: "V9", type: "asset", status: "ready", title: "host" } },
+      { op: "node.add", data: { type: "fact", status: "success", title: "one" } },
+      { op: "node.add", data: { type: "fact", status: "success", title: "two" } },
+      { op: "node.add", data: { id: "V9", type: "fact", status: "ready", title: "host" } },
     ]);
 
     expect(projection.nodes.map((node) => node.id)).toEqual(["N1", "N2", "V9"]);
@@ -67,13 +67,13 @@ describe("node projection", () => {
 
   it("inserts after the requested node", () => {
     const projection = project([
-      { op: "node.add", data: { id: "A", type: "observation", status: "success", title: "a" } },
-      { op: "node.add", data: { id: "B", type: "observation", status: "success", title: "b" } },
+      { op: "node.add", data: { id: "A", type: "fact", status: "success", title: "a" } },
+      { op: "node.add", data: { id: "B", type: "fact", status: "success", title: "b" } },
       {
         op: "node.add",
         data: {
           id: "C",
-          type: "observation",
+          type: "fact",
           status: "success",
           title: "c",
           after: "A",
@@ -87,8 +87,8 @@ describe("node projection", () => {
   it("rejects duplicate node ids", () => {
     expect(() =>
       project([
-        { op: "node.add", data: { id: "A", type: "observation", status: "success", title: "a" } },
-        { op: "node.add", data: { id: "A", type: "observation", status: "success", title: "b" } },
+        { op: "node.add", data: { id: "A", type: "fact", status: "success", title: "a" } },
+        { op: "node.add", data: { id: "A", type: "fact", status: "success", title: "b" } },
       ]),
     ).toThrow(AttackgraphError);
   });
@@ -131,14 +131,14 @@ describe("node projection", () => {
             refs: ["sub-1/FLAG"],
           },
         },
-        { op: "node.update", data: { id: "N1", type: "asset" } },
+        { op: "node.update", data: { id: "N1", type: "fact" } },
       ]),
     ).toThrow(AttackgraphError);
   });
 
   it("archives idempotently and keeps the node in the projection", () => {
     const projection = project([
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "a" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "a" } },
       { op: "node.archive", data: { id: "N1" } },
       { op: "node.archive", data: { id: "N1" } },
     ]);
@@ -161,7 +161,7 @@ describe("operator node projection", () => {
           anchor: "N1",
         },
       },
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "扫描" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "扫描" } },
       {
         op: "node.update",
         data: { id: "U1", status: "success", lines: ["已验证"] },
@@ -184,13 +184,13 @@ describe("edge projection", () => {
   it("adds edges and ignores duplicate endpoint pairs", () => {
     const projection = project([
       { op: "node.add", data: { id: "A", type: "action", status: "success", title: "a" } },
-      { op: "node.add", data: { id: "B", type: "observation", status: "success", title: "b" } },
-      { op: "edge.add", data: { from: "A", to: "B", label: "导致" } },
-      { op: "edge.add", data: { from: "A", to: "B", label: "重复" } },
+      { op: "node.add", data: { id: "B", type: "fact", status: "success", title: "b" } },
+      { op: "edge.add", data: { from: "A", to: "B", } },
+      { op: "edge.add", data: { from: "A", to: "B", } },
     ]);
 
     expect(projection.edges).toHaveLength(1);
-    expect(projection.edges[0]).toMatchObject({ from: "A", to: "B", label: "导致" });
+    expect(projection.edges[0]).toMatchObject({ from: "A", to: "B", });
   });
 
   it("rejects edges whose endpoints do not exist", () => {
@@ -253,7 +253,7 @@ describe("observe", () => {
   it("does not create nodes but advances the revision", () => {
     const projection = project([
       { op: "observe", data: { kind: "tool.bash", summary: "noise" } },
-      { op: "node.add", data: { id: "N1", type: "observation", status: "success", title: "a" } },
+      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "a" } },
     ]);
 
     expect(projection.nodes).toHaveLength(1);

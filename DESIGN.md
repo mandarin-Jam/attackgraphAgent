@@ -18,7 +18,7 @@ v0.9 重新定义**画布粒度**：一个 chain = 一个任务画布，删除�
 | 画布       | 一个 chain 混合多个 agent 的阶段   | **一任务一画布**：Claude 的一个任务、Strix 的一个子 agent 各用一个 chain     |
 | 泳道       | 节点打包成 lane，作为阶段容器/标注 | **删除** `lanes`、`lane.add/rename/pack`、`graph_lanes`、`graph_pack`        |
 | 跨任务信息 | 同一 chain 内共享节点              | **communication 节点 + `refs`**（`chain` 或 `chain/node`），不画跨 canvas 边 |
-| 任务收尾   | `graph_stage` 创建总结并打包       | **`graph_summary`**：创建 `REPORT` 总结节点并连接任务前沿，无 lane           |
+| 任务收尾   | `graph_stage` 创建总结并打包       | **`graph_summary`**：创建 `???` 总结节点并连接任务前沿，无 lane           |
 | 事件操作   | 10 种                              | **7 种**                                                                     |
 | MCP 工具   | 13 个                              | **11 个**                                                                    |
 | 查看器     | 单 chain 只读页                    | **多画布并排、切换、通信引用跳转、Markdown 快照**                            |
@@ -32,7 +32,7 @@ v0.8 补齐**阶段闭环与工作上下文**：Agent 不再需要靠记忆判�
 | 项         | v0.7                                        | v0.8（本版）                                                                          |
 | ---------- | ------------------------------------------- | ------------------------------------------------------------------------------------- |
 | 上下文读取 | 只有完整 snapshot                           | 新增 **`graph_status`**：未归类节点、running 节点、无连线节点、泳道成员、机械 hints   |
-| 阶段确认   | `graph_pack` 只打包，总结节点需手工分步创建 | 新增 **`graph_stage`**：一次原子完成“REPORT 总结节点 + 前沿汇聚边 + 打包泳道”         |
+| 阶段确认   | `graph_pack` 只打包，总结节点需手工分步创建 | 新增 **`graph_stage`**：一次原子完成“??? 总结节点 + 前沿汇聚边 + 打包泳道”         |
 | 写入响应   | `warnings` 字段未使用                       | 每次写入返回**结构性 hints**（未归类 ≥3、running、无连线、无泳道）                    |
 | MCP 工具   | 11 个                                       | **13 个**                                                                             |
 | 事件操作   | 10 种                                       | **10 种**（`graph_stage` 复用 `node.add` / `edge.add` / `lane.pack`，不新增事件类型） |
@@ -82,7 +82,7 @@ v0.5 不改变服务的三项职责（单写者排序、多 agent 共享、实�
 | 连线标签     | 固定中点、易重叠            | **走廊错位 + 标签避碰/背景/截断**                                         |
 | 图的布局     | 泳道 = 竖列                 | **泳道 = 阶段容器（簇）**，节点在容器内自由换行                           |
 | 节点视觉     | 状态/类型差异微弱、形状各异 | **统一圆角矩形 + 状态头 + 类型图标 + 状态徽章**，图例/容器/页脚统一 token |
-| 节点类型     | 个人定义的 9 类             | **锚定 STIX 2.1 / ATT&CK / 攻击图理论**的 10 类，历史名称自动映射         |
+| 节点类型     | 个人定义的 9 类             | **推理链模型**的 8 类（7 类 Agent + `note`）                              |
 | 配套 Skill   | 无                          | `.claude/skills/attackgraph/SKILL.md`                                     |
 
 修订动因：实际使用中（1）Agent 在开题时预声明空泳道，无法随推理结果演进；（2）`running` 节点无人收尾；（3）中英混杂输出；（4）同一泳道间隙内的多条边标签互相压字。
@@ -143,7 +143,7 @@ v0.3 的"多进程 + 文件锁"方案有三个无法接受的问题：
 8. **多 chain / 多 agent**：单服务承载多个 chain，写入串行化。
 9. **任务级画布**：Claude 的一个用户任务一个 chain；Strix 的一个子 agent 任务一个 chain。`graph_chains` 列出全部任务画布，查看器可并排打开。
 10. **导出**：SVG、Markdown 快照。
-11. **任务收尾**：`graph_summary` 一次原子完成“REPORT 总结节点 + 任务前沿汇聚边”，不涉及任何容器或泳道。
+11. **任务收尾**：`graph_summary` 一次原子完成“??? 总结节点 + 任务前沿汇聚边”，不涉及任何容器或泳道。
 12. **工作上下文**：`graph_status` 与每次写入返回的结构性 hints，主动暴露未收尾、无连线节点与缺失总结；hints 只做机械统计，不做语义判断。
 
 ### 2.2 明确不做（从设计中删除，不实现）
@@ -154,7 +154,7 @@ v0.3 的"多进程 + 文件锁"方案有三个无法接受的问题：
 | 服务扩展 | 远程部署、认证体系、多租户、REST 管理面、复杂仪表盘、任务队列     |
 | 语义处理 | 相似度去重、自动合并、自动归档、候选状态、consolidate、预算系统   |
 | 输出     | PNG、DOT、CI 集成、Slack/邮件推送                                 |
-| 采集层   | observation 自动入库（`graph_observe` 仅在 Agent 主动调用时写入） |
+| 采集层   | 观察摘要入库（`graph_observe` 仅在 Agent 主动调用时写入）         |
 
 > 服务只保留：单写者、SSE 通知、单页只读视图、内部 HTTP（供 MCP 桥接与查看器使用）。
 
@@ -203,7 +203,7 @@ Node  * ── 0..* Ref      （仅 communication 节点，指向其他 chain / 
 
 - 一个任务一个 chain：Claude 的一个用户任务一个 chain；Strix 的一个子 agent 任务一个 chain；
 - 同一 chain 内只写这个任务的节点与边，不混入其他任务；任务之间通过 `communication` 节点的 `refs` 引用；
-- 任务结束时用 `graph_summary` 生成该画布的 `REPORT` 总结节点；
+- 任务结束时用 `graph_summary` 生成该画布的 `???` 总结节点；
 - 不再提供泳道、打包或“未归类”状态。
 
 ### 4.3 Node
@@ -247,24 +247,36 @@ Node  * ── 0..* Ref      （仅 communication 节点，指向其他 chain / 
 
 **所有节点使用同一个圆角矩形**。类型不再通过形状表达，而是通过节点状态头中的**类型图标 + 大写类型标签**表达。颜色仍只表示过程状态。
 
-节点类型表（前 7 类锚定公开分类体系，后 3 类为本图的控制/协调扩展）：
+节点类型以 [`packages/shared/src/ontology.ts`](packages/shared/src/ontology.ts) 的 `NODE_TYPE_DEFINITIONS` 为唯一来源；Agent 可写 7 类，`note` 仅由操作者创建：
 
-| type            | 含义                         | 权威锚点                                           | 性质 |
-| --------------- | ---------------------------- | -------------------------------------------------- | ---- |
-| `observation`   | 观测事实、证据、回显         | STIX 2.1 `observed-data`                           | 核心 |
-| `indicator`     | 线索、可验证指标、待验证假设 | STIX 2.1 `indicator`                               | 核心 |
-| `asset`         | 主机、服务、身份、基础设施   | STIX 2.1 `infrastructure` / `identity`             | 核心 |
-| `action`        | 攻击动作、使用的技术         | MITRE ATT&CK Technique / STIX `attack-pattern`     | 核心 |
-| `exploit`       | 对漏洞的利用动作/结果        | 攻击图 exploit 节点（Louthan/Gonda）；ATT&CK + CVE | 核心 |
-| `vulnerability` | 漏洞、弱点、根因             | STIX 2.1 `vulnerability`；CVE / CWE                | 核心 |
-| `goal`          | 攻击目标/子目标              | Goal-oriented attack graph（目标导向攻击图）       | 核心 |
-| `milestone`     | 阶段成果（由人工规则生成）   | 本图扩展：significance                             | 扩展 |
-| `report`        | 汇总报告                     | STIX 2.1 `report`                                  | 核心 |
-| `communication` | Agent 间通信                 | 本图扩展：多 agent 协调                            | 扩展 |
+| type            | 含义                                   | 作者     |
+| --------------- | -------------------------------------- | -------- |
+| `intent`        | 下一步想尝试什么                       | Agent    |
+| `suspicion`     | 怀疑可能存在漏洞的接口/功能/配置       | Agent    |
+| `action`        | 由 intent/suspicion 驱动的执行指令     | Agent    |
+| `verification`  | 动作执行后的验证结果（成立/不成立/不确定） | Agent |
+| `fact`          | 已获得或已证实的信息                   | Agent    |
+| `milestone`     | 阶段性成果或任务总结                   | Agent    |
+| `communication` | 跨 chain / Agent 通信                  | Agent    |
+| `note`          | 操作者批注，绑定到已有节点             | Operator |
 
-兼容：v0.4/v0.5 历史日志中的 `info` → `observation`、`lead` → `indicator`、`rootcause` → `vulnerability`、`comm` → `communication`、`decision` → `observation`，回放时自动映射，不改写历史日志。
+节点类型创建后不可修改；语义变化必须新建节点。
 
-节点类型标签（`OBSERVATION`、`EXPLOIT`、`MILESTONE`…）印在状态头左侧；右侧是状态徽章（`SUCCESS`、`RUNNING`…）。
+节点状态以 `NODE_STATUS_DEFINITIONS` 为唯一来源：
+
+| status      | 含义                                             |
+| ----------- | ------------------------------------------------ |
+| `ready`     | 已创建但尚未开始推理                             |
+| `running`   | LLM 当前正在推理这个节点的语义                   |
+| `suspended` | 被通信/用户代理/任务暂停打断，保留上下文，可恢复 |
+| `success`   | 语义已有成功结论                                 |
+| `fail`      | 语义已有失败结论                                 |
+| `partial`   | 部分结论或存在附带信息                           |
+| `abandoned` | 主动放弃，不再恢复                               |
+
+同一 chain 同时最多一个 `running`。蓝光跟随所有 `running` 节点，而不是最新节点；`suspended` 使用独立挂起标记。
+
+不再兼容 v0.4/v0.5 历史日志：旧类型（`observation`、`asset`、`vulnerability`、`report`、`info`、`lead`、`rootcause`、`comm`、`decision`）及 `lane.*` 操作按非法事件处理。
 
 ---
 
@@ -301,7 +313,7 @@ Node  * ── 0..* Ref      （仅 communication 节点，指向其他 chain / 
 | `milestone.add` | title, significance{kind,value}, evidence?      | 显式成果                           |
 | `observe`       | kind, summary                                   | Agent 主动记录的低级事实（不渲染） |
 
-`graph_summary` 不新增事件类型：它是一个原子批次，依次执行 `node.add`（REPORT 总结节点）与若干 `edge.add`（任务前沿 → 总结）。
+`graph_summary` 不新增事件类型：它是一个原子批次，依次执行 `node.add`（??? 总结节点）与若干 `edge.add`（任务前沿 → 总结）。
 
 自动生成的事件（规则命中）写入日志，与父事件同批提交，保证回放一致。
 
@@ -394,10 +406,10 @@ Node  * ── 0..* Ref      （仅 communication 节点，指向其他 chain / 
 - 所有写工具支持 `client_event_id`；
 - 所有写工具可选 `agent`，用于多 agent 归因（工具参数 > `X-AGG-Agent` > 桥接环境变量）；
 - **一任务一画布**：`graph_open` 的 `chain` 就是任务标识；不同任务使用不同 chain；
-- **任务收尾用 `graph_summary`**：在一个原子批次里创建 `report` 总结节点，把任务内“无任务内后继边”的前沿节点连到总结；`node_ids` 省略时覆盖全部可见节点；
+- **任务收尾用 `graph_summary`**：在一个原子批次里创建 `milestone` 总结节点，把任务内“无任务内后继边”的前沿节点连到总结；`node_ids` 省略时覆盖全部可见节点；
 - **跨任务信息用 `communication` + `refs`**：`refs` 元素为 `chain` 或 `chain/node`，其他类型带 `refs` 会被拒绝；
 - **`graph_status` 是决策前的上下文视图**：running、无连线、已有总结、跨任务引用、最近节点和 hints；写入响应中的 `warnings` 也返回同一套 hints；
-- **hints 只做机械统计**（running 未收尾、无连线节点 ≥2、节点 ≥4 但无 REPORT 总结），不做语义推断；
+- **hints 只做机械统计**（running 未收尾、无连线节点 ≥2、节点 ≥4 但无 ??? 总结），不做语义推断；
 - `graph_update` 必须用于收尾 `running` 节点；
 - MCP 是**唯一写入语义**；HTTP 只做桥接与只读。
 
@@ -469,7 +481,7 @@ data: {"chain":"levitation","revision":42}
 | 跨任务信息   | 使用其他 agent/任务的重要信息时，在本画布创建 `communication` 节点，`refs=["<other-chain>" 或 "<other-chain>/<node>"]`，标题/明细写“用了什么、为什么” |
 | 任务收尾     | 任务结果明确后调用 `graph_summary(title, lines)`；不要等整个 engagement 结束                                                                          |
 | 上下文检查   | 每 2–4 个动作调用 `graph_status`：处理 running、补边、确认已有总结与 refs；写入响应 `warnings` 同样要处理                                             |
-| 结束自检     | 无 running；无孤立链段；有 `REPORT` 总结；跨任务信息均有 communication + refs                                                                         |
+| 结束自检     | 无 running；无孤立链段；有 `???` 总结；跨任务信息均有 communication + refs                                                                         |
 | 记录粒度     | 每个改变攻击状态的动作都记录；长工具输出用 `graph_observe` 摘要，不塞进节点 `lines`                                                                   |
 | 边标签       | 建议 ≤12 字符，渲染器超过 16 字符会截断；只连因果/时序相关的节点                                                                                      |
 | 重试         | 重试写操作必须复用相同的 `client_event_id`                                                                                                            |
@@ -549,8 +561,7 @@ rules:
 | `{g:name}`      | 命名捕获组                              |
 | `{kind}`        | 规则的 kind                             |
 | `{rule}`        | 规则 id                                 |
-| `{lane}`        | 旧占位符，固定渲染为 `-`（兼容）        |
-| `{node}`        | 触发节点 id；observe 时为 `observation` |
+| `{node}`        | 触发节点 id；无触发节点时为 `intent`   |
 
 未知占位符 → 配置错误。**不支持表达式、函数、环境变量。**
 
@@ -804,7 +815,7 @@ Browser ◀──── SSE + 只读 HTTP ───────┘
 - [ ] 每个任务一个 chain；`graph_chains` 返回每个画布的 title/agent/节点数/边数/总结数；
 - [ ] `communication` 节点的 `refs` 能写入、回放、渲染为 `↗ chain/node` chip，并在查看器中打开引用画布；
 - [ ] 非 communication 节点带 `refs` 被拒绝；
-- [ ] `graph_summary` 一次调用生成 `report` 总结节点并连接任务前沿；同一 `client_event_id` 重试不新增节点；
+- [ ] `graph_summary` 一次调用生成 `milestone` 总结节点并连接任务前沿；同一 `client_event_id` 重试不新增节点；
 - [ ] `graph_status` 返回 running/无连线/已有总结/refs 与 hints；写入响应的 `warnings` 包含同类提示；
 - [ ] 节点位置由边决定（前向边向右）；
 - [ ] 跨多列长边经中间列空闲带绕行，回边从图下方走廊绕行；
@@ -869,8 +880,8 @@ Browser ◀──── SSE + 只读 HTTP ───────┘
 
 ```json
 {"v":1,"seq":1,"ts":"2026-11-13T02:00:00Z","chain":"levitation","agent":"claude-code","op":"chain.create","client_event_id":null,"data":{"title":"Levitation","agent":"claude-code"}}
-{"v":1,"seq":2,"ts":"2026-11-13T02:01:00Z","chain":"levitation","agent":"claude-code","op":"node.add","client_event_id":"n-1","data":{"id":"V1","type":"observation","status":"success","title":"GET /","lines":["LSSF Session Portal"]}}
-{"v":1,"seq":3,"ts":"2026-11-13T02:02:00Z","chain":"levitation","agent":"claude-code","op":"node.add","client_event_id":"n-2","data":{"id":"V2","type":"observation","status":"success","title":"枚举端点","lines":["jwks.json / spirit-key.pem"]}}
+{"v":1,"seq":2,"ts":"2026-11-13T02:01:00Z","chain":"levitation","agent":"claude-code","op":"node.add","client_event_id":"n-1","data":{"id":"V1","type":"fact","status":"success","title":"GET /","lines":["LSSF Session Portal"]}}
+{"v":1,"seq":3,"ts":"2026-11-13T02:02:00Z","chain":"levitation","agent":"claude-code","op":"node.add","client_event_id":"n-2","data":{"id":"V2","type":"fact","status":"success","title":"枚举端点","lines":["jwks.json / spirit-key.pem"]}}
 {"v":1,"seq":4,"ts":"2026-11-13T02:04:00Z","chain":"levitation","agent":"claude-code","op":"observe","client_event_id":null,"data":{"kind":"tool.bash","summary":"GET /api/transcript → 200 POCTF{...}"}}
 {"v":1,"seq":5,"ts":"2026-11-13T02:04:00Z","chain":"levitation","agent":"claude-code","op":"milestone.add","client_event_id":null,"data":{"title":"FLAG: POCTF{...}","status":"success","significance":{"kind":"flag","value":"POCTF{...}","rule_id":"flag"}}}
 ```
@@ -896,15 +907,12 @@ Browser ◀──── SSE + 只读 HTTP ───────┘
             "id": { "type": "string" },
             "type": {
               "enum": [
-                "observation",
-                "indicator",
-                "asset",
+                "intent",
+                "suspicion",
                 "action",
-                "exploit",
-                "vulnerability",
-                "goal",
+                "verification",
+                "fact",
                 "milestone",
-                "report",
                 "communication"
               ]
             },
@@ -940,7 +948,7 @@ Browser ◀──── SSE + 只读 HTTP ───────┘
 ```json
 {
   "name": "graph_summary",
-  "description": "Close this task canvas: create a REPORT summary node and connect the task frontier to it.",
+  "description": "Close this task canvas: create a ??? summary node and connect the task frontier to it.",
   "inputSchema": {
     "type": "object",
     "required": ["chain", "title"],
@@ -1135,19 +1143,19 @@ patterns:
   - 或在 `graph_status` 中明确提示补边（已有 isolated hint）。
 - **待确认**：视觉上分区还是仅提示。
 
-#### N2. 总结节点（REPORT）不突出，且与后续节点同列
+#### N2. 总结节点（???）不突出，且与后续节点同列
 
 - **现状**：总结与普通节点同形状、同尺寸；rank = 前沿 +1，可能与下一批节点同列。
 - **问题**：任务结果是图的核心阅读目标，但现在需要靠类型标签辨认；多任务并排时总结混杂。
-- **设计方向（候选）**：在保持“所有节点同形状”的原则下，用更强的头部/徽章/边框强调 REPORT；可选把任务总结固定在任务子图的最右侧；提供“只看总结/里程碑”的概览模式。
-- **待确认**：是否允许为 REPORT 引入有限的视觉差异（不违背类型不靠形状的原则）。
+- **设计方向（候选）**：在保持“所有节点同形状”的原则下，用更强的头部/徽章/边框强调 ???；可选把任务总结固定在任务子图的最右侧；提供“只看总结/里程碑”的概览模式。
+- **待确认**：是否允许为 ??? 引入有限的视觉差异（不违背类型不靠形状的原则）。
 
 #### N3. 大图缺少聚合/折叠
 
 - **现状**：一个任务内所有节点全部展开。
 - **问题**：节点多时图仍然宽大；失败分支、重复尝试淹没主路径。
 - **设计方向（候选）**：
-  - 概览模式：只显示 REPORT、milestone、goal 与主路径；
+  - 概览模式：只显示 ???、milestone、goal 与主路径；
   - 按失败分支折叠成“失败尝试 ×N”占位节点，点击展开；
   - 折叠是查看器视图状态，不改变导出。
 - **待确认**：折叠分组依据（边/类型/状态）需要定义。
@@ -1222,11 +1230,11 @@ patterns:
 
 #### C3. 节点类型语义重叠，Agent 易误用
 
-- **现状**：10 类类型有权威锚点，但缺少“何时不用”的对照表；`observation/indicator/asset/action/exploit/vulnerability` 边界容易混。
-- **问题**：同一事实可能被记成 observation 或 indicator；利用动作可能写成 action 或 exploit；根因写成 vulnerability 或 observation。
+- **现状**：9 类类型有权威锚点，但缺少“何时不用”的对照表；`intent/suspicion/action/verification/fact` 边界容易混。
+- **问题**：同一信息可能被记成 fact 或 intent；行动可能写成 action 或 verification；验证结论可能写成 fact。
 - **设计方向（候选）**：
   - 在 Skill 与 DESIGN 中增加每类的“使用条件 / 反例 / 最小字段”表；
-  - 增加机械 warning：例如 `exploit` 无 vulnerability/CVE 关联、`action` 无目标资产、`vulnerability` 无根因描述等（仅提示，不拒绝）；
+  - 增加机械 warning：例如 `action` 无前置 intent/suspicion、`verification` 无 action 来源等（仅提示，不拒绝）；
   - 不做语义自动分类。
 - **待确认**：warnings 的阈值与噪音控制。
 
@@ -1239,7 +1247,7 @@ patterns:
   - `ready` 只用于计划/待验证，不用于已发生事实；
   - `running` 只用于进行中的动作，不用于静态观测；
   - 任务级否定结论用总结节点 `status=fail`，不是把事实节点改成 fail。
-- **待确认**：是否允许 `running` observation。
+- **待确认**：`running` 只用于当前语义焦点；同一 chain 最多一个。
 
 #### C5. milestone / report / goal / communication 的边界
 
@@ -1248,7 +1256,7 @@ patterns:
 - **设计方向（候选）**：明确决策树：
   - `goal`：任务开始时的目标/子目标（可选，不是成果）；
   - `milestone`：人工规则命中的关键成果（flag/root/凭据），通常自动生成；
-  - `report`：任务收尾总结（`graph_summary` 自动创建）；
+  - `milestone`：阶段成果或任务收尾总结（`graph_summary` 自动创建）；
   - `communication`：跨任务信息引用（必须带 refs，否则建议用普通节点）。
 - **待确认**：是否对无法满足条件的 communication/milestone 给 warning。
 
@@ -1284,7 +1292,7 @@ patterns:
 
 - **现状**：`graph_summary` 只校验 title 非空；lines 可选。
 - **问题**：总结容易写成“完成了测试”或复制全部明细，失去交接价值。
-- **设计方向（候选）**：Skill 给出结构：title = 结果；lines = 关键证据 / 影响 / 下一步依据（1–3 条）；渲染突出 REPORT（关联 N2）。
+- **设计方向（候选）**：Skill 给出结构：title = 结果；lines = 关键证据 / 影响 / 下一步依据（1–3 条）；渲染突出 ???（关联 N2）。
 - **待确认**：是否在工具层要求最少 `lines`（不建议硬性）。
 
 #### C10. refs 的有效性
@@ -1354,7 +1362,7 @@ patterns:
 | 运行模式      | **默认单 Agent**；复杂任务在**任务配置**中显式切换为**主从多 Agent**（root orchestrator + specialist subagents）；不做默认多 agent |
 | 任务模型      | 每个任务一个画布；单 Agent 按用户任务切换；多 Agent 每个子 agent 一个任务画布，root 使用协调画布                                   |
 | 实时记录      | **软提醒**：运行时只在“值得记录”的检查点提示 Agent 判断是否绘制，不自动为每次工具调用建节点；Agent 决定“是否记录”与“记录什么”      |
-| 阶段总结      | 任务结果明确时提示生成 `REPORT` 总结；在切换阶段、spawn 子 agent、结束任务前做**软检查**，不阻塞                                   |
+| 阶段总结      | 任务结果明确时提示生成 `???` 总结；在切换阶段、spawn 子 agent、结束任务前做**软检查**，不阻塞                                   |
 | 跨 Agent 信息 | 子任务交接时提示创建 `communication` 节点 + `refs`，并注入接收方上下文；不合并画布                                                 |
 | 图上下文      | 每一轮把紧凑的图状态（任务、running、最近节点、refs、缺失总结）注入模型上下文，而不是等模型主动调用 `graph_status`                 |
 | 前端          | 任务总览 + 多画布 + **只读交互**（选择/缩放/平移/展开/复制/转移/粘贴）+ 缩放/筛选；TUI 状态栏显示当前任务与图健康度                |
@@ -1392,7 +1400,7 @@ patterns:
 
 #### F.2.2 阶段提示（软检查）
 
-- 切换任务/目标、spawn 子 agent、调用 `agent_finish`/`finish_scan` 前，运行时检查：当前任务是否有 `REPORT` 总结、是否有 running、是否有未解释的 isolated 节点；
+- 切换任务/目标、spawn 子 agent、调用 `agent_finish`/`finish_scan` 前，运行时检查：当前任务是否有 `???` 总结、是否有 running、是否有未解释的 isolated 节点；
 - 不满足时**提示**而非阻塞；总结内容仍由 Agent 生成。
 
 #### F.2.3 服务 + 任务，而非启动 + 会话
@@ -1402,7 +1410,7 @@ patterns:
 模型：
 
 ```text
-attackgraph serve            # CLI 启动/维护常驻服务：任务管理 + Agent 运行时 + 图/布局 + UI 推送
+attackgraph                  # CLI 启动/维护常驻服务：任务管理 + Agent 运行时 + 图/布局 + UI 推送
 attackgraph task create      # CLI 交互式确认初始任务配置（目标、范围、单/多 Agent、模型…）
   → 服务创建 Task，启动 Agent
   → UI 任务控制台接管：查看、暂停、恢复、取消、打开画布、查看产出物
@@ -1495,8 +1503,8 @@ runs/<task-id>/
 
 **与 AttackGraph 的关系**：
 
-- 任务总结节点（`REPORT`）与 `task_summary.md` 同源：图上的总结节点用于可视阅读，Markdown 用于交付；
-- 漏洞报告可作为任务节点（`vulnerability` / `exploit` / `milestone`）的详情，或在任务结束时由 Agent 归档；
+- 任务总结节点（`???`）与 `task_summary.md` 同源：图上的总结节点用于可视阅读，Markdown 用于交付；
+- 漏洞报告可作为任务节点（`verification` / `action` / `milestone`）的详情，或在任务结束时由 Agent 归档；
 - 图事件日志与报告产物分离：图用于推理/回放，报告用于交付；两者都从同一任务状态派生。
 
 **UI**：
@@ -1717,7 +1725,7 @@ attackgraph/
     reports/    # 任务总结、漏洞报告、CSV/JSON 索引、SARIF（参考 Strix 结构）
     server/     # 本地 HTTP + SSE + 任务管理 + 全局漏洞索引（只服务 Web 客户端/CLI，不是 MCP）
     ui/         # React + React Flow + 任务控制台 + 只读交互
-    cli/        # serve / task create / 初始配置文件读取
+    cli/        # CLI / task create / 初始配置文件读取
     shared/     # zod schema / TS 类型 / 常量
   runs/         # 每次任务的 run 目录与产出物
 ```
@@ -1780,7 +1788,7 @@ Agent 运行时候选：
 1. **设计冻结**：F.8 已完成决策汇总；
 2. **TypeScript core**：参考 Python 版行为与设计稿，实现 `@attackgraph/core`（事件/投影/本体/refs/规则/summary），TS 自建黄金测试；不保留 Python 运行时；
 3. **布局包**：`@attackgraph/layout` 封装固定版本 elkjs（Node worker）、旧坐标 hints、`layout.json` 缓存；
-4. **后端与任务骨架**：`serve` 启动本地后端、Task registry、CLI `task create`（交互式 + 初始配置文件）、Web 客户端接口；
+4. **后端与任务骨架**：`attackgraph` 启动本地后端、Task registry、CLI `task create`（交互式 + 初始配置文件）、Web 客户端接口；
 5. **单 Agent 运行时**：`@openai/agents`（TS）参考 Strix 实现；默认单 Agent；软记录检查点；系统提示词内置绘图纪律；任务总结软提示；
 6. **自研沙箱**：Docker（dockerode）+ shell/浏览器工具；与 Agent 运行时解耦；
 7. **多 Agent（可选）**：CLI 任务配置中显式开启；root/worker 任务画布；communication refs；汇总结算；

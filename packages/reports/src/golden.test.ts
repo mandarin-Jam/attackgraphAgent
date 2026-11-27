@@ -48,6 +48,11 @@ function prepare(input: GoldenInput): Vulnerability[] {
   return unique;
 }
 
+/** Git may check fixtures out with CRLF on Windows; compare logical lines. */
+function normalizeNewlines(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
 async function expectGolden(relativePath: string, actual: string): Promise<void> {
   const path = join(goldenDir, relativePath);
   if (updateGolden) {
@@ -55,7 +60,10 @@ async function expectGolden(relativePath: string, actual: string): Promise<void>
     await writeFile(path, actual, "utf8");
   }
   const expected = await readFile(path, "utf8");
-  expect(actual, `${relativePath} 与黄金文件不一致；如需更新请设置 UPDATE_GOLDEN=1`).toBe(expected);
+  expect(
+    normalizeNewlines(actual),
+    `${relativePath} 与黄金文件不一致；如需更新请设置 UPDATE_GOLDEN=1`,
+  ).toBe(normalizeNewlines(expected));
 }
 
 describe("RPT-7 golden report pipeline", () => {
@@ -154,7 +162,7 @@ describe("RPT-7 golden report pipeline", () => {
 
     const writtenSummary = await readFile(join(runDir, "task_summary.md"), "utf8");
     const goldenSummary = await readFile(join(goldenDir, "task_summary.md"), "utf8");
-    expect(writtenSummary).toBe(goldenSummary);
+    expect(normalizeNewlines(writtenSummary)).toBe(normalizeNewlines(goldenSummary));
   });
 });
 

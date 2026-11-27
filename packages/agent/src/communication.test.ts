@@ -11,7 +11,7 @@ import {
   createCommunicationTool,
   createMessageDeliveryFilter,
 } from "./communication.js";
-import type { GraphAppendOutcome, GraphToolStore } from "./graph-tools.js";
+import { type GraphAppendOutcome, type GraphToolStore, GraphToolService } from "./graph-tools.js";
 
 class MemoryStore implements GraphToolStore {
   readonly chain: string;
@@ -207,7 +207,92 @@ describe("communicate", () => {
       refs: ["root/U1"],
     });
     expect(nodes[0]?.lines).toContain("来源：用户注释（单向引用，无回执）");
+    expect(nodes[0]?.status).toBe("running");
     expect(output.instructions).toContain("不要创建回执");
+    expect(output.instructions).toContain("最高优先级");
+    expect(output.instructions).toContain("target: user-proxy");
+    expect(output.instructions).toContain("来源引用：root/U1");
+  });
+
+  it("suspends the current focus while handling communication and resumes it", async () => {
+    const bus = new AgentMessageBus();
+    const store = new MemoryStore("root");
+    await new GraphToolService(store).add({
+      nodes: [{ type: "action", status: "running", title: "执行中" }],
+    });
+    await bus.send({
+      from: { id: "user-proxy", name: "用户通信代理", chain: "", role: "user-proxy" },
+      to: { id: "root", name: "root", chain: "root" },
+      intent: "delegate",
+      content: "先检查 JWT",
+      refs: ["root/U1"],
+    });
+
+    const filter = createMessageDeliveryFilter({
+      bus,
+      agentId: "root",
+      chain: "root",
+      store,
+    });
+    await filter({
+      modelData: { input: [], instructions: "BASE" },
+      agent: {} as never,
+      context: undefined,
+    });
+
+    let nodes = store.projection().nodes;
+    expect(nodes.find((node) => node.id === "N1")?.status).toBe("suspended");
+    expect(nodes.find((node) => node.type === "communication")?.status).toBe("running");
+
+    await filter({
+      modelData: { input: [], instructions: "BASE" },
+      agent: {} as never,
+      context: undefined,
+    });
+    nodes = store.projection().nodes;
+    expect(nodes.find((node) => node.id === "N1")?.status).toBe("running");
+    expect(nodes.find((node) => node.type === "communication")?.status).toBe("success");
+  });
+
+  it("lets an agent reply to the user proxy without a live target", async () => {
+    const bus = new AgentMessageBus();
+    const store = new MemoryStore("root");
+    const tool = createCommunicationTool({
+      bus,
+      sender: root,
+      store,
+      idFactory: () => "r1",
+    }) as unknown as InvokableTool;
+
+    const result = JSON.parse(
+      (await tool.invoke(
+        {},
+        JSON.stringify({
+          target: "user-proxy",
+          intent: "inform",
+          message: "已按注释调整，JWT 检查完成。",
+          refs: ["root/U1"],
+        }),
+      )) as string,
+    ) as { message_id: string; sender_node: string };
+
+    expect(result).toMatchObject({ message_id: "r1", sender_node: "N1" });
+    expect(store.projection().nodes[0]).toMatchObject({
+      type: "communication",
+      refs: ["root/U1"],
+    });
+    const pending = await bus.pendingFor({ id: "user-proxy", chain: "" });
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      content: "已按注释调整，JWT 检查完成。",
+      to: { id: "user-proxy", name: "用户通信代理" },
+    });
+    expect(
+      await bus.pendingFor(
+        { id: "root", chain: "root" },
+        { includeOrphans: true, activeChain: () => false },
+      ),
+    ).toEqual([]);
   });
 
   it("resolves only registered agent targets", () => {

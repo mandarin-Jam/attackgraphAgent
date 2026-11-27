@@ -150,13 +150,11 @@ export async function promptTaskOverrides(
   base: {
     name: string;
     targets: string[];
-    mode: "single" | "multi";
     model: string;
   },
 ): Promise<{
   name: string;
   targets: string[];
-  mode: "single" | "multi";
   model: string;
 }> {
   let name = await prompter.text("任务名称", base.name);
@@ -169,12 +167,10 @@ export async function promptTaskOverrides(
     targets = await prompter.list("目标不能为空，请输入目标", []);
   }
 
-  const mode = await prompter.choice("任务模式", ["single", "multi"] as const, base.mode);
-
   let model = await prompter.text("模型（provider/model）", base.model);
   while (model.length === 0) {
     model = await prompter.text("模型不能为空，请输入模型（provider/model）");
   }
 
-  return { name, targets, mode, model };
+  return { name, targets, model };
 }

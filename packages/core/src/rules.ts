@@ -39,8 +39,6 @@ export const RuleDefinitionSchema = z.strictObject({
   dedupe: z.enum(["match", "none"]).default("match"),
   stop: z.boolean().default(true),
   max_matches: z.number().int().min(1).max(10).default(1),
-  /** Legacy field accepted and ignored (DESIGN §9.3). */
-  lane: z.string().optional(),
 });
 
 export type RuleDefinition = z.infer<typeof RuleDefinitionSchema>;
@@ -66,7 +64,7 @@ function rulesError(message: string, details?: Record<string, unknown>): Attackg
   return new AttackgraphError("RULE_CONFIG_ERROR", message, details);
 }
 
-const KNOWN_SIMPLE_PLACEHOLDERS = new Set(["match", "kind", "rule", "lane", "node"]);
+const KNOWN_SIMPLE_PLACEHOLDERS = new Set(["match", "kind", "rule", "node"]);
 
 function isKnownPlaceholder(key: string): boolean {
   return (
@@ -163,10 +161,8 @@ export function renderRuleTitle(template: string, context: TemplateContext): str
         return context.kind;
       case "rule":
         return context.ruleId;
-      case "lane":
-        return "-";
       case "node":
-        return context.nodeId ?? "observation";
+        return context.nodeId ?? "intent";
       default:
         break;
     }

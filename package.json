@@ -7,6 +7,9 @@
   "engines": {
     "node": ">=22.13.0"
   },
+  "pnpm": {
+    "neverBuiltDependencies": ["ssh2", "cpu-features"]
+  },
   "scripts": {
     "build": "tsc -b && pnpm --filter @attackgraph/ui build",
     "build:release": "pnpm build && pnpm --filter @attackgraph/release build",

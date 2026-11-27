@@ -21,7 +21,7 @@ function node(
 ): GraphProjection["nodes"][number] {
   return {
     id,
-    type: "observation",
+    type: "fact",
     status: "success",
     title: `node ${id}`,
     lines: [],
@@ -36,7 +36,7 @@ describe("frontierNodeIds", () => {
   it("returns visible nodes without successors", () => {
     const graph = projection(
       [node("N1"), node("N2"), node("N3")],
-      [{ from: "N1", to: "N2", kind: "success", label: "", style: "" }],
+      [{ from: "N1", to: "N2", kind: "success", style: "" }],
     );
     expect(frontierNodeIds(graph.nodes, graph.edges)).toEqual(["N2", "N3"]);
   });
@@ -44,7 +44,7 @@ describe("frontierNodeIds", () => {
   it("ignores archived nodes and edges into them", () => {
     const graph = projection(
       [node("N1"), node("N2", { archived: true })],
-      [{ from: "N1", to: "N2", kind: "success", label: "", style: "" }],
+      [{ from: "N1", to: "N2", kind: "success", style: "" }],
     );
     expect(frontierNodeIds(graph.nodes, graph.edges)).toEqual(["N1"]);
   });
@@ -59,7 +59,7 @@ describe("planSummary", () => {
   it("emits a report node followed by frontier edges", () => {
     const graph = projection(
       [node("N1"), node("N2"), node("N3")],
-      [{ from: "N1", to: "N2", kind: "success", label: "", style: "" }],
+      [{ from: "N1", to: "N2", kind: "success", style: "" }],
     );
 
     const plan = planSummary({
@@ -76,7 +76,7 @@ describe("planSummary", () => {
         op: "node.add",
         data: {
           id: "N4",
-          type: "report",
+          type: "milestone",
           status: "partial",
           title: "Task summary",
           lines: ["did the thing"],
@@ -95,14 +95,14 @@ describe("planSummary", () => {
 
     expect(plan.events[0]).toEqual({
       op: "node.add",
-      data: { id: "N2", type: "report", status: "success", title: "Done", lines: [] },
+      data: { id: "N2", type: "milestone", status: "success", title: "Done", lines: [] },
     });
   });
 
   it("connects an explicit node_ids subset instead of the frontier", () => {
     const graph = projection(
       [node("N1"), node("N2"), node("N3")],
-      [{ from: "N1", to: "N2", kind: "success", label: "", style: "" }],
+      [{ from: "N1", to: "N2", kind: "success", style: "" }],
     );
 
     const plan = planSummary({
@@ -157,7 +157,7 @@ describe("planSummary", () => {
   it("produces a batch that projects into a valid graph", () => {
     const graph = projection(
       [node("N1"), node("N2")],
-      [{ from: "N1", to: "N2", kind: "success", label: "", style: "" }],
+      [{ from: "N1", to: "N2", kind: "success", style: "" }],
     );
     const plan = planSummary({ projection: graph, title: "Summary" });
 
@@ -165,23 +165,22 @@ describe("planSummary", () => {
     log.append([
       {
         op: "node.add",
-        data: { id: "N1", type: "observation", status: "success", title: "one" },
+        data: { id: "N1", type: "fact", status: "success", title: "one" },
       },
       {
         op: "node.add",
-        data: { id: "N2", type: "observation", status: "success", title: "two" },
+        data: { id: "N2", type: "fact", status: "success", title: "two" },
       },
       { op: "edge.add", data: { from: "N1", to: "N2", kind: "success" } },
     ]);
     log.append(plan.events);
 
     const replayed = projectEvents(log.getEvents());
-    expect(replayed.nodes.at(-1)).toMatchObject({ id: "N3", type: "report", title: "Summary" });
+    expect(replayed.nodes.at(-1)).toMatchObject({ id: "N3", type: "milestone", title: "Summary" });
     expect(replayed.edges).toContainEqual({
       from: "N2",
       to: "N3",
       kind: "success",
-      label: "",
       style: "",
     });
   });

@@ -6,7 +6,6 @@ const taskConfig = {
   task: {
     name: "example.com 外部评估",
     targets: ["https://example.com"],
-    mode: "single",
     model: "provider/model",
     sandbox: {
       image: "attackgraph/pentest:latest",
@@ -53,7 +52,15 @@ describe("global config file", () => {
 describe("task config file", () => {
   it("parses the documented example", () => {
     const parsed = TaskConfigFileSchema.parse(taskConfig);
-    expect(parsed.task.mode).toBe("single");
+    expect("mode" in parsed.task).toBe(false);
+  });
+
+  it("rejects the removed mode field", () => {
+    const result = TaskConfigFileSchema.safeParse({
+      ...taskConfig,
+      task: { ...taskConfig.task, mode: "single" },
+    });
+    expect(result.success).toBe(false);
   });
 
   it("rejects the removed sandbox.resources field", () => {

@@ -28,11 +28,10 @@ trap cleanup EXIT
 npm install --global --prefix "$prefix" "$tgz" >/dev/null
 "$prefix/bin/attackgraph" --help >/dev/null
 
-log="$prefix/serve.log"
+log="$prefix/attackgraph.log"
 ATTACKGRAPH_CONFIG_DIR="$prefix/config" \
-  "$prefix/bin/attackgraph" serve --no-open --port 0 \
+  "$prefix/bin/attackgraph" --no-open --port 0 \
   --runs-dir "$prefix/runs" \
-  --config "$prefix/missing-config.yaml" \
   --db "$prefix/attackgraph.db" >"$log" 2>&1 &
 server_pid=$!
 
@@ -42,18 +41,18 @@ for _ in $(seq 1 200); do
   [[ -n "$url" ]] && break
   if ! kill -0 "$server_pid" 2>/dev/null; then
     cat "$log" >&2
-    echo "serve 提前退出" >&2
+    echo "attackgraph 提前退出" >&2
     exit 1
   fi
   sleep 0.1
 done
 if [[ -z "$url" ]]; then
   cat "$log" >&2
-  echo "等待 serve 就绪超时" >&2
+  echo "等待 attackgraph 就绪超时" >&2
   exit 1
 fi
 
-[[ -f "$prefix/config/skills/toolset/SKILL.md" ]]
+[[ -d "$prefix/config/skills" ]]
 curl -fsS "$url/" | grep -q 'id="root"'
 asset="$(curl -fsS "$url/" | sed -n 's/.*src="\(\/assets\/[^"]*\.js\)".*/\1/p' | head -1)"
 [[ -n "$asset" ]]

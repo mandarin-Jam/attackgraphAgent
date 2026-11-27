@@ -82,8 +82,7 @@ function describeNode(node: ProjectionNode, maxLines: number, maxLineChars: numb
 }
 
 function edgeLine(edge: ProjectionEdge): string {
-  const label = edge.label.trim() === "" ? "" : `「${clip(edge.label.trim(), 80)}」`;
-  return `${edge.from} → ${edge.to}（${edge.kind}${label}）`;
+  return `${edge.from} → ${edge.to}（${edge.kind}）`;
 }
 
 function validateNote(
@@ -213,13 +212,14 @@ export function buildNoteDiscussionContext(
   }
 
   const running = visible.filter((node) => node.status === "running");
-  const reports = visible.filter((node) => node.type === "report");
+  const suspended = visible.filter((node) => node.status === "suspended");
+  const milestones = visible.filter((node) => node.type === "milestone");
   const recent = visible
     .filter((node) => node.id !== note.id && node.id !== anchor.id)
     .slice(-maxRecentNodes);
   const overview = [
     `- chain: ${projection.chain} | revision: ${projection.revision}`,
-    `- 可见节点: ${visible.length} | 边: ${visibleEdges.length} | running: ${running.length} | REPORT: ${reports.length}`,
+    `- 可见节点: ${visible.length} | 边: ${visibleEdges.length} | running: ${running.length} | suspended: ${suspended.length} | milestone: ${milestones.length}`,
     ...(recent.length === 0
       ? []
       : ["- 最近节点：", ...recent.map((node) => describeNode(node, 1, maxLineChars))]),
@@ -251,7 +251,7 @@ export function buildUserProxyInstructions(
 ## 硬性约束
 - 你只有一个工具 communicate，不执行任务，不调用 Docker/沙箱/文件或任何动作工具。
 - 你不能新增、修改或删除图节点与边；画布写入只能由任务 agent 完成。
-- 由你转交的 communication 节点没有回执，只标明来源注释；不要要求目标 agent 创建回执。
+- 由你转交的 communication 节点没有回执，只标明来源注释；不要要求目标 agent 创建回执，但需要答复时应在消息中明确写明。
 - 不要声称已经执行、验证或完成了任何操作；不要虚构命令输出、证据或漏洞。
 - 不要臆造冻结上下文之外的信息；不确定时明确说明。
 - 回答简洁、可核对，使用${language ?? "跟随用户当前使用的语言"}。
@@ -261,7 +261,7 @@ export function buildUserProxyInstructions(
 - chain：${target.chain}
 - 注释引用：${context.noteId}
 
-如果注释包含需要任务 agent 处理的方向、指令或问题，调用 communicate 并把注释要点与上下文转交。纯问答不要调用工具。转交后告知操作者“已转交给 ${target.name}”。
+如果注释包含需要任务 agent 处理的方向、指令或问题，调用 communicate 并把注释要点与上下文转交。转交内容要明确这是操作者指令，并写明是否需要回复、需要回答的问题或确认点，任务 agent 会把它当作最高优先级的输入。纯问答不要调用工具。转交后告知操作者“已转交给 ${target.name}”。
 
 ## 冻结的图上下文（不会随画布后续变化刷新）
 ${context.text}

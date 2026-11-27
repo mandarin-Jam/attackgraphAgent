@@ -39,6 +39,8 @@ export interface TaskExecutionControl {
 
 export interface TaskExecutor {
   start(request: TaskExecutionRequest): TaskExecutionControl | Promise<TaskExecutionControl>;
+  /** Best-effort cleanup of sandbox resources left by a previous process. */
+  reap?(): Promise<void>;
 }
 
 /**

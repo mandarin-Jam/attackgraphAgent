@@ -29,7 +29,6 @@ const baseConfig: TaskConfigFile = {
   task: {
     name: "runtime.example",
     targets: ["https://example.com"],
-    mode: "single",
     model: "fake/model",
   },
 };
@@ -75,16 +74,6 @@ class FakeExec implements SandboxExec {
 class FakeWorkspaceContainer implements SandboxContainer {
   readonly id = "container-workspace";
   readonly execCalls: Array<{ WorkingDir?: string }> = [];
-  readonly catalog = JSON.stringify({
-    version: 1,
-    tools: [
-      {
-        name: "image_echo",
-        description: "Echo input from the image-declared toolset.",
-        usage: "image_echo hello",
-      },
-    ],
-  });
 
   async start(): Promise<unknown> {
     return undefined;
@@ -110,10 +99,7 @@ class FakeWorkspaceContainer implements SandboxContainer {
     this.execCalls.push({
       ...(options.WorkingDir === undefined ? {} : { WorkingDir: options.WorkingDir }),
     });
-    const command = (options.Cmd ?? []).join(" ");
-    return new FakeExec(
-      command.includes("cat /opt/attackgraph/tools.json") ? this.catalog : "ok\n",
-    );
+    return new FakeExec("ok\n");
   }
 
   async getArchive(): Promise<never> {
@@ -171,6 +157,55 @@ type InvokableTool = {
 };
 
 describe("SVC-3 Agent runtime wiring", () => {
+  it("reaps managed containers and networks on startup", async () => {
+    const calls: string[] = [];
+    const docker = {
+      ping: async () => {
+        calls.push("ping");
+        return "OK";
+      },
+      listContainers: async () => {
+        calls.push("containers");
+        return [];
+      },
+      listNetworks: async () => {
+        calls.push("networks");
+        return [];
+      },
+      getNetwork: () => ({
+        id: "network",
+        inspect: async () => ({ Id: "network", Name: "network" }),
+        remove: async () => undefined,
+      }),
+    } as unknown as DockerPort;
+
+    await new AgentTaskExecutor({ docker }).reap();
+
+    expect(calls).toEqual(["ping", "containers", "networks"]);
+  });
+
+  it("skips reaping when Docker is unavailable", async () => {
+    const calls: string[] = [];
+    const docker = {
+      ping: async () => {
+        calls.push("ping");
+        throw new Error("offline");
+      },
+      listContainers: async () => {
+        calls.push("containers");
+        return [];
+      },
+      listNetworks: async () => {
+        calls.push("networks");
+        return [];
+      },
+    } as unknown as DockerPort;
+
+    await new AgentTaskExecutor({ docker }).reap();
+
+    expect(calls).toEqual(["ping"]);
+  });
+
   it("starts the loop on resume and persists graph, summary, and task spec", async () => {
     const executor = new AgentTaskExecutor({
       runnerFactory: (_agent, request) => ({
@@ -288,8 +323,19 @@ describe("SVC-3 Agent runtime wiring", () => {
     let toolNames: string[] = [];
     let instructions = "";
     const docker = new FakeWorkspaceDocker();
+    const toolsFile = join(root, "tools.json");
+    await writeFile(
+      toolsFile,
+      JSON.stringify({
+        version: 1,
+        tools: [
+          { name: "image_echo", description: "Echo input from the image-declared toolset." },
+        ],
+      }),
+    );
     const executor = new AgentTaskExecutor({
       docker,
+      toolsFile,
       runnerFactory: (agent) => {
         toolNames = agent.tools.map((entry) => entry.name);
         instructions = typeof agent.instructions === "string" ? agent.instructions : "";
@@ -309,7 +355,6 @@ describe("SVC-3 Agent runtime wiring", () => {
       task: {
         name: "runtime.tools",
         targets: ["https://example.com"],
-        mode: "multi",
         model: "fake/model",
         sandbox: { image: "fake-sandbox:latest" },
       },
@@ -333,11 +378,11 @@ describe("SVC-3 Agent runtime wiring", () => {
         "create_vulnerability_report",
       ]),
     );
-    // The image catalog is display only: it guides `run_command`, it does not
+    // The host catalog is display only: it guides `run_command`, it does not
     // add a host-invokable typed tool.
     expect(toolNames).not.toContain("image_echo");
     expect(instructions).toContain("image_echo");
-    expect(instructions).toContain("image_echo hello");
+    expect(instructions).toContain("Echo input from the image-declared toolset.");
   });
 
   it("mounts the per-task workspace into the container at /workspace", async () => {
@@ -363,7 +408,6 @@ describe("SVC-3 Agent runtime wiring", () => {
       task: {
         name: "runtime.workspace",
         targets: ["https://example.com"],
-        mode: "single",
         model: "fake/model",
         sandbox: { image: "fake-sandbox:latest" },
       },
@@ -377,7 +421,7 @@ describe("SVC-3 Agent runtime wiring", () => {
     await expect(access(workspace)).resolves.toBeUndefined();
     expect(docker.createCalls[0]?.WorkingDir).toBe("/workspace");
     expect(docker.createCalls[0]?.HostConfig).toMatchObject({
-      Binds: [`${workspace}:/workspace:rw`],
+      Binds: [`${workspace.replace(/\\/g, "/")}:/workspace:rw`],
       NetworkMode: docker.networks[0],
     });
     expect(docker.networkOptions.at(-1)?.Internal).toBe(false);
@@ -389,9 +433,10 @@ describe("SVC-3 Agent runtime wiring", () => {
     expect(docker.container.execCalls[0]?.WorkingDir).toBe("/workspace");
   });
 
-  it("mounts the working-directory catalog override read-only", async () => {
+  it("reads the host tool catalog without mounting it into the container", async () => {
     const docker = new FakeWorkspaceDocker();
     const toolsFile = join(root, "tools.json");
+    let instructions = "";
     await writeFile(
       toolsFile,
       JSON.stringify({ version: 1, tools: [{ name: "nmap", description: "端口扫描" }] }),
@@ -399,9 +444,16 @@ describe("SVC-3 Agent runtime wiring", () => {
     const executor = new AgentTaskExecutor({
       docker,
       toolsFile,
-      runnerFactory: () => ({
-        run: async () => ({ output: "done", turns: 1, usage: { inputTokens: 1, outputTokens: 1 } }),
-      }),
+      runnerFactory: (agent) => {
+        instructions = typeof agent.instructions === "string" ? agent.instructions : "";
+        return {
+          run: async () => ({
+            output: "done",
+            turns: 1,
+            usage: { inputTokens: 1, outputTokens: 1 },
+          }),
+        };
+      },
     });
     service = new TaskService({ runsRoot: root, executor });
     await service.init();
@@ -410,7 +462,6 @@ describe("SVC-3 Agent runtime wiring", () => {
       task: {
         name: "runtime.catalog",
         targets: ["https://example.com"],
-        mode: "single",
         model: "fake/model",
         sandbox: { image: "fake-sandbox:latest" },
       },
@@ -419,10 +470,9 @@ describe("SVC-3 Agent runtime wiring", () => {
     await service.resumeTask(task.id);
     await waitFor(() => service?.getTask(task.id).status === "completed");
 
-    const workspace = join(task.runDir, "workspace");
-    expect(docker.createCalls[0]?.HostConfig).toMatchObject({
-      Binds: [`${workspace}:/workspace:rw`, `${toolsFile}:/opt/attackgraph/tools.json:ro`],
-    });
+    // Reading the catalog must not require starting the sandbox or adding a bind.
+    expect(docker.createCalls).toHaveLength(0);
+    expect(instructions).toContain("`nmap`：端口扫描");
   });
 
   it("completes runs with many turns", async () => {

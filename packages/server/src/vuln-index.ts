@@ -30,8 +30,13 @@ export function defaultVulnDbPath(
   const override = env.ATTACKGRAPH_DB_PATH;
   if (override !== undefined && override.trim().length > 0) return resolve(override);
   const dataHome = env.XDG_DATA_HOME;
+  const localAppData = env.LOCALAPPDATA;
   const base =
-    dataHome !== undefined && dataHome.trim().length > 0 ? dataHome : join(home, ".local", "share");
+    dataHome !== undefined && dataHome.trim().length > 0
+      ? dataHome
+      : process.platform === "win32" && localAppData !== undefined && localAppData.trim().length > 0
+        ? localAppData
+        : join(home, ".local", "share");
   return join(base, "attackgraph", DEFAULT_VULN_DB_FILENAME);
 }
 

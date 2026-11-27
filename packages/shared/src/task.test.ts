@@ -10,7 +10,6 @@ const record = {
   id: "task-1",
   name: "example.com 外部评估",
   targets: ["https://example.com"],
-  mode: "single",
   model: "provider/model",
   status: "pending",
   createdAt: "2026-11-13T02:00:00Z",

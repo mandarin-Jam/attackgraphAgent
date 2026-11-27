@@ -11,7 +11,7 @@ import { z } from "zod";
 import type { NewEventInput } from "./event-log.js";
 import { nextNodeId } from "./ids.js";
 
-/** Statuses allowed on a `report` summary node (DESIGN §8.1). */
+/** Statuses allowed on a `milestone` summary node (DESIGN §8.1). */
 export const SUMMARY_STATUSES = ["success", "partial", "fail", "abandoned"] as const;
 
 export type SummaryStatus = (typeof SUMMARY_STATUSES)[number];
@@ -31,7 +31,7 @@ export interface SummaryInput {
 }
 
 export interface SummaryPlan {
-  /** Id the `node.add` event will assign to the report node. */
+  /** Id the `node.add` event will assign to the summary milestone node. */
   summaryId: string;
   /** Nodes that receive an edge to the summary, in event order. */
   targetNodeIds: string[];
@@ -66,8 +66,8 @@ function summaryError(message: string, details?: Record<string, unknown>): Attac
 }
 
 /**
- * Compose the atomic `graph_summary` batch: one `report` node plus edges from
- * the requested targets to it. Does not touch the projection.
+ * Compose the atomic `graph_summary` batch: one `milestone` node plus edges
+ * from the requested targets to it. Does not touch the projection.
  */
 export function planSummary(input: SummaryInput): SummaryPlan {
   const title = TitleSchema.safeParse(input.title);
@@ -106,7 +106,7 @@ export function planSummary(input: SummaryInput): SummaryPlan {
       op: "node.add",
       data: {
         id: summaryId,
-        type: "report",
+        type: "milestone",
         status: status.data,
         title: title.data,
         lines: lines.data,

@@ -2,7 +2,6 @@ import { z } from "zod";
 import { MAX_TITLE_LENGTH } from "./constants.js";
 import {
   PauseReasonSchema,
-  TaskModeSchema,
   TaskOutcomeSchema,
   type TaskState,
   TaskStateSchema,
@@ -14,7 +13,6 @@ export const TaskRecordSchema = z.strictObject({
   id: z.string().min(1).max(128),
   name: z.string().min(1).max(MAX_TITLE_LENGTH),
   targets: z.array(z.string().min(1)).min(1),
-  mode: TaskModeSchema,
   model: z.string().min(1).max(200),
   status: TaskStateSchema,
   pauseReason: PauseReasonSchema.optional(),

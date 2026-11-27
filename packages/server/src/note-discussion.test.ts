@@ -1,4 +1,5 @@
 import type { NoteDiscussant, NoteDiscussantRequest, UserProxyWiring } from "@attackgraph/agent";
+import { join } from "node:path";
 import type { GraphNode, GraphProjection, TaskRecord } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
 import { NoteDiscussionService } from "./note-discussion.js";
@@ -7,7 +8,6 @@ const task: TaskRecord = {
   id: "task-1",
   name: "discussion.example",
   targets: ["https://discussion.example"],
-  mode: "single",
   model: "fake-model",
   status: "running",
   createdAt: "2026-11-15T00:00:00.000Z",
@@ -245,8 +245,7 @@ describe("NoteDiscussionService", () => {
       target: { id: "root", chain: "root" },
       noteRef: "root/U1",
     });
-    expect(wiring?.messageBusPath.endsWith("agent-messages.jsonl")).toBe(true);
-    expect(wiring?.messageBusPath.startsWith(task.runDir)).toBe(true);
+    expect(wiring?.messageBusPath).toBe(join(task.runDir, "agent-messages.jsonl"));
 
     const replied = await service.reply(
       "task-1",

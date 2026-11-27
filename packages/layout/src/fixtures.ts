@@ -7,23 +7,30 @@ import type {
 } from "@attackgraph/shared";
 
 const TYPES: NodeType[] = [
-  "observation",
+  "intent",
   "suspicion",
-  "asset",
   "action",
-  "vulnerability",
+  "verification",
+  "fact",
   "milestone",
-  "report",
   "communication",
 ];
 
-const STATUSES: NodeStatus[] = ["success", "fail", "partial", "running", "ready", "abandoned"];
+const STATUSES: NodeStatus[] = [
+  "success",
+  "fail",
+  "partial",
+  "running",
+  "suspended",
+  "ready",
+  "abandoned",
+];
 
 function node(index: number): GraphNode {
   const id = `N${index}`;
   return {
     id,
-    type: TYPES[(index - 1) % TYPES.length] ?? "observation",
+    type: TYPES[(index - 1) % TYPES.length] ?? "fact",
     status: STATUSES[(index - 1) % STATUSES.length] ?? "ready",
     title: `step ${index}: probe target ${index}`,
     lines: index % 3 === 0 ? [`detail line for ${id}`, "second line"] : [],
@@ -38,7 +45,6 @@ function edge(from: number, to: number): GraphEdge {
     from: `N${from}`,
     to: `N${to}`,
     kind: to % 2 === 0 ? "success" : "partial",
-    label: `e${from}-${to}`,
     style: to % 5 === 0 ? "dashed" : "",
   };
 }

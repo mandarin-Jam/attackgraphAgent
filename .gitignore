@@ -15,7 +15,6 @@ blob-report/
 
 # runtime artifacts
 runs/
-.attackgraph/
 packages/ui/e2e/.runs/
 
 # logs

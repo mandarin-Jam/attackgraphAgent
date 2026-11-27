@@ -9,6 +9,7 @@ import type {
   SandboxInspect,
 } from "./docker.js";
 import {
+  assertMounts,
   type CreateSandboxOptions,
   MANAGED_LABEL,
   SANDBOX_WORKSPACE_DIR,
@@ -184,6 +185,29 @@ const baseCreate: CreateSandboxOptions = {
   taskId: "task-1",
   agentId: "agent-a",
 };
+
+describe("assertMounts", () => {
+  it("accepts POSIX sources", () => {
+    expect(
+      assertMounts([{ source: "/runs/task/workspace", target: "/workspace", readOnly: true }]),
+    ).toEqual(["/runs/task/workspace:/workspace:ro"]);
+  });
+
+  it.skipIf(process.platform !== "win32")(
+    "accepts Windows drive sources and normalizes to forward slashes",
+    () => {
+      expect(
+        assertMounts([{ source: "C:\\runs\\task\\workspace", target: "/workspace" }]),
+      ).toEqual(["C:/runs/task/workspace:/workspace:rw"]);
+    },
+  );
+
+  it.skipIf(process.platform !== "win32")("rejects a colon inside a Windows source", () => {
+    expect(() =>
+      assertMounts([{ source: "C:\\runs:bad", target: "/workspace" }]),
+    ).toThrow();
+  });
+});
 
 describe("SandboxManager.create", () => {
   it("applies labels and container options", async () => {
@@ -427,6 +451,17 @@ describe("SandboxManager cleanup", () => {
     expect(removed.sort()).toEqual([first.id, second.id].sort());
     expect((docker.containers.get(first.id) as FakeContainer).removed).toBe(true);
     expect((docker.containers.get(other.id) as FakeContainer).removed).toBe(false);
+  });
+
+  it("cleans up every managed container across tasks", async () => {
+    const { docker, manager } = setup();
+    const first = await manager.create({ taskId: "task-1" });
+    const second = await manager.create({ taskId: "task-2" });
+
+    const removed = await manager.cleanupManagedContainers();
+
+    expect(removed.sort()).toEqual([first.id, second.id].sort());
+    expect([...docker.containers.values()].every((container) => container.removed)).toBe(true);
   });
 
   it("closes every container the manager created", async () => {

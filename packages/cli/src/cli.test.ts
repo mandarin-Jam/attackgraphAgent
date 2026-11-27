@@ -28,16 +28,16 @@ const io = {
 };
 
 describe("runCli", () => {
-  it("prints help and exits with a usage code when no command is given", async () => {
-    const code = await runCli([], { ...io, cwd: dir });
-    expect(code).toBe(2);
-    expect(errOut.join("\n")).toContain("AttackGraph CLI");
-  });
-
   it("prints help successfully for --help", async () => {
     const code = await runCli(["--help"], { ...io, cwd: dir });
     expect(code).toBe(0);
-    expect(out.join("\n")).toContain("attackgraph serve");
+    expect(out.join("\n")).toContain("attackgraph [--port");
+  });
+
+  it("rejects the removed serve subcommand", async () => {
+    const code = await runCli(["serve"], { ...io, cwd: dir });
+    expect(code).toBe(2);
+    expect(errOut.join("\n")).toContain("serve 子命令已移除");
   });
 
   it("rejects unknown commands", async () => {
@@ -47,19 +47,19 @@ describe("runCli", () => {
   });
 
   it("rejects unknown options", async () => {
-    const code = await runCli(["serve", "--nope"], { ...io, cwd: dir });
+    const code = await runCli(["--nope"], { ...io, cwd: dir });
     expect(code).toBe(2);
     expect(errOut.join("\n")).toContain("未知选项 --nope");
   });
 
   it("rejects invalid ports", async () => {
-    const code = await runCli(["serve", "--port", "http"], { ...io, cwd: dir });
+    const code = await runCli(["--port", "http"], { ...io, cwd: dir });
     expect(code).toBe(2);
     expect(errOut.join("\n")).toContain("端口必须是整数");
   });
 
   it("starts and gracefully stops the service", async () => {
-    const code = await runCli(["serve", "--port", "0", "--runs-dir", join(dir, "runs")], {
+    const code = await runCli(["--port", "0", "--runs-dir", join(dir, "runs")], {
       ...io,
       cwd: dir,
       waitForSignal: async () => "SIGTERM",

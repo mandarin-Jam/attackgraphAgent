@@ -14,6 +14,7 @@ import {
 } from "@attackgraph/server";
 import type { ModelProviderSettings } from "@attackgraph/shared";
 import { ApiClient, DEFAULT_SERVER_URL } from "./client.js";
+import { DEFAULT_TOOLS_FILENAME, defaultConfigDir } from "./config.js";
 
 export interface ServeOptions {
   port: number;
@@ -21,7 +22,7 @@ export interface ServeOptions {
   runsDir: string;
   /** Fixed global database; defaults to the per-user data directory. */
   vulnDbPath?: string;
-  /** Working-directory tool catalog override; defaults to `.attackgraph/tools.json`. */
+  /** Per-user tool catalog override; defaults to `~/.config/attackgraph/tools.json`. */
   toolsFile?: string;
   /** Default toolset image from `~/.config/attackgraph/config.yaml`. */
   toolsetImage?: string;
@@ -29,7 +30,7 @@ export interface ServeOptions {
   modelConfig?: ModelProviderSettings;
   /** Built UI directory served from the same origin as `/api`. */
   uiDir?: string;
-  /** Skill pack directory; defaults to the agent package's bundled skills. */
+  /** Skill pack directory; defaults to `~/.config/attackgraph/skills`. */
   skillsDir?: string;
   cwd?: string;
   /** Test seam; defaults to the real Agent runtime. */
@@ -43,6 +44,7 @@ export interface RunningServe {
   runsDir: string;
   vulnDbPath: string;
   toolsFile: string;
+  skillsDir: string;
   uiDir?: string;
   close: () => Promise<void>;
 }
@@ -72,14 +74,23 @@ export function resolveRunsDir(cwd: string, requested?: string): string {
   return resolve(cwd, requested ?? process.env.ATTACKGRAPH_RUNS_DIR ?? "runs");
 }
 
-/** Working-directory tool catalog shared by every task created by this server. */
+/** Per-user tool catalog shared by every task created by this server. */
 export function resolveToolsFile(cwd: string, requested?: string): string {
-  return resolve(cwd, requested ?? join(".attackgraph", "tools.json"));
+  return requested === undefined
+    ? join(defaultConfigDir(), DEFAULT_TOOLS_FILENAME)
+    : resolve(cwd, requested);
+}
+
+/** Per-user skill directory; the only source of skill packs. */
+export function resolveSkillsDir(cwd: string, requested?: string): string {
+  return requested === undefined ? join(defaultConfigDir(), "skills") : resolve(cwd, requested);
 }
 
 /** Start the local control plane and verify it answers `/api/health`. */
 export async function startServe(options: ServeOptions): Promise<RunningServe> {
-  const toolsFile = options.toolsFile ?? resolveToolsFile(options.cwd ?? process.cwd());
+  const cwd = options.cwd ?? process.cwd();
+  const toolsFile = options.toolsFile ?? resolveToolsFile(cwd);
+  const skillsDir = resolveSkillsDir(cwd, options.skillsDir);
   const uiDir = await presentUiDir(options.uiDir);
 
   const executor =
@@ -88,7 +99,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
       : (options.executor ??
         new AgentTaskExecutor({
           toolsFile,
-          ...(options.skillsDir === undefined ? {} : { skillsDir: options.skillsDir }),
+          skillsDir,
           ...(options.toolsetImage === undefined ? {} : { toolsetImage: options.toolsetImage }),
           ...(options.modelConfig === undefined ? {} : { modelConfig: options.modelConfig }),
         }));
@@ -141,6 +152,7 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
     runsDir: options.runsDir,
     vulnDbPath,
     toolsFile,
+    skillsDir,
     ...(uiDir === undefined ? {} : { uiDir }),
     close: async () => {
       await service.stop();
@@ -174,10 +186,21 @@ export interface ServeIo {
   openUrl?: (url: string) => void;
 }
 
+/** Best-effort desktop opener for Linux, macOS, and Windows. */
+export function browserCommand(
+  url: string,
+  platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[] } {
+  if (platform === "win32") return { command: "cmd", args: ["/c", "start", "", url] };
+  if (platform === "darwin") return { command: "open", args: [url] };
+  return { command: "xdg-open", args: [url] };
+}
+
 /** Best-effort desktop opener; failures never block the server. */
 export function openInBrowser(url: string): void {
   try {
-    const child = spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
+    const { command, args } = browserCommand(url);
+    const child = spawn(command, args, { detached: true, stdio: "ignore" });
     child.on("error", () => undefined);
     child.unref();
   } catch {
@@ -217,7 +240,7 @@ export interface RunServeOptions {
   open?: boolean;
 }
 
-/** CLI-1: long-running `attackgraph serve` entry point with graceful shutdown. */
+/** CLI-1: long-running `attackgraph` entry point with graceful shutdown. */
 export async function runServe(
   options: RunServeOptions,
   io: ServeIo = defaultServeIo(),
@@ -242,8 +265,8 @@ export async function runServe(
     io.out("工作台: 未找到内置 UI，仅提供 /api（--ui-dir 可指定构建产物）");
   }
   io.out(`任务目录: ${running.runsDir}`);
-  io.out(`工具目录覆盖: ${running.toolsFile}`);
-  if (options.skillsDir !== undefined) io.out(`技能目录: ${options.skillsDir}`);
+  io.out(`工具目录: ${running.toolsFile}`);
+  io.out(`技能目录: ${running.skillsDir}`);
   io.out(`漏洞库: ${running.vulnDbPath}`);
   io.out("按 Ctrl+C 停止服务。");
 

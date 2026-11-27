@@ -5,7 +5,7 @@ import { resolveTaskRefs, summarizeChains } from "./task-graph.js";
 function node(overrides: Partial<GraphNode> & Pick<GraphNode, "id">): GraphNode {
   return {
     id: overrides.id,
-    type: overrides.type ?? "observation",
+    type: overrides.type ?? "fact",
     status: overrides.status ?? "success",
     title: overrides.title ?? overrides.id,
     lines: overrides.lines ?? [],
@@ -113,10 +113,10 @@ describe("summarizeChains", () => {
   it("reports counts for the canvas list", () => {
     const root = projection("root", [
       communication("C1", ["sub-1"]),
-      node({ id: "R1", type: "report" }),
+      node({ id: "R1", type: "milestone" }),
       node({ id: "OLD", archived: true }),
     ]);
-    root.edges.push({ from: "C1", to: "R1", kind: "success", label: "", style: "" });
+    root.edges.push({ from: "C1", to: "R1", kind: "success", style: "" });
 
     const [summary] = summarizeChains([root]);
 

@@ -7,7 +7,7 @@ import { STATUS_COLORS, TYPE_ICONS } from "./theme.js";
 function node(id: string, overrides: Partial<GraphNode> = {}): GraphNode {
   return {
     id,
-    type: "observation",
+    type: "fact",
     status: "success",
     title: `node ${id}`,
     lines: [],
@@ -19,7 +19,7 @@ function node(id: string, overrides: Partial<GraphNode> = {}): GraphNode {
 }
 
 function edge(from: string, to: string, overrides: Partial<GraphEdge> = {}): GraphEdge {
-  return { from, to, kind: "success", label: "", style: "", ...overrides };
+  return { from, to, kind: "success", style: "", ...overrides };
 }
 
 function projection(nodes: GraphNode[], edges: GraphEdge[] = [], revision = 3): GraphProjection {
@@ -47,7 +47,7 @@ describe("renderSvg", () => {
   it("emits a deterministic SVG document", async () => {
     const graph = projection(
       [node("N1"), node("N2", { status: "fail" })],
-      [edge("N1", "N2", { kind: "fail", label: "tried" })],
+      [edge("N1", "N2", { kind: "fail", })],
     );
 
     const first = await render(graph);
@@ -71,11 +71,11 @@ describe("renderSvg", () => {
     const svg = await render(projection([node("N1", { status: "partial" })]));
 
     expect(svg).toContain('data-id="N1"');
-    expect(svg).toContain('data-type="observation"');
+    expect(svg).toContain('data-type="fact"');
     expect(svg).toContain('data-status="partial"');
-    expect(svg).toContain("OBSERVATION");
+    expect(svg).toContain("FACT");
     expect(svg).toContain("PARTIAL");
-    expect(svg).toContain(TYPE_ICONS.observation);
+    expect(svg).toContain(TYPE_ICONS.fact);
     expect(svg).toContain(STATUS_COLORS.partial);
   });
 
@@ -105,19 +105,9 @@ describe("renderSvg", () => {
     expect(svg).toContain("… +4 lines");
   });
 
-  it("renders edge labels, truncating long ones", async () => {
-    const short = await render(
-      projection([node("N1"), node("N2")], [edge("N1", "N2", { label: "short" })]),
-    );
-    expect(short).toContain(">short</text>");
-
-    const long = await render(
-      projection(
-        [node("N1"), node("N2")],
-        [edge("N1", "N2", { label: "abcdefghijklmnopqrstuvwxyz" })],
-      ),
-    );
-    expect(long).toContain("abcdefghijklmnop…");
+  it("renders edges with a direction arrow and no text label", async () => {
+    const svg = await render(projection([node("N1"), node("N2")], [edge("N1", "N2")]));
+    expect(svg).toContain("marker-end=");
   });
 
   it("dashes dashed edges", async () => {

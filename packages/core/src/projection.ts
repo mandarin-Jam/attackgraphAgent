@@ -104,7 +104,6 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
       const next: GraphNode = {
         ...current,
         ...(event.data.status === undefined ? {} : { status: event.data.status }),
-        ...(event.data.type === undefined ? {} : { type: event.data.type }),
         ...(event.data.title === undefined ? {} : { title: event.data.title }),
         ...(event.data.lines === undefined ? {} : { lines: [...event.data.lines] }),
         ...(event.data.refs === undefined ? {} : { refs: [...event.data.refs] }),
@@ -133,7 +132,7 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
     }
 
     case "edge.add": {
-      const { from, to, kind, label, style } = event.data;
+      const { from, to, kind, style } = event.data;
       invariant(projection.nodes.has(from), `edge.add references unknown from node: ${from}`, {
         from,
       });
@@ -141,7 +140,7 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
 
       const exists = projection.edges.some((edge) => edge.from === from && edge.to === to);
       if (!exists) {
-        projection.edges.push({ from, to, kind, label, style });
+        projection.edges.push({ from, to, kind, style });
       }
       return;
     }

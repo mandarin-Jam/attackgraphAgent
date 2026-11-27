@@ -13,7 +13,6 @@ import type { Prompter } from "./prompt.js";
 
 let dir: string;
 let configDir: string;
-let bundled: string;
 let saved: Record<string, string | undefined>;
 
 const MANAGED_ENV = [
@@ -22,15 +21,11 @@ const MANAGED_ENV = [
   "ATTACKGRAPH_MODEL_BASE_URL",
   "OPENAI_BASE_URL",
   "ATTACKGRAPH_TOOLSET_IMAGE",
-  "ATTACKGRAPH_BUNDLED_SKILLS_DIR",
 ];
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "attackgraph-bootstrap-"));
   configDir = join(dir, "config");
-  bundled = join(dir, "bundled-skills");
-  await mkdir(join(bundled, "web-recon"), { recursive: true });
-  await writeFile(join(bundled, "web-recon", "SKILL.md"), "# recon\n");
   saved = Object.fromEntries(MANAGED_ENV.map((key) => [key, process.env[key]]));
   for (const key of MANAGED_ENV) delete process.env[key];
 });
@@ -84,7 +79,6 @@ async function run(
 ): Promise<BootstrapResult> {
   return bootstrap({
     configDir,
-    bundledSkillsDir: bundled,
     interactive: false,
     out: () => undefined,
     err: () => undefined,
@@ -93,26 +87,26 @@ async function run(
 }
 
 describe("bootstrap", () => {
-  it("creates the config directory and seeds editable skills on first run", async () => {
+  it("creates the config and skills directories without seeding content", async () => {
     const result = await run();
 
-    expect(result.firstRun).toBe(true);
     expect(result.configDir).toBe(configDir);
     expect(result.skillsDir).toBe(join(configDir, "skills"));
-    await expect(
-      readFile(join(configDir, "skills", "web-recon", "SKILL.md"), "utf8"),
-    ).resolves.toBe("# recon\n");
+    expect((await stat(result.skillsDir)).isDirectory()).toBe(true);
+    await expect(stat(join(result.skillsDir, "toolset"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readFile(join(configDir, "tools.json"), "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
-  it("does not overwrite user edits when skills already exist", async () => {
+  it("keeps user-managed skills untouched", async () => {
     await mkdir(join(configDir, "skills", "web-recon"), { recursive: true });
     await writeFile(join(configDir, "skills", "web-recon", "SKILL.md"), "# edited\n");
 
     const result = await run();
 
-    expect(result.firstRun).toBe(false);
     await expect(
-      readFile(join(configDir, "skills", "web-recon", "SKILL.md"), "utf8"),
+      readFile(join(result.skillsDir, "web-recon", "SKILL.md"), "utf8"),
     ).resolves.toBe("# edited\n");
   });
 
@@ -141,7 +135,9 @@ describe("bootstrap", () => {
     });
     expect(result.toolsetImage).toBe("example/toolset:latest");
     expect(fake.secretLabels).toEqual(["deepseek API Key（必填，输入不回显）"]);
-    expect((await stat(result.globalConfigFile)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect((await stat(result.globalConfigFile)).mode & 0o777).toBe(0o600);
+    }
     await expect(readFile(join(configDir, ".env"), "utf8")).rejects.toMatchObject({
       code: "ENOENT",
     });

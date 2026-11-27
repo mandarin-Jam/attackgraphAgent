@@ -51,15 +51,6 @@ import type {
 
 const TASK_SPEC_FILE = "task-spec.json";
 
-/** Older task specs included `sandbox.resources`; drop it before strict parsing. */
-function stripLegacySandboxResources(raw: unknown): unknown {
-  if (typeof raw !== "object" || raw === null) return raw;
-  const sandbox = (raw as { sandbox?: unknown }).sandbox;
-  if (typeof sandbox !== "object" || sandbox === null || !("resources" in sandbox)) return raw;
-  const { resources: _resources, ...rest } = sandbox as Record<string, unknown>;
-  return { ...(raw as Record<string, unknown>), sandbox: rest };
-}
-
 const NOTE_FALLBACK_TITLE = "用户注释";
 
 /** Notes have no user-visible title; derive one for layout/search/SVG only. */
@@ -185,6 +176,9 @@ export class TaskService {
     // prepare working-directory inputs before the first task is created.
     await mkdir(this.runsRoot, { recursive: true });
     await this.registry.recoverAfterRestart();
+    // Nothing is auto-resumed, so managed containers/networks from an earlier
+    // process are orphans. Cleanup is best effort and must not block startup.
+    await this.executor?.reap?.().catch(() => undefined);
     const records = this.registry.list();
     await Promise.all(records.map((record) => this.runtimeFor(record)));
     await this.reindexVulnerabilities();
@@ -236,7 +230,6 @@ export class TaskService {
     const record = await this.registry.create({
       name: parsed.task.name,
       targets: [...parsed.task.targets],
-      mode: parsed.task.mode,
       model: parsed.task.model,
     });
 
@@ -447,7 +440,7 @@ export class TaskService {
     if (cached !== undefined) return cached;
     try {
       const raw: unknown = JSON.parse(await readFile(join(record.runDir, TASK_SPEC_FILE), "utf8"));
-      const parsed = TaskSpecSchema.safeParse(stripLegacySandboxResources(raw));
+      const parsed = TaskSpecSchema.safeParse(raw);
       if (!parsed.success) return undefined;
       this.specs.set(record.id, parsed.data);
       return parsed.data;
@@ -591,7 +584,7 @@ export class TaskService {
     const runtime = await this.runtimeFor(this.getTask(id));
     const previous = await runtime.cache.read(chain);
     // Layout owns note positions: they are placed deterministically around
-    // their anchors, so legacy drag overrides must not pull them elsewhere.
+    // their anchors, so stored drag overrides must not pull them elsewhere.
     const noteIds = new Set(
       projection.nodes.filter((node) => node.type === "note").map((node) => node.id),
     );
@@ -677,9 +670,7 @@ export class TaskService {
       const parsed: unknown = JSON.parse(
         await readFile(join(record.runDir, RUN_FILES.vulnerabilitiesJson), "utf8"),
       );
-      if (Array.isArray(parsed)) {
-        vulnerabilities = parsed;
-      } else if (
+      if (
         typeof parsed === "object" &&
         parsed !== null &&
         Array.isArray((parsed as { vulnerabilities?: unknown }).vulnerabilities)

@@ -12,7 +12,6 @@ const config: TaskConfigFile = {
   task: {
     name: "note-discussion.example",
     targets: ["https://note-discussion.example"],
-    mode: "single",
     model: "fake-model",
   },
 };

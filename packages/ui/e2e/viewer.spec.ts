@@ -65,14 +65,14 @@ test("task tabs switch a single canvas with type filtering", async ({ page }) =>
   await expect(observationNode).toBeVisible();
   await expect(observationNode.locator(".graph-node-type")).toHaveText("探索");
   await expect(
-    pane.locator('select[name="node-type-filter"] option[value="observation"]'),
+    pane.locator('select[name="node-type-filter"] option[value="fact"]'),
   ).toHaveText("◉ 探索");
   await expect(
     pane.locator('select[name="node-type-filter"] option[value="suspicion"]'),
   ).toHaveText("? 疑点");
   await expect(pane.locator(".graph-node-dimmed")).toHaveCount(0);
 
-  await pane.locator('select[name="node-type-filter"]').selectOption("observation");
+  await pane.locator('select[name="node-type-filter"]').selectOption("fact");
   await expect(pane.locator(".graph-node-dimmed")).toHaveCount(2);
   await expect(observationNode).not.toHaveClass(/graph-node-dimmed/);
   await pane.locator('select[name="node-type-filter"]').selectOption("all");

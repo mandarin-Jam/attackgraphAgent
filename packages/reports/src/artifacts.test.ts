@@ -22,7 +22,6 @@ function record(overrides: Partial<TaskRecord> = {}): TaskRecord {
     id: "task-1",
     name: "example.com",
     targets: ["https://example.com"],
-    mode: "single",
     model: "provider/model",
     status: "pending",
     createdAt: "2026-11-14T00:00:00.000Z",

@@ -3,6 +3,7 @@
 > 依据：`DESIGN.md` 附录 F（v1.0 方向与设计冻结）。
 > 本文是实现工作分解，不是设计稿；与设计冲突时以 `DESIGN.md` F.8 的冻结决策为准。
 > 当前 Python 版保持冻结、仅作行为参考；v1.0 全部在 TypeScript 中重写。
+> **更新**：运行模式已统一为多 Agent（root 协调 + 子 Agent）；下文关于单/多 Agent 拆分的描述仅保留历史语义，`mode` 字段已从任务配置移除。
 
 ## 0. 固定前提
 
@@ -35,7 +36,7 @@
     agent/                     # @openai/agents 运行时、单/多 Agent、工具、提示词
     server/                    # 任务管理、HTTP/SSE、本地后端、漏洞索引
     ui/                        # React + React Flow + 任务控制台
-    cli/                       # serve / task create
+    cli/                       # CLI（默认启动）/ task create
   runs/                        # 运行期产出（gitignore）
 ```
 
@@ -142,7 +143,6 @@ version: 1
 task:
   name: "example.com 外部评估"
   targets: ["https://example.com"]
-  mode: single
   model: "provider/model"
   sandbox:
     image: "attackgraph/pentest:latest"
@@ -206,7 +206,7 @@ event: artifact.ready   data: { kind, path }
 ### 3.3 CLI
 
 ```bash
-attackgraph serve [--port 8787] [--db <path>]
+attackgraph [--port 8787] [--db <path>]
 attackgraph task create [--config ./attackgraph-task.yaml]
 attackgraph index scan [--runs-dir ./runs] [--db <path>]
 ```
@@ -221,7 +221,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | 工具                          | 用途                          |
 | ----------------------------- | ----------------------------- |
 | `graph_add` / `graph_update`  | 节点/边记录与状态推进         |
-| `graph_summary`               | 任务总结（REPORT + 前沿边）   |
+| `graph_summary`               | 任务总结（里程碑 + 前沿边）   |
 | `graph_link`                  | 创建 communication + refs     |
 | `report_create_vulnerability` | 提交漏洞报告                  |
 | `report_list` / `report_get`  | 查看已提交发现                |
@@ -248,8 +248,8 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | CORE-2 | 投影：chain/node/edge/milestone/refs         | 纯函数投影 | CORE-1    |
 | CORE-3 | Task 内多 chain、refs 解析、悬空标记         | 投影扩展   | CORE-2    |
 | CORE-4 | 规则引擎（YAML、命中/去重/stop/max_matches） | 规则包     | CORE-2    |
-| CORE-5 | summary 组合（REPORT + 前沿边）              | API        | CORE-2    |
-| CORE-6 | 回放/损坏容错/旧格式兼容                     | 测试       | CORE-1..5 |
+| CORE-5 | summary 组合（里程碑 + 前沿边）              | API        | CORE-2    |
+| CORE-6 | 回放/损坏容错                                | 测试       | CORE-1..5 |
 | CORE-7 | 黄金测试（含 Python 行为用例移植）           | 测试       | CORE-2..6 |
 
 ### 4.3 布局（LAY）
@@ -326,7 +326,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 
 | ID    | 任务                                             | 交付 | 依赖     |
 | ----- | ------------------------------------------------ | ---- | -------- |
-| CLI-1 | `serve`：启动服务、健康检查、日志                | 命令 | SVC-3    |
+| CLI-1 | `attackgraph`：启动服务、健康检查、日志          | 命令 | SVC-3    |
 | CLI-2 | `task create`：交互式配置、读取 YAML、优先级合并 | 命令 | INF-2    |
 | CLI-3 | 配置 schema 校验与人类可读错误                   | 命令 | INF-2    |
 | CLI-4 | 服务未启动/端口占用/权限错误处理                 | 命令 | CLI-1    |
@@ -351,7 +351,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | **M0 基础设施**             | INF-1..4                            | workspace 可构建、类型检查、测试可跑                                  |
 | **M1 Core**                 | CORE-1..7                           | 事件回放、投影、规则、summary 单测/黄金测试通过                       |
 | **M2 Layout**               | LAY-1..6                            | 200 节点布局可缓存；SVG 逐字节稳定；交叉明显减少                      |
-| **M3 Service + Task + CLI** | SVC-1..4, RPT-1, CLI-1..4           | CLI serve/task create；任务状态机；SSE；重启语义                      |
+| **M3 Service + Task + CLI** | SVC-1..4, RPT-1, CLI-1..4           | CLI 启动/task create；任务状态机；SSE；重启语义                      |
 | **M4 单 Agent**             | AGT-1..5, SBX-1..2                  | 假模型下完成一次任务并实时写图；沙箱 shell                            |
 | **M5 多 Agent**             | AGT-6                               | root + 2 subagents、独立画布、refs 交接                               |
 | **M6 报告**                 | RPT-2..7, AGT-7..8                  | 全字段漏洞报告 + 总结 + CSV/JSON/SARIF + coverage；Agent 报告工具可用 |
@@ -392,7 +392,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 4. **CORE-2**：投影纯函数（最小可用：chain/node/edge）。
 5. **LAY-1**：elkjs worker 封装 + 一个 20 节点样例坐标输出。
 6. **SVC-1**：Task registry + run 目录 + 状态机。
-7. **CLI-1/CLI-2**：`serve` 与交互式 `task create` 骨架（先接 mock）。
+7. **CLI-1/CLI-2**：`attackgraph` 默认启动与交互式 `task create` 骨架（先接 mock）。
 8. **RPT-1**：run 目录与 `run.json` 原子写。
 9. **UI-1**：React/Vite/React Flow 空画布 + API 客户端。
 10. **AGT-1/AGT-2**：`@openai/agents` 初始化 + 系统提示词骨架。

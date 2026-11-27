@@ -1,5 +1,4 @@
 import type { ReportStore } from "@attackgraph/reports";
-import type { TaskMode } from "@attackgraph/shared";
 import type { FunctionTool, ModelProvider } from "@openai/agents";
 import {
   type AgentControl,
@@ -19,7 +18,6 @@ import type { ToolCatalogEntry } from "./prompts.js";
 
 export interface SubAgentTaskConfig {
   targets: readonly string[];
-  mode: TaskMode;
   language?: string;
 }
 
@@ -81,7 +79,6 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
         name: context.agent,
         chain: context.chain,
         targets: this.options.task.targets,
-        mode: this.options.task.mode,
         model: context.model ?? this.options.model,
         store,
         parentChain: context.parent.chain,

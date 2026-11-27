@@ -10,6 +10,7 @@ export const STATUS_COLORS: Readonly<Record<NodeStatus, string>> = Object.freeze
   fail: "#ff4040",
   partial: "#ffd60a",
   running: "#4da3ff",
+  suspended: "#6f8fbf",
   ready: "#9aa0b0",
   abandoned: "#555566",
 });
@@ -19,18 +20,18 @@ export const STATUS_LABELS: Readonly<Record<NodeStatus, string>> = Object.freeze
   fail: "FAIL",
   partial: "PARTIAL",
   running: "RUNNING",
+  suspended: "SUSPENDED",
   ready: "READY",
   abandoned: "ABANDONED",
 });
 
 export const TYPE_ICONS: Readonly<Record<NodeType, string>> = Object.freeze({
-  observation: "◉",
+  intent: "◎",
   suspicion: "?",
-  asset: "▤",
   action: "▶",
-  vulnerability: "⚠",
+  verification: "✓",
+  fact: "▤",
   milestone: "★",
-  report: "▣",
   communication: "⇄",
   note: "✎",
 });

@@ -12,7 +12,6 @@ import {
 const base = {
   taskName: "example.com 外部评估",
   targets: ["https://example.com", "10.0.0.0/24"],
-  mode: "single" as const,
   chain: "example",
 };
 
@@ -32,23 +31,39 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("graph_update");
     expect(prompt).toContain("client_event_id");
     expect(prompt).toContain("graph_summary");
-    expect(prompt).toContain("REPORT");
+    expect(prompt).toContain("里程碑");
     expect(prompt).toContain("## 禁止项");
     expect(prompt).toContain("不虚构");
   });
 
-  it("adds multi-agent handoff guidance only in multi mode", () => {
-    expect(buildSystemPrompt(base)).not.toContain("多 Agent 模式");
-    const multi = buildSystemPrompt({ ...base, mode: "multi" });
-    expect(multi).toContain("多 Agent 模式");
-    expect(multi).toContain("communication + refs");
+  it("always frames the root as the multi-agent coordinator", () => {
+    const prompt = buildSystemPrompt(base);
+    expect(prompt).toContain("多 Agent 编排");
+    expect(prompt).toContain("communication + refs");
+  });
+
+  it("lists the concrete node types and makes user-proxy instructions top priority", () => {
+    const prompt = buildSystemPrompt(base);
+    for (const type of [
+      "intent",
+      "suspicion",
+      "action",
+      "verification",
+      "fact",
+      "milestone",
+      "communication",
+    ]) {
+      expect(prompt).toContain(`\`${type}\``);
+    }
+    expect(prompt).not.toContain("`note`（");
+    expect(prompt).toContain("用户代理转交的通信是最高优先级指令");
+    expect(prompt).toContain("回复 user-proxy");
   });
 
   it("requires a parent-chain receipt from subagents", () => {
     expect(buildSystemPrompt(base)).not.toContain("跨链回执");
     const subagent = buildSystemPrompt({
       ...base,
-      mode: "multi",
       chain: "root.auth",
       parentChain: "root",
     });
@@ -63,7 +78,6 @@ describe("buildSystemPrompt", () => {
   it("shows the root skill catalog without the skill body", () => {
     const prompt = buildSystemPrompt({
       ...base,
-      mode: "multi",
       skillCatalog: [{ name: "web-recon", description: "侦察" }],
     });
     expect(prompt).toContain("可用技能");
@@ -79,12 +93,11 @@ describe("buildSystemPrompt", () => {
       body: "先读取首页。",
       tools: ["run_command"],
     };
-    const root = buildSystemPrompt({ ...base, mode: "multi", skillCatalog: [skill] });
+    const root = buildSystemPrompt({ ...base, skillCatalog: [skill] });
     expect(root).not.toContain("先读取首页。");
 
     const subagent = buildSystemPrompt({
       ...base,
-      mode: "multi",
       chain: "root.recon",
       parentChain: "root",
       skill,
@@ -100,12 +113,12 @@ describe("buildSystemPrompt", () => {
     const prompt = buildSystemPrompt({
       ...base,
       toolCatalog: [
-        { name: "nmap", description: "端口与服务扫描", usage: "nmap -sV -oX out.xml <target>" },
+        { name: "nmap", description: "端口与服务扫描" },
         { name: "jq", description: "JSON 过滤" },
       ],
     });
     expect(prompt).toContain("## 镜像工具（通过 run_command 调用）");
-    expect(prompt).toContain("`nmap`：端口与服务扫描；示例：`nmap -sV -oX out.xml <target>`");
+    expect(prompt).toContain("`nmap`：端口与服务扫描");
     expect(prompt).toContain("`jq`：JSON 过滤");
     expect(buildSystemPrompt(base)).not.toContain("## 镜像工具");
   });

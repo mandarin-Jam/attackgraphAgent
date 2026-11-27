@@ -8,20 +8,23 @@ import {
   type SandboxConfig,
   type TaskConfigFile,
   TaskConfigFileSchema,
-  type TaskMode,
   type TaskSpec,
 } from "@attackgraph/shared";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 export const DEFAULT_TASK_CONFIG_FILENAME = "attackgraph-task.yaml";
 export const DEFAULT_GLOBAL_CONFIG_FILENAME = "config.yaml";
+export const DEFAULT_TOOLS_FILENAME = "tools.json";
 
-/** Per-user AttackGraph home (`~/.config/attackgraph` unless overridden). */
+/** Per-user AttackGraph home (OS config dir unless overridden). */
 export function defaultConfigDir(home: string = homedir()): string {
-  return (
-    process.env.ATTACKGRAPH_CONFIG_DIR ??
-    join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "attackgraph")
-  );
+  const override = process.env.ATTACKGRAPH_CONFIG_DIR;
+  if (override !== undefined && override.length > 0) return override;
+  const base =
+    process.platform === "win32"
+      ? (process.env.APPDATA ?? join(home, "AppData", "Roaming"))
+      : (process.env.XDG_CONFIG_HOME ?? join(home, ".config"));
+  return join(base, "attackgraph");
 }
 
 /** Per-user application config file (sandbox defaults, etc.). */
@@ -33,7 +36,6 @@ export function defaultGlobalConfigPath(home: string = homedir()): string {
 export interface TaskOverrides {
   name?: string;
   targets?: string[];
-  mode?: TaskMode;
   model?: string;
   description?: string;
   sandbox?: SandboxConfig;
@@ -65,7 +67,6 @@ export function mergeTaskSpec(input: MergeInput = {}): TaskSpec {
   return {
     name: pick(cli.name, file?.name, ""),
     targets: pick(cli.targets, file?.targets === undefined ? undefined : [...file.targets], []),
-    mode: pick<TaskMode>(cli.mode, file?.mode, "single"),
     model: pick(cli.model, file?.model, ""),
     ...(description === undefined || description.length === 0 ? {} : { description }),
     ...(sandbox === undefined ? {} : { sandbox }),
@@ -121,7 +122,8 @@ export async function writeGlobalConfig(path: string, config: GlobalConfig): Pro
   }
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await writeFile(path, stringifyYaml(parsed.data), { mode: 0o600 });
-  await chmod(path, 0o600);
+  // Windows has no POSIX permission bits; chmod only toggles read-only.
+  if (process.platform !== "win32") await chmod(path, 0o600);
 }
 
 /**

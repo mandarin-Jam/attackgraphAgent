@@ -21,7 +21,6 @@ RUN mkdir -p /opt/attackgraph/nuclei-templates \
  && test -n "$(find /opt/attackgraph/nuclei-templates -name '*.yaml' -print -quit)" \
  && chmod -R a+rX /opt/attackgraph/nuclei-templates
 
-COPY tools.json /opt/attackgraph/tools.json
 COPY wordlists/ /opt/attackgraph/wordlists/
 
 # The base image gives nmap cap_net_admin, which the task containers do not
@@ -29,8 +28,7 @@ COPY wordlists/ /opt/attackgraph/wordlists/
 # capabilities needed for connect/SYN scans.
 RUN setcap cap_net_raw,cap_net_bind_service=ep /usr/lib/nmap/nmap
 
-RUN chmod 0644 /opt/attackgraph/tools.json \
- && chmod 0644 /opt/attackgraph/wordlists/*.txt
+RUN chmod 0644 /opt/attackgraph/wordlists/*.txt
 
 USER pentester
 WORKDIR /workspace
