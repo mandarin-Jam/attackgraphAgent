@@ -6,6 +6,7 @@ declare const __dirname: string;
 
 const packageRoot = join(__dirname, "..");
 process.env.ATTACKGRAPH_UI_DIR ??= join(packageRoot, "web");
+process.env.ATTACKGRAPH_TEST_LAB ??= join(packageRoot, "dist", "web-ctf-lab.mjs");
 
 runCli(process.argv.slice(2)).then(
   (code) => {

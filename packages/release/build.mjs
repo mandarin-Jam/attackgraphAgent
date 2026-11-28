@@ -60,6 +60,11 @@ await chmod(bundle, 0o755);
 await cp(join(repoRoot, "packages", "ui", "dist", "web"), join(stage, "web"), {
   recursive: true,
 });
+// `attackgraph test` ships the local fixture with the CLI bundle.
+await cp(
+  join(repoRoot, "fixtures", "web-ctf-lab", "server.mjs"),
+  join(stage, "dist", "web-ctf-lab.mjs"),
+);
 await cp(join(packageDir, "README.md"), join(stage, "README.md"));
 await cp(join(repoRoot, "THIRD_PARTY_NOTICES.md"), join(stage, "THIRD_PARTY_NOTICES.md"));
 
@@ -69,7 +74,13 @@ const manifest = {
   description: "图原生的垂直渗透 Agent：本地后端、内置工作台与命令行",
   type: "commonjs",
   bin: { attackgraph: "./dist/main.cjs" },
-  files: ["dist/main.cjs", "web", "README.md", "THIRD_PARTY_NOTICES.md"],
+  files: [
+    "dist/main.cjs",
+    "dist/web-ctf-lab.mjs",
+    "web",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+  ],
   engines: { node: ">=22.13.0" },
   os: ["linux", "darwin", "win32"],
   cpu: ["x64"],

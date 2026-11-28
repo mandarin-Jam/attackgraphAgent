@@ -42,6 +42,16 @@ describe("runCli", () => {
     expect(errOut.join("\n")).toContain("serve 子命令已移除");
   });
 
+  it("documents attackgraph test and rejects its parameters", async () => {
+    expect((await runCli(["--help"], { ...io, cwd: dir }))).toBe(0);
+    expect(out.join("\n")).toContain("attackgraph test");
+
+    out.length = 0;
+    const code = await runCli(["test", "--model", "x"], { ...io, cwd: dir });
+    expect(code).toBe(2);
+    expect(errOut.join("\n")).toContain("attackgraph test 不接受参数");
+  });
+
   it("rejects unknown commands", async () => {
     const code = await runCli(["bogus"], { ...io, cwd: dir });
     expect(code).toBe(2);

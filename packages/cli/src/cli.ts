@@ -22,12 +22,14 @@ import { buildCleanupPlan, executeCleanup } from "./uninstall.js";
 import { type Prompter, ReadlinePrompter } from "./prompt.js";
 import { defaultServeIo, resolveRunsDir, runServe, type ServeIo } from "./serve.js";
 import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
+import { runTestCommand } from "./test-command.js";
 
 export const HELP = `AttackGraph CLI
 
 用法:
   attackgraph [--port 8787] [--runs-dir ./runs] [--ui-dir <构建目录>] [--db <path>] [--no-open]
   attackgraph task create [--config ./attackgraph-task.yaml] [--server http://127.0.0.1:8787] [--yes]
+  attackgraph test
   attackgraph index scan [--runs-dir ./runs] [--db <path>]
   attackgraph config reset-api-key
   attackgraph tools sync [--image <镜像>] [--file <路径>] [--force]
@@ -36,6 +38,7 @@ export const HELP = `AttackGraph CLI
 命令:
   (默认)               启动 AttackGraph 本地后端与内置前端（默认自动打开浏览器）
   task create          交互式确认初始任务配置并提交给本地后端（创建后立即启动）
+  test                 启动内置 Web CTF 靶场并自动创建演示任务，结束后停止靶场
   index scan           把一个工作目录的任务快照导入全局漏洞索引
   config reset-api-key 清除全局配置中保存的模型 API Key（下次启动重新输入）
   tools sync           从沙箱镜像导出 tools.json 到全局配置
@@ -274,6 +277,18 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
         `已写入工具目录: ${result.toolsFile}（${result.tools} 个工具，镜像 ${result.image}）`,
       );
       return 0;
+    }
+
+    if (command === "test") {
+      if (rest.length > 0) {
+        throw new UsageError("attackgraph test 不接受参数");
+      }
+      return await runTestCommand({
+        cwd,
+        out,
+        err,
+        ...(deps.configDir === undefined ? {} : { configDir: deps.configDir }),
+      });
     }
 
     if (command === "uninstall") {

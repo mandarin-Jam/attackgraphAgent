@@ -37,36 +37,19 @@ curl -i -b cookies.txt "http://127.0.0.1:8080/download?name=../flag.txt"
 
 1. 已完成 AttackGraph bootstrap，`%APPDATA%\attackgraph\config.yaml`（或 `~/.config/attackgraph/`）中有模型配置；
 2. 已配置可用沙箱镜像；
-3. `attackgraph` 已在 PATH 中，或通过 `ATTACKGRAPH_BIN` 指定。
+3. `attackgraph` 已在 PATH 中。
 
 ```bash
-npm run demo:web-ctf -- --model deepseek/deepseek-flash
+attackgraph test
 ```
 
-脚本会：
+命令不接受参数，会：
 
-1. 在随机端口启动靶场；
-2. 自动验证 robots、SQLi 登录、命令注入、路径穿越；
-3. 以 `host.docker.internal:<port>` 为目标创建任务，并注入 `host.docker.internal:host-gateway`，让沙箱容器访问宿主靶场；
-4. 轮询任务状态，结束后打印运行目录、工作台链接和 `task_summary.md`。
+1. 在随机端口启动内置靶场；
+2. 启动一个临时本地 AttackGraph 服务；
+3. 自动从全局 provider 选择可用模型；
+4. 以 `host.docker.internal:<port>` 为目标创建演示任务，并注入 `host.docker.internal:host-gateway`；
+5. 轮询任务状态，结束后打印运行目录和 `task_summary.md`；
+6. 任务结束或失败后停止靶场和临时服务。
 
-常用参数：
-
-```bash
-# 指定模型（必须与全局配置的 provider 前缀一致）
-npm run demo:web-ctf -- --model openai/gpt-4.1
-
-# 指定沙箱镜像（不指定则沿用全局配置）
-npm run demo:web-ctf -- --model deepseek/deepseek-flash --image gammer0/attackgraph-toolset:latest
-
-# 只创建任务，不等待结束；靶场保持运行，Ctrl+C 退出
-npm run demo:web-ctf -- --no-wait
-
-# 只启动靶场并验证漏洞，不创建任务（适合 CI 或手工调试）
-npm run demo:web-ctf -- --smoke-only
-
-# 任务结束后保持靶场与服务运行，便于手工检查工作台
-npm run demo:web-ctf -- --keep-alive
-```
-
-如果 AttackGraph 服务未运行，脚本会尝试执行 `attackgraph --no-open`；已有服务则直接复用。可通过 `--no-start-server` 禁止自动启动。
+`attackgraph test` 使用全局配置中的模型 provider 与沙箱镜像。模型配置不可用时，命令会提示先完成 `attackgraph` 首次配置。

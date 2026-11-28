@@ -82,11 +82,16 @@ attackgraph task create --config ./attackgraph-task.yaml
 仓库内置一个依赖为零的 Web CTF 靶场，覆盖 robots 枚举、SQL 注入登录绕过、后台命令注入和路径穿越：
 
 ```bash
-npm run lab:web-ctf        # 只启动靶场：http://127.0.0.1:8080
-npm run demo:web-ctf -- --model deepseek/deepseek-flash
+attackgraph test
 ```
 
-演示脚本会自动启动靶场、自检漏洞、创建 AttackGraph 任务，并轮询运行状态。详细入口、参数和前置条件见 [`fixtures/web-ctf-lab/README.md`](fixtures/web-ctf-lab/README.md)。
+命令不接受参数，会自动启动内置靶场、创建演示任务、等待任务结束，并停止靶场服务。也可单独启动靶场手工验证：
+
+```bash
+npm run lab:web-ctf        # http://127.0.0.1:8080
+```
+
+详细入口和前置条件见 [`fixtures/web-ctf-lab/README.md`](fixtures/web-ctf-lab/README.md)。
 
 ## 攻击图节点类型
 

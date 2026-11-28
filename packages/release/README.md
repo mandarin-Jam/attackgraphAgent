@@ -28,6 +28,14 @@ attackgraph
 
 `attackgraph` 默认监听 `127.0.0.1:8787`；如需换端口使用 `attackgraph --port <端口>`。
 
+安装后可直接运行内置演示：
+
+```bash
+attackgraph test
+```
+
+命令不接受参数，会自动启动内置 Web CTF 靶场、创建演示任务、等待任务结束，并停止靶场与临时服务。
+
 首次启动之后，可直接编辑 `~/.config/attackgraph/config.yaml` 修改模型连接（`model.provider` / `model.api_key` / `model.base_url`）与默认镜像（`sandbox.image`）；任务配置仍使用当前工作目录下的 `attackgraph-task.yaml`。
 
 工具目录默认不存在。运行以下命令从沙箱镜像导出到 `~/.config/attackgraph/tools.json`：

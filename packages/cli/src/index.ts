@@ -6,5 +6,6 @@ export * from "./install-state.js";
 export * from "./prompt.js";
 export * from "./serve.js";
 export * from "./task-create.js";
+export * from "./test-command.js";
 export * from "./tool-catalog-sync.js";
 export * from "./uninstall.js";
