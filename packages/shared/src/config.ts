@@ -63,7 +63,7 @@ export const GlobalModelConfigSchema = z
   .strictObject({
     provider: ModelProviderNameSchema,
     /** Secret stored only in the per-user config file (mode 0600). */
-    api_key: z.string().trim().min(1).max(8192),
+    api_key: z.string().trim().min(1).max(8192).optional(),
     /** Gateway address; defaults to the selected provider's public endpoint. */
     base_url: z.string().trim().url().max(2048).optional(),
   })
@@ -89,7 +89,7 @@ export interface ModelProviderSettings {
 export function toModelProviderSettings(
   config: GlobalModelConfig | undefined,
 ): ModelProviderSettings | undefined {
-  if (config === undefined) return undefined;
+  if (config === undefined || config.api_key === undefined) return undefined;
   return {
     provider: config.provider,
     apiKey: config.api_key,

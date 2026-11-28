@@ -176,6 +176,9 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
   if (isolated.length >= 2) {
     hints.push(`有 ${isolated.length} 个节点没有连线，检查是否需要补因果/时序边`);
   }
+  if (visible.length > 0 && running.length === 0 && milestones.length === 0) {
+    hints.push("当前没有 running 节点；若仍在推理或执行，请先创建或恢复 running 节点");
+  }
   if (visible.length >= 4 && milestones.length === 0) {
     hints.push("任务尚无里程碑总结；结果明确时调用 graph_summary");
   }
@@ -275,6 +278,27 @@ export class GraphToolService {
     return this.store.append(this.stamp(events, clientEventId));
   }
 
+  /** Keep one semantic focus per chain: new running nodes suspend the old one. */
+  private suspendOtherRunning(
+    projection: GraphProjection,
+    keep: ReadonlySet<string>,
+    agent: string,
+  ): NewEventInput[] {
+    return projection.nodes
+      .filter(
+        (node) =>
+          node.archived !== true &&
+          node.type !== "note" &&
+          node.status === "running" &&
+          !keep.has(node.id),
+      )
+      .map((node) => ({
+        op: "node.update" as const,
+        data: { id: node.id, status: "suspended" as const },
+        agent,
+      }));
+  }
+
   async add(input: z.input<typeof GraphAddInputSchema>): Promise<AddResult> {
     input = GraphAddInputSchema.parse(input);
     this.assertChain(input.chain);
@@ -282,6 +306,7 @@ export class GraphToolService {
     const used = new Set(projection.nodes.map((node) => node.id));
     const events: NewEventInput[] = [];
     const ids: string[] = [];
+    const newRunning = new Set<string>();
     const agent = input.agent ?? this.store.agent;
 
     for (const node of input.nodes ?? []) {
@@ -294,8 +319,15 @@ export class GraphToolService {
       }
       used.add(id);
       ids.push(id);
+      if (node.status === "running") newRunning.add(id);
       events.push({ op: "node.add", data: { ...node, id }, agent });
     }
+    if (newRunning.size > 1) {
+      throw new AttackgraphError("VALIDATION_ERROR", "同一批次只能创建一个 running 节点", {
+        ids: [...newRunning],
+      });
+    }
+    events.unshift(...this.suspendOtherRunning(projection, newRunning, agent));
     for (const edge of input.edges ?? []) {
       events.push({ op: "edge.add", data: edge, agent });
     }
@@ -325,10 +357,19 @@ export class GraphToolService {
       ...(input.lines === undefined ? {} : { lines: input.lines }),
       ...(input.refs === undefined ? {} : { refs: input.refs }),
     };
-    const outcome = await this.append(
-      [{ op: "node.update", data, agent: input.agent ?? this.store.agent }],
-      input.client_event_id,
-    );
+    const agent = input.agent ?? this.store.agent;
+    const events: NewEventInput[] =
+      input.status === "running"
+        ? [
+            ...this.suspendOtherRunning(
+              this.store.projection(),
+              new Set([input.id]),
+              agent,
+            ),
+            { op: "node.update", data, agent },
+          ]
+        : [{ op: "node.update", data, agent }];
+    const outcome = await this.append(events, input.client_event_id);
     return {
       revision: outcome.revision,
       changed: (outcome.duplicates ?? 0) === 0,
@@ -362,23 +403,26 @@ export class GraphToolService {
     this.assertChain(input.chain);
     const projection = this.store.projection();
     const id = nextNodeId(new Set(projection.nodes.map((node) => node.id)));
-    const outcome = await this.append(
-      [
-        {
-          op: "node.add",
-          data: {
-            id,
-            type: "communication",
-            status: input.status ?? "success",
-            title: input.title,
-            lines: input.lines ?? [],
-            refs: input.refs,
-          },
-          agent: input.agent ?? this.store.agent,
+    const status = input.status ?? "success";
+    const agent = input.agent ?? this.store.agent;
+    const events: NewEventInput[] = [
+      ...(status === "running"
+        ? this.suspendOtherRunning(projection, new Set([id]), agent)
+        : []),
+      {
+        op: "node.add",
+        data: {
+          id,
+          type: "communication",
+          status,
+          title: input.title,
+          lines: input.lines ?? [],
+          refs: input.refs,
         },
-      ],
-      input.client_event_id,
-    );
+        agent,
+      },
+    ];
+    const outcome = await this.append(events, input.client_event_id);
     return { revision: outcome.revision, id, duplicates: outcome.duplicates ?? 0 };
   }
 
@@ -415,14 +459,14 @@ export class GraphToolService {
       tool({
         name: "graph_add",
         description:
-          "记录动作/探索/疑点/证据节点与因果或时序边。未验证的怀疑用 suspicion。未完成的节点用 running，完成后用 graph_update 收尾。",
+          "记录动作/探索/疑点/证据节点与推理链边。开始步骤时先创建 running 节点，完成后再用 graph_update 收尾；禁止把进行中的工作直接写成 success。",
         parameters: GraphAddInputSchema,
         execute: async (input) => json(await this.add(input)),
       }),
       tool({
         name: "graph_update",
         description:
-          "推进已有节点：状态、标题、lines 或 refs。类型不可修改；必须用于收尾 running 节点。",
+          "工具返回后立即推进节点状态、标题、lines 或 refs。类型不可修改；必须用于收尾 running 节点。",
         parameters: GraphUpdateInputSchema,
         execute: async (input) => json(await this.update(input)),
       }),

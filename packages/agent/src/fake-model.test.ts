@@ -8,7 +8,15 @@ import {
   Usage,
 } from "@openai/agents";
 import { describe, expect, it } from "vitest";
-import { createTaskAgent, type GraphToolStore, SdkAgentRunner, SingleAgentLoop } from "./index.js";
+import {
+  createCreateAgentTool,
+  createTaskAgent,
+  type GraphToolStore,
+  LoopSubAgentExecutor,
+  MultiAgentCoordinator,
+  SdkAgentRunner,
+  SingleAgentLoop,
+} from "./index.js";
 
 /**
  * AGT-8: drive the real `@openai/agents` Runner through a scripted fake model.
@@ -16,9 +24,15 @@ import { createTaskAgent, type GraphToolStore, SdkAgentRunner, SingleAgentLoop }
  */
 
 class MemoryGraphStore implements GraphToolStore {
-  readonly chain = "task-chain";
-  readonly agent = "tester";
-  private readonly log = new EventLog({ chain: this.chain, agent: this.agent });
+  readonly chain: string;
+  readonly agent: string;
+  private readonly log: EventLog;
+
+  constructor(chain = "task-chain", agent = "tester") {
+    this.chain = chain;
+    this.agent = agent;
+    this.log = new EventLog({ chain, agent });
+  }
 
   projection() {
     return projectEvents(this.log.getEvents(), { chain: this.chain, agent: this.agent });
@@ -131,6 +145,87 @@ function setup(steps: readonly Step[]) {
 }
 
 describe("fake-model integration (AGT-8)", () => {
+  it("runs a root and a generic subagent on independent chains", async () => {
+    const rootStore = new MemoryGraphStore("root", "root");
+    const stores = new Map<string, MemoryGraphStore>([["root", rootStore]]);
+    const model = new ScriptedModel([
+      {
+        calls: [
+          {
+            name: "create_agent",
+            args: { name: "recon", task: "确认目标是否开放 443" },
+          },
+        ],
+      },
+      {
+        calls: [
+          {
+            name: "graph_add",
+            args: {
+              nodes: [{ type: "fact", status: "success", title: "443 开放", lines: ["nmap"] }],
+            },
+          },
+        ],
+      },
+      { text: "子任务完成" },
+      {
+        calls: [
+          {
+            name: "graph_add",
+            args: {
+              nodes: [{ type: "fact", status: "success", title: "父任务收到结果", lines: ["443"] }],
+            },
+          },
+        ],
+      },
+      { text: "主任务完成" },
+    ]);
+    const provider: ModelProvider = { getModel: () => model };
+    const executor = new LoopSubAgentExecutor({
+      task: { targets: ["https://example.com"] },
+      model: "fake-model",
+      modelProvider: provider,
+      storeFor: (context) => {
+        const store = new MemoryGraphStore(context.chain, context.agent);
+        stores.set(context.chain, store);
+        return store;
+      },
+    });
+    const coordinator = new MultiAgentCoordinator({ parentStore: rootStore, executor });
+    const rootAgent = createTaskAgent({
+      name: "root",
+      chain: rootStore.chain,
+      targets: ["https://example.com"],
+      model: "fake-model",
+      store: rootStore,
+      skillCatalog: [],
+      extraTools: [createCreateAgentTool(coordinator)],
+    });
+    const loop = new SingleAgentLoop({
+      runner: new SdkAgentRunner(rootAgent, { modelProvider: provider, tracingDisabled: true }),
+      prompt: "开始评估",
+      projection: () => rootStore.projection(),
+    });
+
+    const result = await loop.start();
+
+    expect(result.status).toBe("completed");
+    expect(stores.get("root.recon")?.projection().nodes.map((node) => node.type)).toEqual([
+      "fact",
+      "communication",
+    ]);
+    expect(stores.get("root.recon")?.projection().nodes[1]).toMatchObject({
+      refs: ["root"],
+      status: "success",
+    });
+    expect(rootStore.projection().nodes.map((node) => node.type)).toEqual([
+      "communication",
+      "fact",
+    ]);
+    expect(rootStore.projection().nodes[0]?.refs).toEqual(["root.recon"]);
+    expect(JSON.stringify(model.requests)).toContain("子任务完成");
+  });
+
   it("runs graph and report tools end to end without a real API call", async () => {
     const { graph, reports, model, loop } = setup([
       {

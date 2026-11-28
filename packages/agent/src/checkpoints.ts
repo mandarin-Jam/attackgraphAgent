@@ -121,7 +121,11 @@ ${problems.length === 0 ? "当前检查未发现问题；如任务结果已明�
 这一步不会阻塞；但不要用编造内容通过检查。`;
   }
 
-  return `## 记录检查点（软提醒）
+  const progress =
+    status.counts.running === 0
+      ? "\n\n当前没有 running 节点。如果任务仍在推进，先 graph_add 一个 running 节点，或恢复 suspended 节点；不要在没有进行中节点时连续执行工具。"
+      : "";
+  return `## 记录检查点（软提醒）${progress}
 先判断这个动作是否值得记录：
 - 是否改变了攻击状态（会话/权限/凭据/文件/可达性）？
 - 是否产生了新的证据或线索？

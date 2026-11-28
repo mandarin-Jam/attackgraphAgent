@@ -29,7 +29,8 @@
     "build:toolset": "bash scripts/build-toolset.sh",
     "publish:toolset": "bash scripts/publish-toolset.sh",
     "test:toolset": "bash scripts/smoke-toolset.sh",
-    "lab:web-ctf": "node fixtures/web-ctf-lab/server.mjs"
+    "lab:web-ctf": "node fixtures/web-ctf-lab/server.mjs",
+    "demo:web-ctf": "node scripts/demo-web-ctf.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

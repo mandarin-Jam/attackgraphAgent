@@ -166,6 +166,19 @@ describe("bootstrap", () => {
     expect(config).not.toContain("sandbox:");
   });
 
+  it("treats a model block without api_key as unconfigured", async () => {
+    await writeConfig(
+      ["model:", "  provider: deepseek", "  base_url: https://api.deepseek.com/v1", ""].join(
+        "\n",
+      ),
+    );
+
+    const result = await run();
+
+    expect(result.model).toBeUndefined();
+    expect(hasModelConfig(await loadGlobalConfig(result.globalConfigFile))).toBe(false);
+  });
+
   it("reads the model connection only from config.yaml", async () => {
     process.env.DEEPSEEK_API_KEY = "sk-from-env";
     process.env.OPENAI_API_KEY = "sk-openai-env";
@@ -249,7 +262,7 @@ describe("bootstrap", () => {
   });
 
   it("rejects an invalid config.yaml", async () => {
-    await writeConfig("model:\n  provider: deepseek\n");
+    await writeConfig("model:\n  provider: unknown\n  api_key: sk-test\n");
     await expect(run()).rejects.toThrow(/全局配置/);
   });
 });

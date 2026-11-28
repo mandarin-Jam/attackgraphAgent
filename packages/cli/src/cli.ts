@@ -1,7 +1,24 @@
-import { resolve } from "node:path";
-import { defaultVulnDbPath, readTaskRecord, VulnIndex } from "@attackgraph/server";
+import { join, resolve } from "node:path";
+import {
+  defaultDataDir,
+  defaultVulnDbPath,
+  readTaskRecord,
+  VulnIndex,
+} from "@attackgraph/server";
 import { bootstrap } from "./bootstrap.js";
 import { DEFAULT_SERVER_URL } from "./client.js";
+import {
+  DEFAULT_GLOBAL_CONFIG_FILENAME,
+  defaultConfigDir,
+  resetGlobalApiKey,
+} from "./config.js";
+import {
+  emptyInstallState,
+  readInstallState,
+  recordInstallPaths,
+} from "./install-state.js";
+import { syncToolCatalog } from "./tool-catalog-sync.js";
+import { buildCleanupPlan, executeCleanup } from "./uninstall.js";
 import { type Prompter, ReadlinePrompter } from "./prompt.js";
 import { defaultServeIo, resolveRunsDir, runServe, type ServeIo } from "./serve.js";
 import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
@@ -12,11 +29,17 @@ export const HELP = `AttackGraph CLI
   attackgraph [--port 8787] [--runs-dir ./runs] [--ui-dir <构建目录>] [--db <path>] [--no-open]
   attackgraph task create [--config ./attackgraph-task.yaml] [--server http://127.0.0.1:8787] [--yes]
   attackgraph index scan [--runs-dir ./runs] [--db <path>]
+  attackgraph config reset-api-key
+  attackgraph tools sync [--image <镜像>] [--file <路径>] [--force]
+  attackgraph uninstall [--yes]
 
 命令:
-  (默认)         启动 AttackGraph 本地后端与内置前端（默认自动打开浏览器）
-  task create    交互式确认初始任务配置并提交给本地后端（创建后立即启动）
-  index scan     把一个工作目录的任务快照导入全局漏洞索引
+  (默认)               启动 AttackGraph 本地后端与内置前端（默认自动打开浏览器）
+  task create          交互式确认初始任务配置并提交给本地后端（创建后立即启动）
+  index scan           把一个工作目录的任务快照导入全局漏洞索引
+  config reset-api-key 清除全局配置中保存的模型 API Key（下次启动重新输入）
+  tools sync           从沙箱镜像导出 tools.json 到全局配置
+  uninstall            删除配置、数据库与任务快照等数据（保留 Docker 镜像）
 
 数据位置:
   runs/<task-id>/                     当前工作目录下的任务快照
@@ -41,6 +64,8 @@ export interface CliDependencies {
   configDir?: string;
   /** Test seam for first-run questions. */
   prompter?: Prompter;
+  /** Test seam for reading `tools.json` out of the toolset image. */
+  readImageToolCatalog?: (image: string) => Promise<string>;
   /** Test seam for the first-run image pull. */
   imagePuller?: (image: string) => Promise<void>;
 }
@@ -144,6 +169,17 @@ async function runServeCommand(
     out,
     err,
   });
+  const runsDir = resolveRunsDir(cwd, parsed.values.get("runs-dir"));
+  const dbPath =
+    parsed.values.get("db") === undefined
+      ? defaultVulnDbPath()
+      : resolve(cwd, parsed.values.get("db") as string);
+  await recordInstallPaths({
+    configDir: prepared.configDir,
+    dataDir: defaultDataDir(),
+    dbPath,
+    runsRoot: runsDir,
+  }).catch(() => undefined);
   const defaults = defaultServeIo();
   const io: ServeIo = {
     out,
@@ -154,10 +190,8 @@ async function runServeCommand(
   return runServe(
     {
       port: parsePort(parsed.values.get("port")),
-      runsDir: resolveRunsDir(cwd, parsed.values.get("runs-dir")),
-      ...(parsed.values.get("db") === undefined
-        ? {}
-        : { vulnDbPath: resolve(cwd, parsed.values.get("db") as string) }),
+      runsDir,
+      vulnDbPath: dbPath,
       ...(prepared.toolsetImage === undefined ? {} : { toolsetImage: prepared.toolsetImage }),
       ...(prepared.model === undefined ? {} : { modelConfig: prepared.model }),
       ...uiOption(parsed.values.get("ui-dir"), cwd),
@@ -196,6 +230,12 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
         parsed.values.get("db") === undefined
           ? defaultVulnDbPath()
           : resolve(cwd, parsed.values.get("db") as string);
+      await recordInstallPaths({
+        configDir: deps.configDir ?? defaultConfigDir(),
+        dataDir: defaultDataDir(),
+        dbPath,
+        runsRoot: runsDir,
+      }).catch(() => undefined);
       const index = new VulnIndex({ dbPath });
       try {
         const count = await index.reindexRunsRoot(runsDir, (runDir) => readTaskRecord(runDir));
@@ -204,6 +244,71 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
       } finally {
         index.close();
       }
+    }
+
+    if (command === "tools") {
+      const [subcommand, ...toolArgs] = rest;
+      if (subcommand !== "sync") {
+        throw new UsageError(
+          "用法: attackgraph tools sync [--image <镜像>] [--file <路径>] [--force]",
+        );
+      }
+      const parsed = parseOptions(toolArgs, ["image", "file"], ["force"]);
+      if (parsed.positionals.length > 0) {
+        throw new UsageError(`tools sync 不接受位置参数: ${parsed.positionals.join(" ")}`);
+      }
+      const result = await syncToolCatalog({
+        ...(deps.configDir === undefined ? {} : { configDir: deps.configDir }),
+        ...(parsed.values.get("image") === undefined
+          ? {}
+          : { image: parsed.values.get("image") as string }),
+        ...(parsed.values.get("file") === undefined
+          ? {}
+          : { toolsFile: resolve(cwd, parsed.values.get("file") as string) }),
+        force: parsed.flags.has("force"),
+        ...(deps.readImageToolCatalog === undefined
+          ? {}
+          : { readImageCatalog: deps.readImageToolCatalog }),
+      });
+      out(
+        `已写入工具目录: ${result.toolsFile}（${result.tools} 个工具，镜像 ${result.image}）`,
+      );
+      return 0;
+    }
+
+    if (command === "uninstall") {
+      const parsed = parseOptions(rest, [], ["yes"]);
+      if (parsed.positionals.length > 0) {
+        throw new UsageError(`uninstall 不接受位置参数: ${parsed.positionals.join(" ")}`);
+      }
+      let state = emptyInstallState();
+      try {
+        state = await readInstallState();
+      } catch (error) {
+        err(
+          `警告: ${error instanceof Error ? error.message : String(error)}；将只清理默认路径。`,
+        );
+      }
+      const plan = await buildCleanupPlan(state, {
+        cwd,
+        ...(deps.configDir === undefined ? {} : { configDir: deps.configDir }),
+      });
+      if (!parsed.flags.has("yes")) {
+        out("将删除以下数据文件与目录（Docker 镜像不会删除）：");
+        for (const directory of plan.directories) out(`  目录: ${directory}`);
+        for (const file of plan.files) out(`  文件: ${file}`);
+        for (const skipped of plan.skipped) out(`  跳过: ${skipped.path}（${skipped.reason}）`);
+        out("确认后运行: attackgraph uninstall --yes");
+        return 2;
+      }
+
+      const result = await executeCleanup(plan);
+      for (const path of result.removed) out(`已删除: ${path}`);
+      for (const skipped of plan.skipped) out(`跳过: ${skipped.path}（${skipped.reason}）`);
+      for (const failure of result.failed) err(`删除失败: ${failure.path}（${failure.reason}）`);
+      out("Docker 镜像 gammer0/attackgraph-toolset:latest 未删除。");
+      out("数据清理完成。请运行 npm uninstall -g attackgraph 卸载包。");
+      return result.failed.length === 0 ? 0 : 1;
     }
 
     if (command === "task") {
@@ -232,6 +337,29 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
         },
         io,
       );
+    }
+
+    if (command === "config") {
+      const [subcommand, ...configArgs] = rest;
+      if (subcommand !== "reset-api-key") {
+        throw new UsageError("用法: attackgraph config reset-api-key");
+      }
+      if (configArgs.length > 0) {
+        throw new UsageError(`config reset-api-key 不接受位置参数: ${configArgs.join(" ")}`);
+      }
+      const configDir = deps.configDir ?? defaultConfigDir();
+      const configPath = join(configDir, DEFAULT_GLOBAL_CONFIG_FILENAME);
+      await recordInstallPaths({
+        configDir,
+        dataDir: defaultDataDir(),
+      }).catch(() => undefined);
+      const cleared = await resetGlobalApiKey(configPath);
+      out(
+        cleared
+          ? `已清除模型 API Key: ${configPath}。下次启动 attackgraph 时会提示重新输入。`
+          : `未配置模型 API Key，无需重置: ${configPath}`,
+      );
+      return 0;
     }
 
     if (command === "serve") {

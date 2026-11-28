@@ -281,7 +281,7 @@ export function createCommunicationTool(
           title: `通信：${resolved.name}`,
           lines: [
             `意图：${input.intent}`,
-            `消息：${input.message}`,
+            `消息：${clip(input.message, 1900)}`,
             resolved.chain.length === 0 ? "目标：用户代理" : `目标 chain：${resolved.chain}`,
           ],
           status: "success",
@@ -351,9 +351,11 @@ export function createMessageDeliveryFilter(
       }
     }
     if (!resume) return;
-    for (const id of current.suspendedIds) {
+    // Only one semantic focus per chain: resume the most recent suspended node.
+    for (const id of [...current.suspendedIds].reverse()) {
       if (byId.get(id)?.status === "suspended") {
         await links.update({ id, status: "running" });
+        break;
       }
     }
   };
@@ -399,7 +401,7 @@ export function createMessageDeliveryFilter(
         title: userProxy ? "来自用户代理" : `通信回执：${message.from.name}`,
         lines: [
           `意图：${message.intent}`,
-          `消息：${clip(message.content, 2000)}`,
+          `消息：${clip(message.content, 1900)}`,
           ...(userProxy
             ? ["来源：用户注释（单向引用，无回执）"]
             : [`来源 chain：${message.from.chain}`]),

@@ -22,13 +22,14 @@ RUN mkdir -p /opt/attackgraph/nuclei-templates \
  && chmod -R a+rX /opt/attackgraph/nuclei-templates
 
 COPY wordlists/ /opt/attackgraph/wordlists/
+COPY tools.json /opt/attackgraph/tools.json
 
 # The base image gives nmap cap_net_admin, which the task containers do not
 # have in their bounding set, so exec fails outright. Keep only the two
 # capabilities needed for connect/SYN scans.
 RUN setcap cap_net_raw,cap_net_bind_service=ep /usr/lib/nmap/nmap
 
-RUN chmod 0644 /opt/attackgraph/wordlists/*.txt
+RUN chmod 0644 /opt/attackgraph/wordlists/*.txt /opt/attackgraph/tools.json
 
 USER pentester
 WORKDIR /workspace

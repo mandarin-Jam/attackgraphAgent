@@ -1678,7 +1678,7 @@ button:disabled {
   letter-spacing: -0.01em;
   line-height: 1.35;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 4;
 }
 
 .graph-node-lines {
@@ -1691,7 +1691,7 @@ button:disabled {
   line-height: 1.4;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: 12;
 }
 
 .graph-node-lines li + li {

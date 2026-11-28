@@ -497,7 +497,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       parentStore: rootStore,
       executor: subagents,
       skills: this.skills,
-      signal: control.signal,
+      signal: () => control.signal,
       now,
     });
 

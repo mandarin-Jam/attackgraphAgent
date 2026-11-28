@@ -12,11 +12,14 @@ import { z } from "zod";
  */
 
 export const SKILL_FILE = "SKILL.md";
+/** Keep the catalog compact while allowing complete trigger descriptions. */
+export const SKILL_DESCRIPTION_MAX = 2000;
 const SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 const SkillFrontmatterSchema = z.strictObject({
   name: z.string().regex(SKILL_NAME_PATTERN, "技能名必须为小写字母、数字或连字符"),
-  description: z.string().trim().min(1).max(500),
+  /** Root catalog selection summary; full trigger details belong in the body. */
+  description: z.string().trim().min(1).max(SKILL_DESCRIPTION_MAX),
   tools: z.array(z.string().min(1).max(100)).max(64).optional(),
 });
 

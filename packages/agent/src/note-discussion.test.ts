@@ -152,11 +152,11 @@ describe("buildUserProxyInstructions", () => {
     });
 
     expect(instructions).toContain("用户通信代理");
-    expect(instructions).toContain("只有一个工具 communicate");
-    expect(instructions).toContain("不能新增、修改或删除图节点");
-    expect(instructions).toContain("没有回执");
-    expect(instructions).toContain("不要声称已经执行");
+    expect(instructions).toContain("通过 communicate");
+    expect(instructions).toContain("是否需要回复");
     expect(instructions).toContain("冻结的图上下文");
+    expect(instructions).not.toContain("硬性约束");
+    expect(instructions).not.toContain("回答结构");
     expect(instructions).toContain("先检查 /rest/user/login 的 JWT 处理");
     expect(instructions).toContain("chain：root");
   });

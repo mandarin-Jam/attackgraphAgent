@@ -15,6 +15,8 @@ docker run --rm --network none "$image" sh -c '
   for cli in nmap ffuf nuclei curl jq nc dig sqlmap python3 wget openssl; do
     command -v "$cli" >/dev/null
   done
+  test -s /opt/attackgraph/tools.json
+  jq -e '.version == 1 and (.tools | length > 0)' /opt/attackgraph/tools.json >/dev/null
 '
 
 echo "== default startup =="

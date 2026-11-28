@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "tools": [
+    {
+      "name": "nmap",
+      "description": "端口与服务扫描；默认使用 connect 扫描并跳过主机发现，-sV 识别版本，-sC 启用默认脚本。"
+    },
+    {
+      "name": "ffuf",
+      "description": "目录、参数与虚拟主机爆破；字典位于 /opt/attackgraph/wordlists/（common.txt、api.txt、params.txt）。"
+    },
+    {
+      "name": "nuclei",
+      "description": "模板漏洞扫描；模板已固化在 /opt/attackgraph/nuclei-templates，扫描不需要访问 GitHub。"
+    },
+    {
+      "name": "curl",
+      "description": "HTTP 客户端；用 -c/-b 在 /workspace 保存和复用 Cookie，-i 查看响应头，-L 跟随重定向。"
+    },
+    {
+      "name": "jq",
+      "description": "JSON 处理；用于把扫描结果裁剪成紧凑字段，避免把完整输出放进上下文。"
+    },
+    {
+      "name": "nc",
+      "description": "TCP/UDP 连接与端口探测；可用于手工构造请求或确认服务可达性。"
+    },
+    {
+      "name": "dig",
+      "description": "DNS 查询；+short 输出简洁结果，可指定 A、AAAA、CNAME、MX、TXT、NS 等类型。"
+    },
+    {
+      "name": "sqlmap",
+      "description": "SQL 注入检测与利用；使用 --batch 非交互运行，先低风险探测再升级。"
+    },
+    {
+      "name": "python3",
+      "description": "脚本运行时；用于编码转换、协议交互、批量请求和解析自定义输出。"
+    },
+    {
+      "name": "wget",
+      "description": "下载文件；-qO- 直接输出到 stdout，适合快速获取静态资源。"
+    },
+    {
+      "name": "openssl",
+      "description": "TLS 调试；s_client 查看证书链、协议版本与握手细节。"
+    }
+  ]
+}

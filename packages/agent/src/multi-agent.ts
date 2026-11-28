@@ -1,18 +1,23 @@
 import { AttackgraphError, ChainNameSchema } from "@attackgraph/shared";
 import { type FunctionTool, type ToolInputParameters, tool } from "@openai/agents";
 import { z } from "zod";
-import { GraphToolService, type GraphToolStore } from "./graph-tools.js";
-import type { AgentSkill, SkillCatalog } from "./skills.js";
+import { GraphToolService, type GraphToolStore, type LinkResult } from "./graph-tools.js";
+import { EMPTY_SKILL_CATALOG, type AgentSkill, type SkillCatalog } from "./skills.js";
 
 export const CREATE_AGENT_TOOL = "create_agent";
 const MAX_CHAIN_LENGTH = 64;
+const MAX_COMMUNICATION_LINE = 1900;
+
+function clipLine(value: string, max = MAX_COMMUNICATION_LINE): string {
+  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+}
 
 export type SubAgentStatus = "running" | "completed" | "paused" | "cancelled" | "error";
 
 export interface SubAgentRequest {
   name: string;
   task: string;
-  /** Skill pack loaded by the coordinator and injected into the subagent prompt. */
+  /** Optional skill pack; when set it is injected into the subagent prompt. */
   skill?: string;
   chain?: string;
   model?: string;
@@ -58,9 +63,10 @@ export interface SubAgentRecord {
 export interface MultiAgentCoordinatorOptions {
   parentStore: GraphToolStore;
   executor: SubAgentExecutor;
-  /** When provided, `create_agent` requires a known skill name. */
+  /** When provided, an explicitly requested skill name must exist. */
   skills?: SkillCatalog;
-  signal?: AbortSignal;
+  /** A signal or a getter for the current signal; the getter survives pause/resume. */
+  signal?: AbortSignal | (() => AbortSignal);
   now?: () => Date;
 }
 
@@ -98,11 +104,12 @@ export class MultiAgentCoordinator {
   readonly parentStore: GraphToolStore;
   private readonly executor: SubAgentExecutor;
   private readonly skills: SkillCatalog | undefined;
-  private readonly signal: AbortSignal | undefined;
+  private readonly signal: AbortSignal | (() => AbortSignal) | undefined;
   private readonly now: () => Date;
   private readonly agents = new Map<string, SubAgentRecord>();
   private readonly chains = new Set<string>();
   private readonly links: GraphToolService;
+  private linkTail: Promise<void> = Promise.resolve();
   private sequence = 0;
 
   constructor(options: MultiAgentCoordinatorOptions) {
@@ -130,16 +137,12 @@ export class MultiAgentCoordinator {
     if (request.task.trim().length === 0) {
       throw new AttackgraphError("VALIDATION_ERROR", "subagent 任务不能为空");
     }
-    if (this.skills !== undefined) {
-      if (request.skill === undefined || request.skill.trim().length === 0) {
-        throw new AttackgraphError("VALIDATION_ERROR", "创建 subagent 必须指定 skill", {
-          available: this.skills.list().map((skill) => skill.name),
-        });
-      }
-    }
     const skill =
-      request.skill === undefined ? undefined : this.skills?.require(request.skill.trim());
-    if (this.signal?.aborted === true) {
+      request.skill === undefined
+        ? undefined
+        : (this.skills ?? EMPTY_SKILL_CATALOG).require(request.skill.trim());
+    const signal = typeof this.signal === "function" ? this.signal() : this.signal;
+    if (signal?.aborted === true) {
       throw new AttackgraphError("AGENT_ERROR", "父任务已取消，不能创建 subagent");
     }
 
@@ -165,7 +168,7 @@ export class MultiAgentCoordinator {
         task: request.task,
         ...(skill === undefined ? {} : { skill }),
         ...(request.model === undefined ? {} : { model: request.model }),
-        ...(this.signal === undefined ? {} : { signal: this.signal }),
+        ...(signal === undefined ? {} : { signal }),
         parent: { chain: this.parentStore.chain, agent: this.parentStore.agent },
       });
 
@@ -175,13 +178,13 @@ export class MultiAgentCoordinator {
       if (outcome.output !== undefined) record.output = outcome.output;
       if (outcome.error !== undefined) record.error = outcome.error;
 
-      await this.links.link({
+      await this.link({
         title: `${record.name}（${outcome.status}）`,
         lines: [
-          `任务：${record.task}`,
+          `任务：${clipLine(record.task)}`,
           `chain：${chain}`,
-          ...(outcome.output === undefined ? [] : [`结果：${outcome.output}`]),
-          ...(outcome.error === undefined ? [] : [`错误：${outcome.error}`]),
+          ...(outcome.output === undefined ? [] : [`结果：${clipLine(outcome.output)}`]),
+          ...(outcome.error === undefined ? [] : [`错误：${clipLine(outcome.error)}`]),
         ],
         status: nodeStatusFor(outcome.status),
         refs,
@@ -194,9 +197,13 @@ export class MultiAgentCoordinator {
       record.error = error instanceof Error ? error.message : String(error);
       record.completedAt = this.now().toISOString();
       try {
-        await this.links.link({
+        await this.link({
           title: `${record.name}（失败）`,
-          lines: [`任务：${record.task}`, `chain：${chain}`, `错误：${record.error}`],
+          lines: [
+            `任务：${clipLine(record.task)}`,
+            `chain：${chain}`,
+            `错误：${clipLine(record.error ?? "unknown error")}`,
+          ],
           status: "fail",
           refs: [chain],
           client_event_id: `${id}:link`,
@@ -213,7 +220,12 @@ export class MultiAgentCoordinator {
     const schema = z.strictObject({
       name: z.string().min(1).max(64).describe("subagent 名称，用于节点标题与 chain 派生"),
       task: z.string().min(1).max(8000).describe("交给 subagent 的完整任务说明"),
-      skill: z.string().min(1).max(64).describe("必填：从系统提示词的技能目录中选择技能名"),
+      skill: z
+        .string()
+        .min(1)
+        .max(64)
+        .optional()
+        .describe("可选：从系统提示词的技能目录中选择技能名；没有匹配技能时省略"),
       chain: ChainNameSchema.optional().describe("可选：显式指定独立 chain 名"),
       model: z.string().min(1).max(200).optional().describe("可选：覆盖 subagent 模型"),
     });
@@ -221,10 +233,21 @@ export class MultiAgentCoordinator {
     return tool({
       name: CREATE_AGENT_TOOL,
       description:
-        "创建一个独立 subagent 执行子任务，并将指定 skill 的正文注入其系统提示词。subagent 拥有自己的 chain；完成后父 chain 会收到一个带 refs 的 communication 节点，子 chain 也会创建回指父 chain 的 communication 回执，从而支持双向跳转。",
+        "root 在任务包含可独立阶段或需要专业技能时使用。创建一个独立 subagent 执行子任务；skill 可选，指定时把该技能正文注入 subagent 的系统提示词，省略时启动通用执行 agent。subagent 拥有自己的 chain；完成后父 chain 会收到一个带 refs 的 communication 节点，子 chain 也会创建回指父 chain 的 communication 回执，从而支持双向跳转。",
       parameters: schema,
       execute: async (input) => JSON.stringify(await this.create(input)),
     });
+  }
+
+  /** Serialize result links so parallel subagents cannot allocate the same node id. */
+  private link(input: Parameters<GraphToolService["link"]>[0]): Promise<LinkResult> {
+    const run = () => this.links.link(input);
+    const operation = this.linkTail.then(run, run);
+    this.linkTail = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
   }
 
   private allocateChain(explicit: string | undefined, name: string): string {

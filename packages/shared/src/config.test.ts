@@ -34,6 +34,13 @@ describe("global config file", () => {
     expect(parsed.model).toBeDefined();
   });
 
+  it("allows a model block without api_key after a reset", () => {
+    const parsed = GlobalConfigSchema.parse({
+      model: { provider: "deepseek", base_url: "https://api.deepseek.com/v1" },
+    });
+    expect(toModelProviderSettings(parsed.model)).toBeUndefined();
+  });
+
   it("requires a base URL for openai-compatible", () => {
     const result = GlobalConfigSchema.safeParse({
       model: { provider: "openai-compatible", api_key: "sk-test" },

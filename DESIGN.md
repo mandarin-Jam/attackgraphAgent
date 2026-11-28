@@ -1164,7 +1164,7 @@ patterns:
 
 - **现状**：节点高度由 `lines` 行数决定，最多可换行到很大。
 - **问题**：一条长输出会撑高整行，破坏布局并挤压其他节点。
-- **设计方向（候选）**：渲染最多展示 N 行（建议 4–6），多余显示 `… +K lines`；完整内容在快照/详情中；`graph_add` 对超长 lines 返回 warning（可关联 C7）。
+- **设计方向（候选）**：渲染最多展示 N 行（当前正文 12 行、标题 4 行），多余显示 `… +K lines`；完整内容在快照/详情中；`graph_add` 对超长 lines 返回 warning（可关联 C7）。
 - **待确认**：N 的取值与是否可配置。
 
 #### N5. 边路由与标签
@@ -1355,12 +1355,12 @@ patterns:
 
 ### F.2 目标 Agent 形态
 
-参考 Strix 的核心与前端形态，自研一个渗透 Agent；**默认单 Agent，多 Agent 按需显式开启**（避免简单任务被多 agent 的 token 开销拖累）。
+参考 Strix 的核心与前端形态，自研一个渗透 Agent；**按任务性质编排：root 可直接执行，也可派生 specialist subagents**。用户指令优先。
 
 | 能力          | 设计                                                                                                                               |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| 运行模式      | **默认单 Agent**；复杂任务在**任务配置**中显式切换为**主从多 Agent**（root orchestrator + specialist subagents）；不做默认多 agent |
-| 任务模型      | 每个任务一个画布；单 Agent 按用户任务切换；多 Agent 每个子 agent 一个任务画布，root 使用协调画布                                   |
+| 运行模式      | **按任务性质决定**：简单/强依赖任务由 root 直接执行；可独立或需专业技能的阶段派生 subagent；用户指令优先 |
+| 任务模型      | 每个任务一个画布；root 使用协调画布；每个 subagent 使用独立 chain 画布                           |
 | 实时记录      | **软提醒**：运行时只在“值得记录”的检查点提示 Agent 判断是否绘制，不自动为每次工具调用建节点；Agent 决定“是否记录”与“记录什么”      |
 | 阶段总结      | 任务结果明确时提示生成 `???` 总结；在切换阶段、spawn 子 agent、结束任务前做**软检查**，不阻塞                                   |
 | 跨 Agent 信息 | 子任务交接时提示创建 `communication` 节点 + `refs`，并注入接收方上下文；不合并画布                                                 |
@@ -1411,7 +1411,7 @@ patterns:
 
 ```text
 attackgraph                  # CLI 启动/维护常驻服务：任务管理 + Agent 运行时 + 图/布局 + UI 推送
-attackgraph task create      # CLI 交互式确认初始任务配置（目标、范围、单/多 Agent、模型…）
+attackgraph task create      # CLI 交互式确认初始任务配置（目标、范围、模型…）
   → 服务创建 Task，启动 Agent
   → UI 任务控制台接管：查看、暂停、恢复、取消、打开画布、查看产出物
 ```
@@ -1544,7 +1544,7 @@ Strix 值得参考的部分：
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
 | **Fork Strix** 后改造 | 最快；沙箱、多 agent、TUI 现成                                                                                                                                   | 与上游分叉；需理解其大代码库；许可与升级管理 |
 | **全新自研**          | 完全控制；图原生循环更干净                                                                                                                                       | 需重做沙箱、编排、上下文、TUI，周期长        |
-| **混合（建议）**      | 以 Strix 为参考/可选运行底座，先做“图原生 Agent 模块”（图状态 + 记录提示 + 总结提示 + 上下文注入 + 前端），再决定自研或替换底座；默认单 Agent，多 Agent 显式开启 | 需要清晰边界，避免与 Strix 内部耦合过深      |
+| **混合（建议）**      | 以 Strix 为参考/可选运行底座，先做“图原生 Agent 模块”（图状态 + 记录提示 + 总结提示 + 上下文注入 + 前端），再决定自研或替换底座；按任务性质编排 | 需要清晰边界，避免与 Strix 内部耦合过深      |
 
 建议的模块边界：`attackgraph-core`（事件/投影/规则/布局/导出）保持独立库；`attackgraph-agent`（图原生运行时）依赖 core；`attackgraph-ui`（前端）只依赖投影/布局 JSON；如果基于 Strix，Strix 只提供沙箱/agent loop/编排，不拥有图状态。
 
@@ -1720,7 +1720,7 @@ attackgraph/
   packages/
     core/       # 事件日志、投影、节点/状态本体、refs、规则、summary
     layout/     # elkjs 封装：固定版本、interactive hints、layout.json
-    agent/      # Agent 运行时：单/多 Agent、工具、系统提示词、记录检查点
+    agent/      # Agent 运行时：多 Agent 编排、工具、系统提示词、记录检查点
     sandbox/    # Docker/进程隔离、shell、浏览器等动作工具
     reports/    # 任务总结、漏洞报告、CSV/JSON 索引、SARIF（参考 Strix 结构）
     server/     # 本地 HTTP + SSE + 任务管理 + 全局漏洞索引（只服务 Web 客户端/CLI，不是 MCP）
@@ -1789,9 +1789,9 @@ Agent 运行时候选：
 2. **TypeScript core**：参考 Python 版行为与设计稿，实现 `@attackgraph/core`（事件/投影/本体/refs/规则/summary），TS 自建黄金测试；不保留 Python 运行时；
 3. **布局包**：`@attackgraph/layout` 封装固定版本 elkjs（Node worker）、旧坐标 hints、`layout.json` 缓存；
 4. **后端与任务骨架**：`attackgraph` 启动本地后端、Task registry、CLI `task create`（交互式 + 初始配置文件）、Web 客户端接口；
-5. **单 Agent 运行时**：`@openai/agents`（TS）参考 Strix 实现；默认单 Agent；软记录检查点；系统提示词内置绘图纪律；任务总结软提示；
+5. **Agent 运行时**：`@openai/agents`（TS）参考 Strix 实现；按任务性质选择 root 直接执行或派生 subagents；软记录检查点；系统提示词内置绘图纪律；任务总结软提示；
 6. **自研沙箱**：Docker（dockerode）+ shell/浏览器工具；与 Agent 运行时解耦；
-7. **多 Agent（可选）**：CLI 任务配置中显式开启；root/worker 任务画布；communication refs；汇总结算；
+7. **多 Agent 编排**：root 按任务性质规划/分派/汇总；subagent 使用独立 chain；communication refs；汇总结算；
 8. **产出物**：任务总结、漏洞报告、CSV/JSON 索引、coverage（可选）、SARIF（可选）；参考 Strix 结构与字段，独立实现；
 9. **前端**：任务控制台 + React + React Flow（只读交互：查看/转移/节点内容复制）+ 画布总览 + 缩放/筛选；
 10. **服务重启语义**：运行中任务标记 `paused`（`pause_reason=restart`）；已完成任务只读保留；UI 展示暂停原因；
@@ -1809,7 +1809,7 @@ Agent 运行时候选：
 - 运行形态：**CLI 启动/维护常驻服务；任务管理全部由 UI 接管**；CLI 只在任务启动时用交互式流程确定初始配置；
 - 配置文件：**YAML**，放在**工作目录**；优先级 **CLI 交互值 > 任务 YAML > 默认值**；
 - UI 任务管理：支持从已有配置/已有任务配置新建；支持删除任务，删除时同时移除 run 目录与全局漏洞索引条目；
-- 运行模式：**默认单 Agent；多 Agent 在任务配置中显式开启**；
+- 运行模式：**按任务性质决定；用户指令优先**；root 可直接执行，也可派生 subagent；
 - 任务状态：**`pending / running / paused / completed / cancelled`**；删除 `interrupted` 与 `failed`：
   - 重启中断 → `paused` + `pause_reason=restart`；
   - 失败 → `completed` + `outcome=error`（带错误摘要）；

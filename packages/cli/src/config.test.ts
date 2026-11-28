@@ -8,6 +8,7 @@ import {
   loadGlobalConfig,
   loadTaskConfigFile,
   mergeTaskSpec,
+  resetGlobalApiKey,
   resolveConfigPath,
   writeGlobalConfig,
 } from "./config.js";
@@ -109,6 +110,28 @@ describe("global config", () => {
     if (process.platform !== "win32") {
       expect((await stat(path)).mode & 0o777).toBe(0o600);
     }
+  });
+
+  it("resets only the model API key and preserves other settings", async () => {
+    const path = join(dir, "config.yaml");
+    await writeGlobalConfig(path, {
+      model: {
+        provider: "deepseek",
+        api_key: "sk-secret",
+        base_url: "https://api.deepseek.com/v1",
+      },
+      sandbox: { image: "example/toolset:latest" },
+    });
+
+    await expect(resetGlobalApiKey(path)).resolves.toBe(true);
+    await expect(loadGlobalConfig(path)).resolves.toEqual({
+      model: {
+        provider: "deepseek",
+        base_url: "https://api.deepseek.com/v1",
+      },
+      sandbox: { image: "example/toolset:latest" },
+    });
+    await expect(resetGlobalApiKey(path)).resolves.toBe(false);
   });
 
   it("requires base_url for openai-compatible", async () => {

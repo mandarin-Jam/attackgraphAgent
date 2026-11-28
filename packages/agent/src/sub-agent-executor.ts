@@ -2,6 +2,7 @@ import type { ReportStore } from "@attackgraph/reports";
 import type { FunctionTool, ModelProvider } from "@openai/agents";
 import {
   type AgentControl,
+  type AgentLoopResult,
   createTaskAgent,
   SdkAgentRunner,
   SingleAgentLoop,
@@ -12,7 +13,7 @@ import {
   createCommunicationTool,
   createMessageDeliveryFilter,
 } from "./communication.js";
-import type { GraphToolStore } from "./graph-tools.js";
+import { GraphToolService, type GraphToolStore } from "./graph-tools.js";
 import type { SubAgentExecutionContext, SubAgentExecutor, SubAgentOutcome } from "./multi-agent.js";
 import type { ToolCatalogEntry } from "./prompts.js";
 
@@ -38,6 +39,52 @@ export interface LoopSubAgentExecutorOptions {
   /** Per-task communication bus; when set, subagents get `communicate`. */
   bus?: AgentMessageBus;
   presence?: AgentPresence;
+}
+
+function receiptStatus(status: string): "success" | "partial" | "fail" | "abandoned" {
+  switch (status) {
+    case "completed":
+      return "success";
+    case "paused":
+      return "partial";
+    case "cancelled":
+      return "abandoned";
+    default:
+      return "fail";
+  }
+}
+
+function clip(value: string, max = 1900): string {
+  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+}
+
+/**
+ * The prompt asks subagents to write a receipt, but a model can forget. Add a
+ * deterministic fallback so every subagent chain remains navigable from its
+ * parent chain.
+ */
+async function ensureParentReceipt(
+  store: GraphToolStore,
+  context: SubAgentExecutionContext,
+  result: AgentLoopResult,
+): Promise<void> {
+  const parent = context.parent.chain;
+  const existing = store
+    .projection()
+    .nodes.some((node) => node.type === "communication" && node.refs.includes(parent));
+  if (existing) return;
+
+  await new GraphToolService(store).link({
+    title: `回执：${parent}（${result.status}）`,
+    lines: [
+      `任务：${clip(context.task)}`,
+      `结果：${clip(result.output ?? result.error?.message ?? result.status)}`,
+      `来源 chain：${context.chain}`,
+    ],
+    status: receiptStatus(result.status),
+    refs: [parent],
+    client_event_id: `receipt:${context.id}:${parent}`,
+  });
 }
 
 /**
@@ -115,6 +162,7 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
       });
 
       const result = await loop.start();
+      await ensureParentReceipt(store, context, result).catch(() => undefined);
       return {
         status: result.status,
         ...(result.output === undefined ? {} : { output: result.output }),

@@ -81,18 +81,18 @@ describe("layoutNodeText", () => {
   });
 
   it("wraps the title and counts wrapped body lines", () => {
-    const layout = layoutNodeText(node({ title: "x".repeat(60), lines: ["y".repeat(60), "z"] }));
+    const layout = layoutNodeText(node({ title: "x".repeat(120), lines: ["y".repeat(120), "z"] }));
     expect(layout.titleLines.length).toBeGreaterThan(1);
     expect(layout.bodyLines.length).toBeGreaterThanOrEqual(3);
   });
 
   it("caps visible body lines and reports the hidden count", () => {
-    const lines = Array.from({ length: 10 }, (_value, index) => `line ${index}`);
+    const lines = Array.from({ length: 16 }, (_value, index) => `line ${index}`);
     const layout = layoutNodeText(node({ lines }));
 
-    expect(layout.bodyLines).toHaveLength(6);
+    expect(layout.bodyLines).toHaveLength(12);
     expect(layout.hiddenBodyLines).toBe(4);
-    expect(layout.height).toBe(HEADER_HEIGHT + 24 + 20 + (6 + 1) * BODY_LINE_HEIGHT);
+    expect(layout.height).toBe(HEADER_HEIGHT + 24 + 20 + (12 + 1) * BODY_LINE_HEIGHT);
   });
 
   it("renders ref chips only for communication nodes", () => {

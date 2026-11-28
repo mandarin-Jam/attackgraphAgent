@@ -150,6 +150,68 @@ describe("MultiAgentCoordinator", () => {
     expect(coordinator.activeCount()).toBe(0);
   });
 
+  it("clips oversized task and result lines before linking", async () => {
+    const { store, coordinator } = setup(async () => ({
+      status: "completed",
+      output: "y".repeat(8000),
+    }));
+
+    await coordinator.create({ name: "recon", task: "x".repeat(8000) });
+
+    const node = store.projection().nodes[0];
+    expect(node?.lines).toHaveLength(3);
+    for (const line of node?.lines ?? []) {
+      expect(line.length).toBeLessThanOrEqual(2000);
+    }
+  });
+
+  it("re-reads a dynamic signal so pause/resume does not block new subagents", async () => {
+    const store = new MemoryStore();
+    let controller = new AbortController();
+    const coordinator = new MultiAgentCoordinator({
+      parentStore: store,
+      executor: new FakeExecutor(async () => ({ status: "completed" })),
+      signal: () => controller.signal,
+    });
+
+    controller.abort("pause");
+    await expect(coordinator.create({ name: "first", task: "1" })).rejects.toMatchObject({
+      code: "AGENT_ERROR",
+    });
+
+    controller = new AbortController();
+    await expect(coordinator.create({ name: "second", task: "2" })).resolves.toMatchObject({
+      status: "completed",
+    });
+  });
+
+  it("serializes concurrent result links", async () => {
+    const base = new MemoryStore();
+    const store: GraphToolStore = {
+      chain: base.chain,
+      agent: base.agent,
+      projection: () => base.projection(),
+      append: async (inputs) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return base.append(inputs);
+      },
+    };
+    const executor = new FakeExecutor(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { status: "completed" };
+    });
+    const coordinator = new MultiAgentCoordinator({ parentStore: store, executor });
+
+    await Promise.all([
+      coordinator.create({ name: "a", task: "1" }),
+      coordinator.create({ name: "b", task: "2" }),
+      coordinator.create({ name: "c", task: "3" }),
+    ]);
+
+    expect(base.projection().nodes).toHaveLength(3);
+    expect(new Set(base.projection().nodes.map((node) => node.id)).size).toBe(3);
+  });
+
   it("records a failed subagent and rethrows the error", async () => {
     const { store, coordinator } = setup(async () => {
       throw new Error("模型不可用");
@@ -182,7 +244,7 @@ describe("MultiAgentCoordinator", () => {
     await expect(coordinator.create({ name: "x", task: " " })).rejects.toThrow(/任务/);
   });
 
-  it("requires a known skill when a catalog is configured", async () => {
+  it("treats skill as optional and validates an explicit skill", async () => {
     const store = new MemoryStore();
     const executor = new FakeExecutor(async (context) => ({
       status: "completed",
@@ -201,10 +263,9 @@ describe("MultiAgentCoordinator", () => {
     };
     const coordinator = new MultiAgentCoordinator({ parentStore: store, executor, skills });
 
-    await expect(coordinator.create({ name: "recon", task: "扫描" })).rejects.toMatchObject({
-      code: "VALIDATION_ERROR",
-      message: expect.stringContaining("skill"),
-    });
+    const generic = await coordinator.create({ name: "generic", task: "扫描" });
+    expect(generic.status).toBe("completed");
+    expect(executor.contexts[0]?.skill).toBeUndefined();
 
     const record = await coordinator.create({
       name: "recon",
@@ -212,10 +273,14 @@ describe("MultiAgentCoordinator", () => {
       skill: "web-recon",
     });
     expect(record.status).toBe("completed");
-    expect(executor.contexts[0]?.skill).toMatchObject({
+    expect(executor.contexts[1]?.skill).toMatchObject({
       name: "web-recon",
       body: "先看首页",
     });
+
+    await expect(
+      coordinator.create({ name: "unknown", task: "扫描", skill: "missing" }),
+    ).rejects.toThrow("unknown missing");
   });
 
   it("exposes a create_agent tool", () => {

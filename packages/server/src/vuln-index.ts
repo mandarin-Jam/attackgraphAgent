@@ -23,11 +23,11 @@ import { AttackgraphError, type TaskRecord } from "@attackgraph/shared";
 export const DEFAULT_VULN_DB_FILENAME = "attackgraph.db";
 
 /** Fixed per-user data location; independent of the launch directory. */
-export function defaultVulnDbPath(
+export function defaultDataDir(
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
 ): string {
-  const override = env.ATTACKGRAPH_DB_PATH;
+  const override = env.ATTACKGRAPH_DATA_DIR;
   if (override !== undefined && override.trim().length > 0) return resolve(override);
   const dataHome = env.XDG_DATA_HOME;
   const localAppData = env.LOCALAPPDATA;
@@ -37,7 +37,16 @@ export function defaultVulnDbPath(
       : process.platform === "win32" && localAppData !== undefined && localAppData.trim().length > 0
         ? localAppData
         : join(home, ".local", "share");
-  return join(base, "attackgraph", DEFAULT_VULN_DB_FILENAME);
+  return join(base, "attackgraph");
+}
+
+export function defaultVulnDbPath(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+): string {
+  const override = env.ATTACKGRAPH_DB_PATH;
+  if (override !== undefined && override.trim().length > 0) return resolve(override);
+  return join(defaultDataDir(env, home), DEFAULT_VULN_DB_FILENAME);
 }
 
 export interface VulnIndexOptions {

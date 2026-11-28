@@ -36,10 +36,21 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("不虚构");
   });
 
-  it("always frames the root as the multi-agent coordinator", () => {
+  it("lets the root choose orchestration by task nature and user instruction", () => {
     const prompt = buildSystemPrompt(base);
-    expect(prompt).toContain("多 Agent 编排");
+    expect(prompt).toContain("多 Agent 编排（按任务性质决定）");
+    expect(prompt).toContain("优先服从用户指令");
+    expect(prompt).toContain("不要把“多 Agent”本身当作目标");
+    expect(prompt).not.toContain("本任务默认是多 Agent");
     expect(prompt).toContain("communication + refs");
+  });
+
+  it("requires running-first progress updates", () => {
+    const prompt = buildSystemPrompt(base);
+    expect(prompt).toContain("进度可见性");
+    expect(prompt).toContain("running 先行");
+    expect(prompt).toContain("连续两次工具调用没有更新图");
+    expect(prompt).toContain("不要预判结果");
   });
 
   it("lists the concrete node types and makes user-proxy instructions top priority", () => {
@@ -82,8 +93,14 @@ describe("buildSystemPrompt", () => {
     });
     expect(prompt).toContain("可用技能");
     expect(prompt).toContain("`web-recon`");
-    expect(prompt).toContain("必须指定 skill");
+    expect(prompt).toContain("skill 参数可选");
     expect(prompt).not.toContain("## 技能：web-recon");
+  });
+
+  it("keeps generic subagents available when no skills are installed", () => {
+    const prompt = buildSystemPrompt({ ...base, skillCatalog: [] });
+    expect(prompt).toContain("仍可创建不指定 skill 的通用 subagent");
+    expect(prompt).not.toContain("不要调用 create_agent");
   });
 
   it("injects the skill body only for subagents", () => {
@@ -106,7 +123,8 @@ describe("buildSystemPrompt", () => {
     expect(subagent).toContain("先读取首页。");
     expect(subagent).toContain("推荐工具（语义建议，不限制其他可用工具）：run_command");
     expect(subagent).toContain("没有 create_agent");
-    expect(subagent).not.toContain("可用技能（只能通过 create_agent 装配）");
+    expect(subagent).not.toContain("create_agent：派生");
+    expect(subagent).not.toContain("可用技能（create_agent 可选装配）");
   });
 
   it("renders the image tool catalog as run_command guidance", () => {
@@ -164,6 +182,8 @@ describe("buildTaskStartPrompt", () => {
   it("includes the web CTF workflow and anti-fabrication rule", () => {
     const prompt = buildTaskStartPrompt(taskPrompt);
     expect(prompt).toContain("Web CTF 工作流");
+    expect(prompt).toContain("编排：先判断任务性质与用户指令");
+    expect(prompt).toContain("简单或强依赖的任务可由 root 直接执行");
     expect(prompt).toContain("graph_status");
     expect(prompt).toContain("不得猜测或伪造结果");
     expect(prompt).toContain("graph_summary");
@@ -186,6 +206,7 @@ describe("buildTaskStartPrompt", () => {
     expect(prompt).toContain("事件与报告也会保留");
     expect(prompt).toContain("/workspace 中的文件会保留");
     expect(prompt).toContain("graph_status");
+    expect(prompt).toContain("按任务性质和用户指令决定");
     expect(prompt).toContain("不要重复已记录的步骤");
   });
 });

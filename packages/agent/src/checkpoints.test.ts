@@ -75,6 +75,7 @@ describe("buildCheckpoint", () => {
     expect(text).toContain("软提醒");
     expect(text).toContain("是否改变了攻击状态");
     expect(text).toContain("graph_update");
+    expect(text).toContain("当前没有 running 节点");
   });
 
   it("lists unresolved checks before finishing", () => {

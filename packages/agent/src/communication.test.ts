@@ -163,6 +163,46 @@ describe("communicate", () => {
     expect(await bus.pendingFor({ id: "root", chain: "root" })).toEqual([]);
   });
 
+  it("clips long message lines to the graph line limit", async () => {
+    const bus = new AgentMessageBus();
+    const presence = new AgentPresence();
+    const rootStore = new MemoryStore("root");
+    const subStore = new MemoryStore("root.recon", "recon");
+    presence.register(root);
+    presence.register(sub);
+
+    const tool = createCommunicationTool({
+      bus,
+      sender: root,
+      store: rootStore,
+      presence,
+      idFactory: () => "m-long",
+    }) as unknown as InvokableTool;
+    await tool.invoke(
+      {},
+      JSON.stringify({ target: "recon", intent: "inform", message: "x".repeat(8000) }),
+    );
+
+    for (const line of rootStore.projection().nodes[0]?.lines ?? []) {
+      expect(line.length).toBeLessThanOrEqual(2000);
+    }
+
+    const filter = createMessageDeliveryFilter({
+      bus,
+      agentId: "recon",
+      chain: "root.recon",
+      store: subStore,
+    });
+    await filter({
+      modelData: { input: [], instructions: "BASE" },
+      agent: {} as never,
+      context: undefined,
+    });
+    for (const line of subStore.projection().nodes[0]?.lines ?? []) {
+      expect(line.length).toBeLessThanOrEqual(2000);
+    }
+  });
+
   it("lets the user proxy send without drawing and creates one receipt-free node", async () => {
     const bus = new AgentMessageBus();
     const rootStore = new MemoryStore("root");

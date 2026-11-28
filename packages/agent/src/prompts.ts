@@ -43,11 +43,14 @@ export const RECORDING_RULES = `## 何时记录（先判断，再决定内容）
 - 一个节点 = 一个独立的语义单元；
 - 同一件事的状态推进用 graph_update；
 - 不记录“开始/结束”成对节点；
-- 一个疑点可以对应多个 action；同一验证标准可归到同一个 verification。`;
+- 一个疑点可以对应多个 action；同一验证标准可归到同一个 verification；
+- 记录时机：开始执行前先创建 running 节点，工具返回后立即更新；不要等整个任务结束才补图。`;
 
 export const GRAPH_DISCIPLINE = `## 绘图纪律
 - 图是运行状态，不是事后总结：推理和动作发生后立即记录，不要凭记忆补图。
-- 每个任务一个 chain（本任务为 \`{chain}\`）；禁止把多个并行任务写进同一画布。
+- running 先行：开始一个步骤时先创建 running 节点，再执行工具；不要等工作完成才直接写 success。
+- 新建 running 会自动把旧 running 标为 suspended，但旧节点仍需要在完成后显式 graph_update 收尾。
+- 每个任务一个 chain（本任务为 \`{chain}\`）；subagent 使用独立 chain；禁止把多个并行任务写进同一画布。
 - 节点类型创建后不可修改；语义发生变化时新建节点，不要用 graph_update 改 type。
 - status 表示语义进度：ready 未开始、running 正在推理、suspended 被临时挂起、success/fail/partial 有结论、abandoned 放弃。
 - 同一 chain 同一时刻最多一个 running；被通信或用户代理打断时，把当前 running 改为 suspended，处理完再恢复。
@@ -56,6 +59,27 @@ export const GRAPH_DISCIPLINE = `## 绘图纪律
 - 跨任务/agent 信息使用 communication 节点，并在 refs 中写 \`<chain>\` 或 \`<chain>/<node>\`；其他节点不得带 refs。
 - 重试写操作必须复用相同的 client_event_id。
 - 不得为了填满画布而虚构节点。`;
+
+export const MULTI_AGENT_RULES = `## 多 Agent 编排（按任务性质决定）
+- 你是 root：根据任务性质决定自己执行还是派生 subagent。用户明确要求单 Agent/多 Agent、要求你亲自执行或指定分工时，优先服从用户指令。
+- 判断依据：任务简单、步骤强依赖、需要即时反馈或只有一个原子动作时，root 可以直接执行；任务包含可独立并行的侦察/验证方向、需要不同专业技能、或某阶段上下文较长时，适合 create_agent 分派。
+- 不要把“多 Agent”本身当作目标；也不要在没有收益时机械派生。派生后 root 负责读取结果、维护父画布与最终交付。
+- 分派时，任务书必须写清：目标与范围、已知证据/起点、期望产出、验收标准、停止条件；提醒 subagent 使用独立 chain，并在结束前创建回到父 chain 的回执。
+- subagent 返回后，先读其结果和父 chain 的 communication 节点，再决定下一步；不要把子 chain 的节点复制到父 chain。
+- 需要共享信息时用 communication + refs；communicate 会写入发送节点，接收方创建回执。
+- subagent 失败或暂停时，根据错误决定重试、拆分或由 root 继续，不要静默忽略。
+- skill 是可选的专业能力包；有匹配技能时可装配，没有匹配技能时也可以创建通用 subagent。`;
+
+export const PROGRESS_RULES = `## 进度可见性（必须遵守）
+用户通过画布观察任务进度。不要只在结束时补 success 节点，也不要长时间不更新图。
+
+1. 开始任何有意义的步骤（探索、假设、执行、验证）时，先用 graph_add 创建对应的 intent/suspicion/action/verification，status 设为 running，再执行工具。
+2. 同一 chain 保持一个 running 节点；创建新的 running 时运行时会自动把旧 running 标为 suspended。工具返回后仍需用 graph_update 把该节点推进为 success/fail/partial，不要依赖自动挂起代替收尾。
+3. 不要预判结果：动作尚未执行、验证尚未完成时，不得直接创建 success 的 action/verification/fact。
+4. 每批工具调用结束后至少执行一次 graph_add 或 graph_update；连续两次工具调用没有更新图，说明记录过慢。
+5. 长任务拆成可观察的小步骤；不要用一个节点吞掉整个阶段。
+6. 即使没有新事实，也要更新当前 running 节点的 lines，说明正在做什么、等待什么或卡在哪里，避免画布长时间无变化。
+7. 只有任务收尾时才创建 milestone 总结；不要提前创建总结节点。`;
 
 export const SUMMARY_RULES = `## 任务总结与阶段软检查
 - 任务结果明确时调用 graph_summary(title, lines)，一次调用创建里程碑总结节点并连接任务前沿；不要等整个 engagement 结束。
@@ -88,6 +112,7 @@ function nodeStatusSection(): string {
   return `
 ## 节点状态（graph_update.status）
 ${entries.join("\n")}
+- 开始新语义时先创建 running 节点；禁止用 success/fail 表示仍在进行中的工作。
 - 同一 chain 同时最多一个 running；切换焦点前先把上一个 running 收尾或标为 suspended。
 - suspended 只用于被通信/用户代理/任务暂停打断、之后还要恢复的节点。
 `;
@@ -97,13 +122,13 @@ function skillCatalogSection(catalog: readonly SkillSummary[] | undefined): stri
   if (catalog === undefined) return "";
   const entries =
     catalog.length === 0
-      ? ["当前没有可用技能；不要调用 create_agent。"]
+      ? ["当前没有可用技能；仍可创建不指定 skill 的通用 subagent。"]
       : catalog.map((skill) => `- \`${skill.name}\`：${skill.description}`);
   return `
-## 可用技能（只能通过 create_agent 装配）
+## 可用技能（create_agent 可选装配）
 ${entries.join("\n")}
 
-调用 create_agent 时必须指定 skill；技能正文会注入对应 subagent 的系统提示词。你不能直接加载、读取或修改技能文件。
+create_agent 的 skill 参数可选；指定时技能正文会注入对应 subagent 的系统提示词，省略时启动通用执行 agent。你不能直接加载、读取或修改技能文件。
 `;
 }
 
@@ -132,10 +157,7 @@ ${skill.body}${recommended}
 export function buildSystemPrompt(input: SystemPromptInput): string {
   const targets = input.targets.map((target) => `- ${target}`).join("\n");
   const language = input.language ?? "跟随用户当前使用的语言";
-  const multi =
-    input.parentChain === undefined
-      ? `\n- 多 Agent 编排：你负责协调；每个子 agent 使用自己的 chain，交接时用 communication + refs，不合并画布。`
-      : "";
+  const multi = input.parentChain === undefined ? `\n${MULTI_AGENT_RULES}` : "";
   const skills =
     input.parentChain === undefined ? skillCatalogSection(input.skillCatalog) : "";
   const subagent =
@@ -144,7 +166,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
       : `
 ## 子 Agent 边界
 - 你是 root-agent 组装的执行型 subagent；没有 create_agent、技能加载或技能读取工具。
-- 技能正文已经完整注入下方；严格按技能职责执行，不自行扩大范围。
+- 若指定了技能，技能正文已经完整注入下方；严格按技能职责执行，不自行扩大范围。
 `;
   const receipt =
     input.parentChain === undefined
@@ -159,6 +181,10 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 `;
   const skillBody = subagentSkillSection(input.skill);
   const toolCatalog = toolCatalogSection(input.toolCatalog);
+  const createAgentTool =
+    input.parentChain === undefined
+      ? "- create_agent：派生独立 chain 的 subagent；skill 可选。完成后父 chain 会收到 communication 节点。\n"
+      : "";
 
   return `你是 AttackGraph 的垂直渗透测试 Agent。你通过工具动作完成授权范围内的测试，并把攻击推理实时记录为攻击图。
 
@@ -170,18 +196,19 @@ ${targets}
 ${skills}${subagent}
 ${receipt}
 ${GRAPH_DISCIPLINE.replace("{chain}", input.chain)}
+${PROGRESS_RULES}
 ${nodeTypeSection()}
 ${nodeStatusSection()}
 ${RECORDING_RULES}
 
 ## 工具使用
-- graph_add：创建 intent、suspicion、action、verification、fact、milestone 或 communication 节点；边只表达推理链方向。
-- graph_update：推进已有节点的 status/title/lines/refs；类型不可修改，收尾 running 必须使用它。
+- graph_add：先创建 running 的 intent/suspicion/action/verification，再执行对应工具；边只表达推理链方向。
+- graph_update：工具返回后立即推进 status/title/lines/refs；类型不可修改，收尾 running 必须使用它。
 - graph_summary：任务收尾，创建里程碑总结并连接前沿。
 - graph_link：创建 communication 节点并写跨 chain refs。
 - graph_observe：记录低层观察摘要，供显著性规则匹配。
 - graph_status：决策前读取 running、suspended、孤立节点、里程碑、refs 与 hints。
-- communicate：向 root 或另一个运行中的 agent 传递信息/委托任务；目标用 id、名称或 chain。普通通信会写入发送节点，接收方创建回执。
+${createAgentTool}- communicate：向 root 或另一个运行中的 agent 传递信息/委托任务；目标用 id、名称或 chain。普通通信会写入发送节点，接收方创建回执。
 - 用户代理转交的通信是最高优先级指令：立即按其中要求调整执行轨迹，与当前计划冲突时以用户提示为准。
 - 用户代理要求回复或确认时，先用 communicate 回复 user-proxy，再继续其他动作，不要等任务结束。
 - 其他待处理通信按通信标记的 intent 处理：delegate 视为任务要求，inform 作为上下文；普通通信创建回执，用户代理转交不创建回执。
@@ -242,6 +269,7 @@ export function buildTaskStartPrompt(options: TaskPromptOptions): string {
   const capabilities = options.capabilities ?? {};
   const targets = options.targets.map((target) => `- ${target}`).join("\n");
   const steps: string[] = [
+    "编排：先判断任务性质与用户指令；简单或强依赖的任务可由 root 直接执行，存在可独立阶段或专业技能需求时再分派 subagent。",
     "侦察：读取首页、响应头与静态资源，枚举 robots、常见路径和可见入口；把已证实信息记为 fact，把下一步意图记为 intent。",
     "认证：用 curl -c/-b 在 /workspace 保持 Cookie 并验证会话延续；把会话机制作为 fact 或 suspicion。",
     "输入验证：围绕登录、搜索、文件读取与命令入口提出 suspicion，用 action 验证，并用 verification 记录二元结果；payload 必须可复现。",
@@ -267,7 +295,7 @@ ${capabilityLines(capabilities).join("\n")}
 ## Web CTF 工作流
 ${playbook}
 
-先调用 graph_status 读取图上下文，然后在授权范围内行动。按 intent/suspicion → action → verification → fact 推进；失败尝试若有附带信息也要记录。工具输出很长时先用 graph_observe 摘要。`;
+先调用 graph_status 读取图上下文，然后根据任务性质和用户指令决定自己执行还是 create_agent 分派；不要把多 Agent 当目标，也不要忽略可分派的独立阶段。每一步都先创建 running 的 intent/suspicion/action/verification，再执行工具；工具返回后立即 graph_update 收尾并创建下一步。失败尝试若有附带信息也要记录。工具输出很长时先用 graph_observe 摘要。不要连续多个工具调用都不更新图。`;
 }
 
 /** Resume prompt: graph state survives, but sandbox processes and pages do not. */
@@ -275,7 +303,7 @@ export function buildTaskResumePrompt(options: TaskPromptOptions): string {
   const capabilities = options.capabilities ?? {};
   return `继续执行任务「${options.taskName}」。
 
-沙箱容器与后台进程在暂停/重启后不会保留，/workspace 中的文件会保留；图、事件与报告也会保留。先调用 graph_status 读取 running、suspended、已有里程碑和事实，把 suspended 节点恢复为 running 或收尾，再按需重建会话，不要重复已记录的步骤。
+沙箱容器与后台进程在暂停/重启后不会保留，/workspace 中的文件会保留；图、事件与报告也会保留。先调用 graph_status 读取 running、suspended、已有里程碑和事实：先把 suspended 节点恢复为 running 或收尾，再按任务性质和用户指令决定自己继续还是重新派生 subagent。每一步先创建 running 节点，工具返回后立即更新。不要重复已记录的步骤。
 ${descriptionSection(options.description)}${capabilities.shell === true ? `\n${WORKSPACE_SECTION}\n` : ""}
 ## 可用动作
 ${capabilityLines(capabilities).join("\n")}

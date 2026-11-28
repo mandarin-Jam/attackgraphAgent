@@ -9,7 +9,7 @@ export const CHAR_WIDTH_NARROW = 8;
 export const CHAR_WIDTH_WIDE = 16;
 
 export const NODE_MIN_WIDTH = 220;
-export const NODE_MAX_WIDTH = 480;
+export const NODE_MAX_WIDTH = 560;
 export const NODE_PADDING_X = 16;
 export const HEADER_HEIGHT = 34;
 export const TITLE_LINE_HEIGHT = 20;
@@ -17,9 +17,9 @@ export const BODY_LINE_HEIGHT = 18;
 export const BODY_PADDING_Y = 12;
 export const REF_CHIP_HEIGHT = 22;
 
-/** DESIGN §10.2 suggests showing 4–6 lines; v1 uses 6. */
-export const MAX_VISIBLE_BODY_LINES = 6;
-export const MAX_TITLE_LINES = 3;
+/** Keep summaries readable without letting a single card dominate the canvas. */
+export const MAX_VISIBLE_BODY_LINES = 12;
+export const MAX_TITLE_LINES = 4;
 
 function isWideCodePoint(codePoint: number): boolean {
   return (

@@ -33,7 +33,7 @@
     layout/                    # elkjs 封装、布局缓存、布局类型
     reports/                   # 任务总结、漏洞报告、CSV/JSON/SARIF、coverage
     sandbox/                   # Docker、shell、浏览器、范围校验
-    agent/                     # @openai/agents 运行时、单/多 Agent、工具、提示词
+    agent/                     # @openai/agents 运行时、多 Agent 编排、工具、提示词
     server/                    # 任务管理、HTTP/SSE、本地后端、漏洞索引
     ui/                        # React + React Flow + 任务控制台
     cli/                       # CLI（默认启动）/ task create
@@ -379,7 +379,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | ELK 增量布局不稳定/节点跳动    | 旧坐标 hints；结构指纹；动画；全量重排仅显式               |
 | 全栈重写周期长                 | 按 M0–M9 分里程碑，每步可验收；Python 仅作行为参考         |
 | Docker 逃逸/范围外访问         | 独立镜像与任务网络；容器是唯一隔离边界（无运行期范围强制） |
-| 多 Agent token 成本            | 默认单 Agent；显式开启；按用量统计观察                     |
+| 多 Agent token 成本            | 按任务性质编排；通过任务拆分与用量统计观察                 |
 | 实时更新抖动                   | 秒级批量、防抖、缓存、transition                           |
 | 报告字段多、质量不稳定         | 全字段 schema + 必填校验 + 模板/提示词；黄金报告样例       |
 | 版权                           | 项目级 `THIRD_PARTY_NOTICES.md`；独立实现；复用即保留许可  |

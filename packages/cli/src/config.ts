@@ -114,6 +114,18 @@ export async function loadGlobalConfig(path: string): Promise<GlobalConfig> {
   return parsed.data;
 }
 
+/**
+ * Clear the stored model API key while preserving provider, base URL and
+ * sandbox settings. Returns false when no key was configured.
+ */
+export async function resetGlobalApiKey(path: string): Promise<boolean> {
+  const config = await loadGlobalConfig(path);
+  if (config.model?.api_key === undefined) return false;
+  const { api_key: _apiKey, ...model } = config.model;
+  await writeGlobalConfig(path, { ...config, model });
+  return true;
+}
+
 /** Persist `config.yaml`, creating the config directory when needed. */
 export async function writeGlobalConfig(path: string, config: GlobalConfig): Promise<void> {
   const parsed = GlobalConfigSchema.safeParse(config);

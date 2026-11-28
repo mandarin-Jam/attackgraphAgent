@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,11 +14,13 @@ beforeEach(async () => {
   errOut = [];
   process.env.ATTACKGRAPH_DB_PATH = join(dir, "attackgraph.db");
   process.env.ATTACKGRAPH_CONFIG_DIR = join(dir, "config");
+  process.env.ATTACKGRAPH_DATA_DIR = join(dir, "data");
 });
 
 afterEach(async () => {
   delete process.env.ATTACKGRAPH_DB_PATH;
   delete process.env.ATTACKGRAPH_CONFIG_DIR;
+  delete process.env.ATTACKGRAPH_DATA_DIR;
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -69,6 +71,90 @@ describe("runCli", () => {
     expect(out.some((line) => line.includes("AttackGraph 已就绪"))).toBe(true);
     expect(out.some((line) => line.includes("收到 SIGTERM"))).toBe(true);
     expect(out.some((line) => line.includes("AttackGraph 已停止"))).toBe(true);
+  });
+
+  it("resets the stored model API key", async () => {
+    const configDir = join(dir, "config");
+    await mkdir(configDir, { recursive: true });
+    const configPath = join(configDir, "config.yaml");
+    await writeFile(
+      configPath,
+      [
+        "model:",
+        "  provider: deepseek",
+        "  api_key: sk-secret",
+        "  base_url: https://api.deepseek.com/v1",
+        "sandbox:",
+        "  image: example/toolset:latest",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const code = await runCli(["config", "reset-api-key"], { ...io, cwd: dir });
+    expect(code).toBe(0);
+    expect(out.join("\n")).toContain("已清除模型 API Key");
+
+    const text = await readFile(configPath, "utf8");
+    expect(text).not.toContain("sk-secret");
+    expect(text).toContain("provider: deepseek");
+    expect(text).toContain("image: example/toolset:latest");
+
+    out.length = 0;
+    expect(await runCli(["config", "reset-api-key"], { ...io, cwd: dir })).toBe(0);
+    expect(out.join("\n")).toContain("无需重置");
+  });
+
+  it("syncs tools.json from the configured image", async () => {
+    const code = await runCli(
+      ["tools", "sync", "--image", "example/toolset:1"],
+      {
+        ...io,
+        cwd: dir,
+        readImageToolCatalog: async () => JSON.stringify({
+          version: 1,
+          tools: [{ name: "nmap", description: "端口扫描" }],
+        }),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(out.join("\n")).toContain("已写入工具目录");
+    const text = await readFile(join(dir, "config", "tools.json"), "utf8");
+    expect(text).toContain('"nmap"');
+  });
+
+  it("cleans config, data, and task snapshots but keeps the Docker image", async () => {
+    const configDir = join(dir, "config");
+    const dataDir = join(dir, "data");
+    const runsDir = join(dir, "runs");
+    await mkdir(configDir, { recursive: true });
+    await mkdir(dataDir, { recursive: true });
+    await mkdir(join(runsDir, "task-1"), { recursive: true });
+    await writeFile(join(configDir, "config.yaml"), "sandbox:\n  image: example:1\n", "utf8");
+    await writeFile(join(dataDir, "unused.txt"), "x", "utf8");
+    await writeFile(join(dir, "attackgraph.db"), "", "utf8");
+    await writeFile(join(runsDir, "task-1", "run.json"), "{}", "utf8");
+
+    const dryRun = await runCli(["uninstall"], { ...io, cwd: dir });
+    expect(dryRun).toBe(2);
+    expect(out.join("\n")).toContain("Docker 镜像不会删除");
+    expect(out.join("\n")).toContain("attackgraph uninstall --yes");
+
+    out.length = 0;
+    const code = await runCli(["uninstall", "--yes"], { ...io, cwd: dir });
+    expect(code).toBe(0);
+    expect(out.join("\n")).toContain("Docker 镜像 gammer0/attackgraph-toolset:latest 未删除");
+    expect(out.join("\n")).toContain("npm uninstall -g attackgraph");
+    await expect(readFile(join(configDir, "config.yaml"), "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(readFile(join(runsDir, "task-1", "run.json"), "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(readFile(join(dir, "attackgraph.db"), "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("imports a runs directory into the global vulnerability index", async () => {

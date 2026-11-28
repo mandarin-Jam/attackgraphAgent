@@ -50,7 +50,7 @@ export interface BootstrapResult {
 }
 
 export function hasModelConfig(config: GlobalConfig): boolean {
-  return config.model !== undefined;
+  return config.model?.api_key !== undefined;
 }
 
 async function configureInteractive(
@@ -61,17 +61,21 @@ async function configureInteractive(
   imagePuller: (image: string) => Promise<void>,
 ): Promise<void> {
   io.out("首次启动：配置模型 API 与沙箱镜像（均写入 config.yaml，权限 600）。");
-  const provider = await prompter.choice("模型 provider", MODEL_PROVIDERS, "deepseek");
+  const provider = await prompter.choice(
+    "模型 provider",
+    MODEL_PROVIDERS,
+    existing.model?.provider ?? "deepseek",
+  );
   let apiKey = "";
   while (apiKey.length === 0) {
     apiKey = (await prompter.secret(`${provider} API Key（必填，输入不回显）`)).trim();
   }
 
-  const providerDefault = defaultModelBaseUrl(provider);
+  const providerDefault = existing.model?.base_url ?? defaultModelBaseUrl(provider);
   let baseUrl = "";
   if (provider === "openai-compatible") {
     while (baseUrl.length === 0) {
-      baseUrl = (await prompter.text("模型 API Base URL（必填）")).trim();
+      baseUrl = (await prompter.text("模型 API Base URL（必填）", providerDefault)).trim();
     }
   } else {
     baseUrl = (await prompter.text("模型 API Base URL（回车使用默认）", providerDefault)).trim();

@@ -61,6 +61,43 @@ describe("graph_add", () => {
     expect(second.ids).toEqual(["N1"]);
   });
 
+  it("suspends an older running node when a new running node starts", async () => {
+    const { store, service } = setup();
+    await service.add({ nodes: [{ type: "intent", status: "running", title: "先看登录" }] });
+    await service.add({ nodes: [{ type: "action", status: "running", title: "执行 curl" }] });
+
+    const nodes = store.projection().nodes;
+    expect(nodes.find((node) => node.id === "N1")?.status).toBe("suspended");
+    expect(nodes.find((node) => node.id === "N2")?.status).toBe("running");
+  });
+
+  it("suspends the current focus when another node is resumed", async () => {
+    const { store, service } = setup();
+    await service.add({
+      nodes: [
+        { type: "intent", status: "success", title: "意图" },
+        { type: "action", status: "running", title: "当前动作" },
+      ],
+    });
+    await service.update({ id: "N1", status: "running" });
+
+    const nodes = store.projection().nodes;
+    expect(nodes.find((node) => node.id === "N1")?.status).toBe("running");
+    expect(nodes.find((node) => node.id === "N2")?.status).toBe("suspended");
+  });
+
+  it("rejects multiple running nodes in one batch", async () => {
+    const { service } = setup();
+    await expect(
+      service.add({
+        nodes: [
+          { type: "intent", status: "running", title: "A" },
+          { type: "action", status: "running", title: "B" },
+        ],
+      }),
+    ).rejects.toThrow(/只能创建一个 running/);
+  });
+
   it("rejects a mismatched chain", async () => {
     const { service } = setup();
     await expect(

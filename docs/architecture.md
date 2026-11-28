@@ -11,7 +11,7 @@
 - **接入层**：浏览器工作台与 CLI 共用同一套 HTTP/SSE API；工作台由后端同源托管，首屏不需要单独的 Vite 服务。
 - **首次启动**：`bootstrap` 创建 `~/.config/attackgraph/` 与空的 `skills/`，交互式把模型 API 配置与默认沙箱镜像写入 `config.yaml` 并拉取镜像；技能包与工具目录只从该目录读取，不随包内置。
 - **任务编排**：`TaskService` / `TaskRegistry` 管理任务生命周期与运行目录，`AgentTaskExecutor` 启动多 Agent 运行时（root 协调 + 子 Agent）并在终态落盘报告。
-- **Agent 运行时**：模型密钥只留在宿主；root agent 通过 `create_agent` 按技能装配 subagent，`communicate` 负责跨 Agent 通信，检查点把当前图上下文注入每次模型调用。
+- **Agent 运行时**：模型密钥只留在宿主；root agent 通过 `create_agent` 派生 subagent（可选用技能装配），`communicate` 负责跨 Agent 通信，检查点把当前图上下文注入每次模型调用。
 - **工具面**：图工具写入追加式事件日志；报告工具生成漏洞报告；动作工具通过 Docker exec 在容器内执行命令、读写文件和维护进程。`tools.json` 只作为提示词目录，不映射成 typed 工具。
 - **节点类型**：唯一来源是 `NODE_TYPE_DEFINITIONS`（`packages/shared/src/ontology.ts`）。Agent 可写 `intent` / `suspicion` / `action` / `verification` / `fact` / `milestone` / `communication`，`note` 仅由操作者创建；类型创建后不可变。
 - **节点状态**：唯一来源是 `NODE_STATUS_DEFINITIONS`。`running` 表示 LLM 正在推理该语义，同一 chain 最多一个；被通信/用户代理/任务暂停打断时转为 `suspended`，处理完恢复；`success` / `fail` / `partial` / `abandoned` 为终态。蓝光跟随所有 `running` 节点，而不是最新节点。
@@ -29,7 +29,7 @@ flowchart TB
   subgraph APP["AttackGraph 本地应用 · 单 Node.js 进程 · 仅监听 loopback"]
     HTTP["接入与配置<br/>HTTP API + SSE（仅 loopback）<br/>任务 CRUD · 暂停 / 恢复 / 取消<br/>图 / 布局 / SVG · 报告 · 漏洞检索<br/>同源托管 React 工作台<br/>Bootstrap：~/.config/attackgraph<br/>skills/ · tools.json（用户维护）· config.yaml"]
     ORCH["任务编排<br/>TaskService · TaskRegistry<br/>创建即启动 · 暂停 / 恢复 / 取消<br/>AgentTaskExecutor · 终态落盘<br/>SSE Hub 实时推送"]
-    RUNTIME["Agent 运行时<br/>@openai/agents<br/>Multi Agent · root + subagents<br/>Model Provider（Key 仅宿主）<br/>检查点 · 用量统计 · 注释只读讨论<br/>SkillRegistry 按技能装配"]
+    RUNTIME["Agent 运行时<br/>@openai/agents<br/>Multi Agent · root + subagents<br/>Model Provider（Key 仅宿主）<br/>检查点 · 用量统计 · 注释只读讨论<br/>SkillRegistry 按需装配"]
     TOOLS["工具面<br/>图：graph_add / update / link<br/>graph_observe / status / summary<br/>报告：create / list / get<br/>协作：create_agent / communicate<br/>动作：run_command / read_file / write_file<br/>exec_command / read_output<br/>write_stdin / stop_process<br/>tools.json 仅注入提示词"]
     DATA["图、报告与索引<br/>events.jsonl 追加日志<br/>→ 投影 chains / nodes / edges / refs<br/>→ elkjs 布局缓存 + 拖拽位置<br/>任务总结 · 漏洞报告<br/>Markdown / CSV / JSON / SARIF / coverage<br/>全局 SQLite 漏洞索引<br/>runs/&lt;task-id&gt;：run / spec / workspace"]
   end
@@ -141,6 +141,7 @@ sandbox:
 | `ATTACKGRAPH_CONFIG_DIR`                        | 配置目录，默认 `~/.config/attackgraph`；模型 API 与默认镜像只从其中的 `config.yaml` 读取 |
 | `ATTACKGRAPH_RUNS_DIR`                          | 任务快照根目录，默认 `./runs`                                                            |
 | `ATTACKGRAPH_DB_PATH`                           | 全局漏洞索引 SQLite 路径                                                                 |
+| `ATTACKGRAPH_DATA_DIR`                          | 全局数据目录，默认 XDG data 下的 `attackgraph/`；Windows 为 `%LOCALAPPDATA%\attackgraph` |
 | `ATTACKGRAPH_UI_DIR`                            | 覆盖前端静态资源目录                                                                     |
 | `ATTACKGRAPH_SERVER_URL`                        | `task create` 提交目标，默认 `http://127.0.0.1:8787`                                     |
 | `ATTACKGRAPH_API_URL`                           | 仅开发：Vite 代理目标，默认 `http://127.0.0.1:8787`                                      |
@@ -149,9 +150,12 @@ sandbox:
 
 | 命令                      | 参数                                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `attackgraph`             | `--port`（默认 `8787`）、`--runs-dir`、`--db`、`--ui-dir`、`--no-open`                                 |
-| `attackgraph task create` | `--config`（默认 `./attackgraph-task.yaml`）、`--server`、`--yes`                                      |
-| `attackgraph index scan`  | `--runs-dir`、`--db`                                                                                   |
+| `attackgraph`                    | `--port`（默认 `8787`）、`--runs-dir`、`--db`、`--ui-dir`、`--no-open`                                 |
+| `attackgraph task create`        | `--config`（默认 `./attackgraph-task.yaml`）、`--server`、`--yes`                                      |
+| `attackgraph index scan`         | `--runs-dir`、`--db`                                                                                   |
+| `attackgraph config reset-api-key` | 清除 `config.yaml` 的 `model.api_key`，保留 provider/base_url 与沙箱配置                               |
+| `attackgraph tools sync`           | `--image`、`--file`、`--force`；从镜像导出 `/opt/attackgraph/tools.json` 到全局配置                    |
+| `attackgraph uninstall`            | `--yes`；删除配置、数据库与任务快照等数据，保留 Docker 镜像                                            |
 
 后端只监听 loopback（默认 `127.0.0.1`，拒绝 `0.0.0.0` 等对外地址）；工作台与 API 同源，SSE 用于任务状态、图 revision 与产物推送。
 

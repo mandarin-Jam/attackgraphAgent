@@ -52,7 +52,7 @@
 
 ### 3. 技能包 SOP
 
-技能 catalog 的 `description` 决定 root 何时选择该技能；技能正文只进入 subagent。两层应分别优化：catalog 写触发条件，正文写前置条件、精确命令、输出解析、失败判据、停止条件与交接要求。
+技能 catalog 的 `description` 决定 root 何时选择该技能；技能正文只进入 subagent。两层应分别优化：`description` 保持为 1–2 行的选择摘要，完整触发条件放进正文的 `## 触发与选择条件` 模块；正文再写前置条件、精确命令、输出解析、失败判据、停止条件与交接要求。
 
 - frontmatter schema：[`packages/agent/src/skills.ts:17`](../packages/agent/src/skills.ts#L17)
 - 技能加载与目录名校验：[`packages/agent/src/skills.ts:84`](../packages/agent/src/skills.ts#L84)
@@ -89,15 +89,15 @@
 
 ### 6. 多 Agent 编排契约
 
-在系统提示词中规定何时派生 subagent、任务书必须包含哪些字段、如何避免重复侦察，以及回执的内容与时机。当前工具描述解释了机制，但没有规定编排策略。
+root 提示词按任务性质决定编排：简单或强依赖任务可由 root 直接执行，存在可独立阶段或专业技能需求时再派生 subagent；用户明确指定单/多 Agent 或亲自执行时优先服从。同时规定任务书字段、避免重复侦察、回执内容与时机。没有技能目录时仍可创建通用 subagent。
 
 - `create_agent` 工具定义：[`packages/agent/src/multi-agent.ts:224`](../packages/agent/src/multi-agent.ts#L224)
 - `create_agent` 工具描述：[`packages/agent/src/multi-agent.ts:235`](../packages/agent/src/multi-agent.ts#L235)
 - 任务书参数说明：[`packages/agent/src/multi-agent.ts:225`](../packages/agent/src/multi-agent.ts#L225)
-- 多 Agent 编排提示（始终启用）：[`packages/agent/src/prompts.ts`](../packages/agent/src/prompts.ts)
+- 多 Agent 编排提示（root 启用）：[`packages/agent/src/prompts.ts`](../packages/agent/src/prompts.ts)
 - 子 Agent 边界：[`packages/agent/src/prompts.ts:123`](../packages/agent/src/prompts.ts#L123)
 - 跨链回执强制规则：[`packages/agent/src/prompts.ts:131`](../packages/agent/src/prompts.ts#L131)
-- 技能必填校验：[`packages/agent/src/multi-agent.ts:140`](../packages/agent/src/multi-agent.ts#L140)
+- 可选技能校验：[`packages/agent/src/multi-agent.ts:140`](../packages/agent/src/multi-agent.ts#L140)
 - 技能查找与装配：[`packages/agent/src/multi-agent.ts:147`](../packages/agent/src/multi-agent.ts#L147)
 - `communicate` 参数 schema：[`packages/agent/src/communication.ts:218`](../packages/agent/src/communication.ts#L218)
 - `communicate` 工具描述：[`packages/agent/src/communication.ts:242`](../packages/agent/src/communication.ts#L242)

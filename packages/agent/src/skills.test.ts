@@ -67,6 +67,15 @@ description: 无工具白名单
     expect(() => loadSkills(badName)).toThrow(/frontmatter 校验失败/);
   });
 
+  it("accepts a complete long description within the relaxed limit", async () => {
+    const description = "触发条件：".concat("A".repeat(1500));
+    const dir = await skillDir({
+      "long-description": `---\nname: long-description\ndescription: ${description}\n---\n正文`,
+    });
+    const skill = loadSkills(dir)[0];
+    expect(skill?.description).toBe(description);
+  });
+
   it("reports unknown skills with the available catalog", async () => {
     const dir = await skillDir({ "web-recon": valid });
     const registry = new SkillRegistry(dir);

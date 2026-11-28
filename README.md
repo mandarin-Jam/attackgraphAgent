@@ -43,7 +43,15 @@ sandbox:
 - 省略 `base_url` 时使用 provider 的默认地址；`openai-compatible` 必须显式填写。
 - 删除 `sandbox.image` 表示不使用沙箱，此时任务没有命令执行能力。
 
-模型连接只从该文件读取，不读取环境变量或 `.env`。技能包（`skills/<name>/SKILL.md`）与工具目录（`tools.json`）不会自动生成，需要时在 `~/.config/attackgraph/` 下自行创建。
+模型连接只从该文件读取，不读取环境变量或 `.env`。技能包（`skills/<name>/SKILL.md`）与工具目录（`tools.json`）不会自动生成，需要时在 `~/.config/attackgraph/` 下自行创建；没有技能包时仍可创建不绑定技能的通用子 Agent。
+
+如需更换或清除已保存的 API Key，运行：
+
+```bash
+attackgraph config reset-api-key
+```
+
+该命令只清除 `model.api_key`，保留 `model.provider`、`model.base_url` 与 `sandbox.image`；下次启动 `attackgraph` 时会提示重新输入 API Key。
 
 ## 创建任务
 
@@ -68,6 +76,17 @@ attackgraph task create --config ./attackgraph-task.yaml
 ```
 
 任务创建后立即开始执行，可在工作台中暂停、恢复、取消或删除。`task.model` 支持 `deepseek/<model>`、`openai/<model>` 与 `openai-compatible/<model>`。`targets` 只用于提示词与报告语义，不作为运行期访问限制。
+
+## 本地演示靶场
+
+仓库内置一个依赖为零的 Web CTF 靶场，覆盖 robots 枚举、SQL 注入登录绕过、后台命令注入和路径穿越：
+
+```bash
+npm run lab:web-ctf        # 只启动靶场：http://127.0.0.1:8080
+npm run demo:web-ctf -- --model deepseek/deepseek-flash
+```
+
+演示脚本会自动启动靶场、自检漏洞、创建 AttackGraph 任务，并轮询运行状态。详细入口、参数和前置条件见 [`fixtures/web-ctf-lab/README.md`](fixtures/web-ctf-lab/README.md)。
 
 ## 攻击图节点类型
 
@@ -102,7 +121,13 @@ attackgraph task create --config ./attackgraph-task.yaml
 - 镜像默认用户为 uid 1000 的 `pentester`；若宿主进程 uid 不同，挂载到容器的 `/workspace` 可能不可写。
 - 自定义工具集可基于 `docker/toolset/Dockerfile` 构建，构建方式见该目录与 `scripts/build-toolset.sh`。
 
-工具目录只用于提示词展示，实际调用仍由 Agent 通过 `run_command` 组合执行。目录只从 `~/.config/attackgraph/tools.json` 读取，需要自行创建，可自由编辑或替换：
+工具目录只用于提示词展示，实际调用仍由 Agent 通过 `run_command` 组合执行。目录只从 `~/.config/attackgraph/tools.json` 读取；推荐从工具集镜像导出：
+
+```bash
+attackgraph tools sync
+```
+
+该命令从 `config.yaml` 的 `sandbox.image`（未配置时使用默认镜像）中读取 `/opt/attackgraph/tools.json` 并写入全局配置；已存在时需加 `--force` 覆盖。也可以手动创建或替换该文件：
 
 ```json
 {
@@ -119,5 +144,25 @@ attackgraph task create --config ./attackgraph-task.yaml
 
 - 任务快照：`./runs/<task-id>/`，包含事件日志、攻击图、任务总结、漏洞报告与导出文件；删除任务时整目录删除。
 - 全局漏洞索引：默认 `~/.local/share/attackgraph/attackgraph.db`；Windows 默认 `%LOCALAPPDATA%\attackgraph\attackgraph.db`。
-- 全局配置、技能包与工具目录：默认 `~/.config/attackgraph/`；Windows 默认 `%APPDATA%\attackgraph\`。
+- 全局配置、技能包与工具目录：默认 `~/.config/attackgraph/`；Windows 默认 `%APPDATA%\attackgraph\`。工具目录可用 `attackgraph tools sync` 从镜像导出。
 - 用 `attackgraph index scan` 可将已有任务快照导入全局漏洞索引。
+
+## 卸载与清理
+
+npm 7+ 不会在卸载时执行包的 uninstall 生命周期脚本，因此需要先显式清理数据，再卸载包：
+
+```bash
+attackgraph uninstall        # 只列出将删除的路径
+attackgraph uninstall --yes  # 删除配置、数据库与任务快照
+npm uninstall -g attackgraph
+```
+
+`attackgraph uninstall --yes` 会删除：
+
+- 全局配置目录（`config.yaml`、`skills/`、`tools.json`）
+- 全局数据目录（漏洞数据库及安装状态）
+- 已记录的 runs 根目录，以及当前目录下包含任务快照的 `runs/`
+
+**Docker 镜像 `gammer0/attackgraph-toolset:latest` 不会被删除。**
+
+如果曾通过环境变量或命令行参数使用过未记录的自定义路径，需要手动删除对应目录。
