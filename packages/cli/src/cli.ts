@@ -38,7 +38,7 @@ export const HELP = `AttackGraph CLI
 命令:
   (默认)               启动 AttackGraph 本地后端与内置前端（默认自动打开浏览器）
   task create          交互式确认初始任务配置并提交给本地后端（创建后立即启动）
-  test                 启动内置 Web CTF 靶场并自动创建演示任务，结束后停止靶场
+  test                 复用已启动服务，启停内置靶场并在前台演示任务
   index scan           把一个工作目录的任务快照导入全局漏洞索引
   config reset-api-key 清除全局配置中保存的模型 API Key（下次启动重新输入）
   tools sync           从沙箱镜像导出 tools.json 到全局配置

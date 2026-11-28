@@ -37,7 +37,15 @@ curl -i -b cookies.txt "http://127.0.0.1:8080/download?name=../flag.txt"
 
 1. 已完成 AttackGraph bootstrap，`%APPDATA%\attackgraph\config.yaml`（或 `~/.config/attackgraph/`）中有模型配置；
 2. 已配置可用沙箱镜像；
-3. `attackgraph` 已在 PATH 中。
+3. `attackgraph` 已在 PATH 中，并且服务已经启动。
+
+先启动服务：
+
+```bash
+attackgraph
+```
+
+再运行演示：
 
 ```bash
 attackgraph test
@@ -45,11 +53,11 @@ attackgraph test
 
 命令不接受参数，会：
 
-1. 在随机端口启动内置靶场；
-2. 启动一个临时本地 AttackGraph 服务；
+1. 复用已经启动的 AttackGraph 服务；
+2. 在随机端口启动内置靶场；
 3. 自动从全局 provider 选择可用模型；
 4. 以 `host.docker.internal:<port>` 为目标创建演示任务，并注入 `host.docker.internal:host-gateway`；
-5. 轮询任务状态，结束后打印运行目录和 `task_summary.md`；
-6. 任务结束或失败后停止靶场和临时服务。
+5. 在前台轮询并显示任务状态，结束后打印运行目录和 `task_summary.md`；
+6. 任务结束或失败后只停止靶场，不停止 AttackGraph 服务。
 
-`attackgraph test` 使用全局配置中的模型 provider 与沙箱镜像。模型配置不可用时，命令会提示先完成 `attackgraph` 首次配置。
+`attackgraph test` 使用全局配置中的模型 provider 与沙箱镜像。模型配置不可用或服务未启动时，命令会提示先完成配置或启动服务。

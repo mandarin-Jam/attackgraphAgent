@@ -4,18 +4,16 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TaskConfigFile, TaskRecord } from "@attackgraph/shared";
-import { defaultVulnDbPath } from "@attackgraph/server";
 import { bootstrap } from "./bootstrap.js";
-import { ApiClient } from "./client.js";
-import { resolveRunsDir, startServe, type RunningServe } from "./serve.js";
+import { ApiClient, DEFAULT_SERVER_URL } from "./client.js";
 
 /**
- * `attackgraph test` is intentionally parameter-free:
+ * `attackgraph test` is intentionally parameter-free and only manages the lab:
+ * - require the already-running AttackGraph service;
  * - start the bundled Web CTF fixture;
- * - start an ephemeral local control plane;
  * - pick a usable model from the configured provider;
- * - create one demo task;
- * - stop the fixture and control plane when the task reaches a terminal state.
+ * - create one demo task and display its status in the foreground;
+ * - stop the fixture when the task reaches a terminal state.
  */
 
 const DEMO_FLAG = "POCTF{l4b_acceptance}";
@@ -159,13 +157,17 @@ export interface TestCommandDependencies {
 }
 
 export async function runTestCommand(deps: TestCommandDependencies): Promise<number> {
+  const serverUrl = (process.env.ATTACKGRAPH_SERVER_URL ?? DEFAULT_SERVER_URL).replace(/\/+$/, "");
+  const client = new ApiClient(serverUrl);
   let lab: ChildProcess | undefined;
-  let running: RunningServe | undefined;
   try {
-    deps.out("启动内置 Web CTF 靶场...");
-    const labInfo = await startLab();
-    lab = labInfo.child;
-    deps.out(`靶场已启动：${labInfo.url}`);
+    try {
+      await client.health();
+    } catch {
+      deps.err(`AttackGraph 服务未运行：${serverUrl}。请先启动 attackgraph。`);
+      return 1;
+    }
+    deps.out(`使用 AttackGraph 服务：${serverUrl}`);
 
     const prepared = await bootstrap({
       ...(deps.configDir === undefined ? {} : { configDir: deps.configDir }),
@@ -182,22 +184,12 @@ export async function runTestCommand(deps: TestCommandDependencies): Promise<num
       return 1;
     }
 
-    deps.out("启动临时 AttackGraph 服务...");
-    running = await startServe({
-      port: 0,
-      runsDir: resolveRunsDir(deps.cwd),
-      vulnDbPath: defaultVulnDbPath(),
-      toolsetImage: prepared.toolsetImage,
-      modelConfig: prepared.model,
-      skillsDir: prepared.skillsDir,
-      cwd: deps.cwd,
-      ...(process.env.ATTACKGRAPH_UI_DIR === undefined
-        ? {}
-        : { uiDir: process.env.ATTACKGRAPH_UI_DIR }),
-    });
-    deps.out(`服务已启动：${running.url}`);
+    deps.out("启动内置 Web CTF 靶场...");
+    const labInfo = await startLab();
+    lab = labInfo.child;
+    deps.out(`靶场已启动：${labInfo.url}`);
 
-    const model = await chooseModel(running.url, prepared.model.provider);
+    const model = await chooseModel(serverUrl, prepared.model.provider);
     const config: TaskConfigFile = {
       version: 1,
       task: {
@@ -213,15 +205,12 @@ export async function runTestCommand(deps: TestCommandDependencies): Promise<num
       },
     };
 
-    const client = new ApiClient(running.url);
     const record = await client.createTask(config);
     deps.out(`任务已创建：${record.id}`);
     deps.out(`运行目录：${record.runDir}`);
-    if (running.uiDir !== undefined) {
-      deps.out(`工作台：${running.url}/#/tasks/${encodeURIComponent(record.id)}`);
-    }
+    deps.out(`工作台：${serverUrl}/#/tasks/${encodeURIComponent(record.id)}`);
 
-    const task = await waitForTask(running.url, record.id, deps.out);
+    const task = await waitForTask(serverUrl, record.id, deps.out);
     deps.out(`演示任务结束：${task.status}`);
     try {
       const summary = await readFile(join(record.runDir, "task_summary.md"), "utf8");
@@ -235,7 +224,6 @@ export async function runTestCommand(deps: TestCommandDependencies): Promise<num
     return 0;
   } finally {
     await stopLab(lab);
-    await running?.close().catch(() => undefined);
-    deps.out("靶场服务已停止");
+    if (lab !== undefined) deps.out("靶场服务已停止");
   }
 }

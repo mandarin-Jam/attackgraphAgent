@@ -81,11 +81,19 @@ attackgraph task create --config ./attackgraph-task.yaml
 
 仓库内置一个依赖为零的 Web CTF 靶场，覆盖 robots 枚举、SQL 注入登录绕过、后台命令注入和路径穿越：
 
+先启动 AttackGraph 服务：
+
+```bash
+attackgraph
+```
+
+再在另一个终端运行：
+
 ```bash
 attackgraph test
 ```
 
-命令不接受参数，会自动启动内置靶场、创建演示任务、等待任务结束，并停止靶场服务。也可单独启动靶场手工验证：
+命令不接受参数，会复用已启动的服务，只启停内置靶场，并在前台展示演示任务状态；任务结束后停止靶场服务。也可单独启动靶场手工验证：
 
 ```bash
 npm run lab:web-ctf        # http://127.0.0.1:8080
