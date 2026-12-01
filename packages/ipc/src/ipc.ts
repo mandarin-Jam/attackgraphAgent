@@ -92,8 +92,23 @@ export interface PostMessageInput {
   refs?: string[];
 }
 
-export interface TaskAssets {
-  [key: string]: unknown;
+/** 任务资产视图：按类型分组，服务端从攻击图推导后返回。 */
+export interface TaskAssetView {
+  taskId: string;
+  revision: number;
+  groups: Record<string, AssetView[]>;
+}
+
+export interface AssetView {
+  id: string;
+  kind: string;
+  name: string;
+  canonical: string;
+  attributes: Record<string, string>;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  sourceNodes: string[];
+  confidence: "confirmed" | "inferred";
 }
 
 /**
@@ -134,8 +149,8 @@ export interface AttackgraphInvokeMap {
     output: UserNodePositionResult;
   };
 
-  "attackgraph:task:assets": { input: { taskId: string }; output: TaskAssets };
-  "attackgraph:task:refresh-assets": { input: { taskId: string }; output: TaskAssets };
+  "attackgraph:task:assets": { input: { taskId: string }; output: TaskAssetView };
+  "attackgraph:task:refresh-assets": { input: { taskId: string }; output: TaskAssetView };
   "attackgraph:task:messages": {
     input: { taskId: string; agent?: string };
     output: { taskId: string; messages: unknown[] };

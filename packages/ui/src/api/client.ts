@@ -9,7 +9,7 @@ import type {
   InvokeOutput,
   InvokeResult,
   PostMessageInput,
-  TaskAssets,
+  TaskAssetView,
   TaskReports,
   UserNodePositionResult,
   VulnListResult,
@@ -38,7 +38,7 @@ export type {
   ArtifactEntry,
   IndexedVulnerability,
   PostMessageInput,
-  TaskAssets,
+  TaskAssetView,
   TaskReports,
   UserNodePositionResult,
   VulnListResult,
@@ -199,7 +199,7 @@ export class AttackgraphApiClient {
   }
 
   /** Derived asset view for the task asset page. */
-  assets(taskId: string): Promise<TaskAssets> {
+  assets(taskId: string): Promise<TaskAssetView> {
     return this.call("attackgraph:task:assets", { taskId });
   }
 

@@ -3195,3 +3195,155 @@ button:disabled {
   gap: 8px;
   font-size: 12px;
 }
+
+/* ===== 任务顶层标签（推理 / 资产）===== */
+
+.task-tabs {
+  display: flex;
+  gap: 2px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+
+.task-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.task-tab:hover {
+  color: var(--text);
+}
+
+.task-tab-active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.task-tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.task-tab-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* ===== 资产面板 ===== */
+
+.asset-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 8px 0 24px;
+}
+
+.asset-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.asset-panel-header h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.asset-panel-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.asset-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.asset-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.asset-section-count {
+  color: var(--text-2);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.asset-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.asset-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.asset-item:hover {
+  background: var(--surface-hover);
+}
+
+.asset-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.asset-confidence {
+  flex: 0 0 auto;
+  border-radius: var(--radius-pill);
+  padding: 0 7px;
+  font-size: 10px;
+  border: 1px solid currentColor;
+}
+
+.asset-confidence-confirmed {
+  color: var(--ok);
+}
+
+.asset-confidence-inferred {
+  color: var(--warn);
+}
+
+.asset-attrs {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}

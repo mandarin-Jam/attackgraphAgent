@@ -326,7 +326,7 @@ describe("TaskDetail", () => {
       <TaskDetail task={task()} client={fakeApi([])} refreshIntervalMs={1_000_000} />,
     );
 
-    expect(await screen.findByText(/尚无画布/)).toBeTruthy();
+    expect(await screen.findByText(/尚无推理画布/)).toBeTruthy();
     empty.unmount();
 
     const failing: TaskDetailApi = {
@@ -337,5 +337,55 @@ describe("TaskDetail", () => {
     };
     render(<TaskDetail task={task()} client={failing} refreshIntervalMs={1_000_000} />);
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "加载失败");
+  });
+
+  it("exposes 推理 and 资产 tabs with 推理 selected by default", async () => {
+    render(<TaskDetail task={task()} client={fakeApi([chain()])} refreshIntervalMs={1_000_000} />);
+
+    const reasoning = await screen.findByRole("tab", { name: "推理" });
+    expect(reasoning.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "资产" }).getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("switches to the asset view and remembers it per task", async () => {
+    const assets = vi.fn(async () => ({ taskId: TASK_ID, revision: 1, groups: {} }));
+    const api: TaskDetailApi = { ...fakeApi([chain()]), assets };
+    const { unmount } = render(
+      <TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />,
+    );
+
+    fireEvent.click(await screen.findByRole("tab", { name: "资产" }));
+    expect(await screen.findByText("尚未从攻击图中推导出资产。")).toBeTruthy();
+    expect(assets).toHaveBeenCalledWith(TASK_ID);
+    unmount();
+
+    // 重新挂载同一个任务时恢复到「资产」标签。
+    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
+    expect((await screen.findByRole("tab", { name: "资产" })).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+  });
+
+  it("keeps tab state separate across tasks", async () => {
+    const assets = vi.fn(async () => ({ taskId: TASK_ID, revision: 1, groups: {} }));
+    const api: TaskDetailApi = { ...fakeApi([chain()]), assets };
+    const { rerender } = render(
+      <TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />,
+    );
+
+    fireEvent.click(await screen.findByRole("tab", { name: "资产" }));
+    await screen.findByText("尚未从攻击图中推导出资产。");
+
+    // 切到另一个任务：该任务没有记忆，应回到「推理」。
+    rerender(
+      <TaskDetail
+        task={task({ id: "t-2", name: "另一个任务" })}
+        client={api}
+        refreshIntervalMs={1_000_000}
+      />,
+    );
+    expect((await screen.findByRole("tab", { name: "推理" })).getAttribute("aria-selected")).toBe(
+      "true",
+    );
   });
 });

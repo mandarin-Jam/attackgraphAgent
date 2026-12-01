@@ -1,5 +1,5 @@
 import type { ChainSummary } from "@attackgraph/core";
-import type { AttackgraphEventEnvelope } from "@attackgraph/ipc";
+import type { AttackgraphEventEnvelope, TaskAssetView } from "@attackgraph/ipc";
 import type { TaskRecord } from "@attackgraph/shared";
 import {
   type KeyboardEvent,
@@ -12,6 +12,7 @@ import {
 } from "react";
 import type { CanvasApi } from "../canvas/CanvasPane.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
+import { AssetPanel, type AssetPanelApi } from "../components/AssetPanel.js";
 import { type ChatClient, ChatPanel, type ChatReference } from "../components/ChatPanel.js";
 
 /** UI-3/UI-5/UI-6/UI-7: tabbed canvases, refs, reports, and live updates. */
@@ -26,6 +27,8 @@ const CanvasPane = lazy(() =>
 
 export interface TaskDetailApi extends CanvasApi {
   chains(taskId: string): Promise<ChainSummary[]>;
+  /** 任务资产视图（从攻击图推导）。 */
+  assets?(taskId: string): Promise<TaskAssetView>;
   /** 订阅任务实时事件（IPC 推送）；返回取消订阅函数。 */
   watchTask?(taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void): () => void;
   pauseTask?(taskId: string): Promise<TaskRecord>;
@@ -46,6 +49,27 @@ const STREAM_LABELS: Record<TaskStreamState, string> = {
 };
 
 export const ACTIVE_CHAIN_STORAGE_PREFIX = "attackgraph:active-chain:";
+
+/** 任务级顶层标签：推理（攻击图）与资产。 */
+export type TaskTab = "reasoning" | "assets";
+
+export const TASK_TAB_LABELS: Readonly<Record<TaskTab, string>> = Object.freeze({
+  reasoning: "推理",
+  assets: "资产",
+});
+
+const TASK_TAB_ORDER: readonly TaskTab[] = ["reasoning", "assets"];
+
+/** 每个任务各自记住自己停在哪个标签，切换任务时随之切换。 */
+const ACTIVE_TABS = new Map<string, TaskTab>();
+
+export function readActiveTab(taskId: string): TaskTab {
+  return ACTIVE_TABS.get(taskId) ?? "reasoning";
+}
+
+export function writeActiveTab(taskId: string, tab: TaskTab): void {
+  ACTIVE_TABS.set(taskId, tab);
+}
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
@@ -105,6 +129,11 @@ export function TaskDetail({ task, client, refreshIntervalMs = 10_000 }: TaskDet
   const [activeChain, setActiveChain] = useState<string | null>(() =>
     readActiveChain(browserStorage(), task.id),
   );
+  // 标签与任务绑定：按 task.id 分别记忆，切任务时恢复各自的位置。
+  const [activeTab, setActiveTab] = useState<TaskTab>(
+    () => ACTIVE_TABS.get(task.id) ?? "reasoning",
+  );
+  const [assetRefreshKey, setAssetRefreshKey] = useState(0);
   const [highlight, setHighlight] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -148,9 +177,11 @@ export function TaskDetail({ task, client, refreshIntervalMs = 10_000 }: TaskDet
       return;
     }
     setStreamState("connecting");
-    const off = client.watchTask(task.id, () => {
+    const off = client.watchTask(task.id, (envelope) => {
       // 首帧到达即认为通道已通。
       setStreamState("open");
+      // 图有新版本时资产也会变，顺手让资产页重取一次快照。
+      if (envelope.event === "graph.revision") setAssetRefreshKey((value) => value + 1);
       void refresh();
     });
     return () => {
@@ -162,6 +193,19 @@ export function TaskDetail({ task, client, refreshIntervalMs = 10_000 }: TaskDet
   useEffect(() => {
     writeActiveChain(browserStorage(), task.id, activeChain);
   }, [activeChain, task.id]);
+
+  // 任务切换时重新读取该任务自己的标签状态。
+  useEffect(() => {
+    setActiveTab(ACTIVE_TABS.get(task.id) ?? "reasoning");
+  }, [task.id]);
+
+  const selectTab = useCallback(
+    (tab: TaskTab) => {
+      setActiveTab(tab);
+      ACTIVE_TABS.set(task.id, tab);
+    },
+    [task.id],
+  );
 
   // Alt+1…9 mirrors the numbered canvas tabs (VSCode-style page switching).
   useEffect(() => {
@@ -276,13 +320,41 @@ export function TaskDetail({ task, client, refreshIntervalMs = 10_000 }: TaskDet
         </div>
       )}
 
-      {loading && chains.length === 0 ? (
+      <div className="task-tabs" role="tablist" aria-label="任务视图">
+        {TASK_TAB_ORDER.map((tab) => (
+          <button
+            type="button"
+            key={tab}
+            role="tab"
+            aria-selected={activeTab === tab}
+            tabIndex={activeTab === tab ? 0 : -1}
+            className={`task-tab${activeTab === tab ? " task-tab-active" : ""}`}
+            onClick={() => selectTab(tab)}
+          >
+            {TASK_TAB_LABELS[tab]}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "assets" ? (
+        client.assets === undefined ? (
+          <p className="ide-pane-hint">当前客户端不支持资产视图。</p>
+        ) : (
+          <div className="task-tab-panel">
+            <AssetPanel
+              taskId={task.id}
+              client={client as AssetPanelApi}
+              refreshKey={assetRefreshKey}
+            />
+          </div>
+        )
+      ) : loading && chains.length === 0 ? (
         <p className="empty-hint" role="status">
           正在加载画布…
         </p>
       ) : chains.length === 0 ? (
         <div className="placeholder-panel">
-          <h2>尚无画布</h2>
+          <h2>尚无推理画布</h2>
           <p>该任务尚未产生攻击图画布。</p>
         </div>
       ) : (
