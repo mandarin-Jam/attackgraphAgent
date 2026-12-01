@@ -47,53 +47,10 @@ export interface OpenTab {
   title: string;
 }
 
-/** 最多同时打开的任务标签，超出时关闭最久未激活的。 */
-export const MAX_TABS = 12;
-
 /** 从任务记录生成标签，标题优先用任务名。 */
 export function tabOf(task: Pick<TaskRecord, "id" | "name">): OpenTab {
   const title = task.name.trim();
   return { taskId: task.id, title: title === "" ? task.id : title };
-}
-
-export function hasTab(tabs: readonly OpenTab[], taskId: string): boolean {
-  return tabs.some((tab) => tab.taskId === taskId);
-}
-
-/**
- * 打开标签。已存在时只移动位置不改标题（避免闪烁）。
- * 超过 {@link MAX_TABS} 时丢弃最前面的标签，但绝不丢弃 `activeId`。
- */
-export function openTab(
-  tabs: readonly OpenTab[],
-  next: OpenTab,
-  activeId: string | null,
-): { tabs: OpenTab[]; activeId: string } {
-  const existing = tabs.find((tab) => tab.taskId === next.taskId);
-  if (existing !== undefined) {
-    return { tabs: [...tabs], activeId: next.taskId };
-  }
-  const merged = [...tabs, next];
-  if (merged.length <= MAX_TABS) return { tabs: merged, activeId: next.taskId };
-
-  const keep = merged.filter((tab) => tab.taskId === activeId || tab.taskId === next.taskId);
-  const rest = merged.filter((tab) => !keep.includes(tab));
-  const overflow = merged.length - MAX_TABS;
-  return { tabs: [...rest.slice(overflow), ...keep], activeId: next.taskId };
-}
-
-/** 关闭标签并决定下一个激活谁：优先右邻居，其次左邻居。 */
-export function closeTab(
-  tabs: readonly OpenTab[],
-  taskId: string,
-  activeId: string | null,
-): { tabs: OpenTab[]; activeId: string | null } {
-  const index = tabs.findIndex((tab) => tab.taskId === taskId);
-  if (index === -1) return { tabs: [...tabs], activeId };
-  const next = tabs.filter((tab) => tab.taskId !== taskId);
-  if (activeId !== taskId) return { tabs: next, activeId };
-  const fallback = next[index] ?? next[index - 1] ?? null;
-  return { tabs: next, activeId: fallback?.taskId ?? null };
 }
 
 /** 任务列表刷新后用新名字更新标签标题。 */

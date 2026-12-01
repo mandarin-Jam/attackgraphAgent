@@ -12,10 +12,8 @@ import type { TaskAction } from "./ide/TaskContextMenu.js";
 import { TaskListPane } from "./ide/TaskListPane.js";
 import { VulnPane } from "./ide/VulnPane.js";
 import {
-  closeTab,
   DEFAULT_SIDE_COLLAPSE,
   type OpenTab,
-  openTab,
   type SideCollapseState,
   syncTabTitles,
   tabOf,
@@ -155,7 +153,8 @@ export function App() {
               ? current.map((item) => (item.id === task.id ? task : item))
               : [...current, task],
           );
-          setTabs((current) => openTab(current, tabOf(task), taskId).tabs);
+          // 单标签模式：深链也直接替换为这一个标签。
+          setTabs([tabOf(task)]);
           setActiveId(taskId);
           setLinkError(null);
         })
@@ -185,7 +184,9 @@ export function App() {
   }, [selected]);
 
   const activateTask = useCallback((task: TaskRecord) => {
-    setTabs((current) => openTab(current, tabOf(task), task.id).tabs);
+    // 单标签模式：打开任务时替换当前标签，不再累加新的标签页。
+    const nextTab = tabOf(task);
+    setTabs([nextTab]);
     setTasks((current) =>
       current.some((item) => item.id === task.id)
         ? current.map((item) => (item.id === task.id ? task : item))
@@ -199,15 +200,12 @@ export function App() {
     window.history.pushState({}, "", taskHash(task.id));
   }, []);
 
-  const handleCloseTab = useCallback(
-    (taskId: string) => {
-      const result = closeTab(tabs, taskId, activeId);
-      setTabs(result.tabs);
-      setActiveId(result.activeId);
-      window.history.pushState({}, "", result.activeId === null ? "#/" : taskHash(result.activeId));
-    },
-    [activeId, tabs],
-  );
+  /** 关闭当前标签：回到首页（Home），不保留空标签。 */
+  const handleCloseTab = useCallback(() => {
+    setTabs([]);
+    setActiveId(null);
+    window.history.pushState({}, "", "#/");
+  }, []);
 
   // 桌面菜单「文件 → 新建任务」「配置 → 打开配置…」通过 preload 桥接过来；
   // 浏览器里没有该桥接，这段自然不生效。
