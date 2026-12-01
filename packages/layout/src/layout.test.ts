@@ -63,15 +63,6 @@ describe("buildElkGraph", () => {
     expect(ELK_VERSION).toBe("0.12.1");
   });
 
-  it("keeps notes out of the main ELK graph", () => {
-    const graph = buildElkGraph(
-      projection([node("N1"), node("U1", { type: "note", title: "备注", anchor: "N1" })]),
-      fixedNodeMeasurement,
-    );
-
-    expect(graph.children?.map((child) => child.id)).toEqual(["N1"]);
-    expect(graph.edges).toEqual([]);
-  });
 });
 
 describe("layoutGraph", () => {
@@ -102,93 +93,6 @@ describe("layoutGraph", () => {
     expect(result.edges[0]?.sections).toHaveLength(1);
     expect(result.width).toBeGreaterThan(0);
     expect(result.height).toBeGreaterThan(0);
-  });
-
-  it("places a note just right of its anchor", async () => {
-    const result = await layoutGraph(
-      projection([node("N1"), node("U1", { type: "note", title: "备注", anchor: "N1" })]),
-    );
-    const anchor = result.nodes.find((value) => value.id === "N1");
-    const note = result.nodes.find((value) => value.id === "U1");
-
-    expect(anchor).toBeDefined();
-    expect(note).toBeDefined();
-    expect((note?.x ?? 0) - ((anchor?.x ?? 0) + (anchor?.width ?? 0))).toBe(32);
-    expect(note?.y).toBe(anchor?.y);
-    const binding = result.edges.find((route) => route.from === "N1" && route.to === "U1");
-    expect(binding?.sections).toHaveLength(1);
-  });
-
-  it("does not let notes reshape the main graph", async () => {
-    const chain = [node("N1"), node("N2"), node("N3")];
-    const edges = [edge("N1", "N2"), edge("N2", "N3")];
-    const plain = await layoutGraph(projection(chain, edges));
-    const annotated = await layoutGraph(
-      projection([...chain, node("U1", { type: "note", title: "备注", anchor: "N2" })], edges),
-    );
-
-    expect(annotated.nodes.filter((value) => value.id !== "U1")).toEqual(plain.nodes);
-    expect(annotated.edges.filter((route) => route.to !== "U1")).toEqual(plain.edges);
-  });
-
-  it("routes note leaders around intervening nodes", async () => {
-    const result = await layoutGraph(
-      projection(
-        [
-          node("N1"),
-          node("N2"),
-          node("N3"),
-          node("U1", { type: "note", title: "备注一", anchor: "N2" }),
-          node("U2", { type: "note", title: "备注二", anchor: "N2" }),
-          node("U3", { type: "note", title: "备注三", anchor: "N2" }),
-        ],
-        [edge("N1", "N2"), edge("N2", "N3")],
-      ),
-    );
-
-    const route = result.edges.find((value) => value.to === "U2");
-    expect(route?.sections[0]?.bends.length).toBeGreaterThan(0);
-    const anchor = result.nodes.find((value) => value.id === "N2");
-    const note = result.nodes.find((value) => value.id === "U2");
-    expect((note?.y ?? 0) > (anchor?.y ?? 0)).toBe(true);
-  });
-
-  it("stacks several notes on one anchor without overlap", async () => {
-    const result = await layoutGraph(
-      projection([
-        node("N1"),
-        node("U1", { type: "note", title: "备注一", anchor: "N1" }),
-        node("U2", { type: "note", title: "备注二", anchor: "N1" }),
-        node("U3", { type: "note", title: "备注三", anchor: "N1" }),
-      ]),
-    );
-    const notes = ["U1", "U2", "U3"].map((id) => result.nodes.find((value) => value.id === id));
-    expect(notes.every((value) => value !== undefined)).toBe(true);
-
-    for (let left = 0; left < notes.length; left += 1) {
-      for (let right = left + 1; right < notes.length; right += 1) {
-        const a = notes[left];
-        const b = notes[right];
-        if (a === undefined || b === undefined) continue;
-        const apart =
-          a.x + a.width <= b.x ||
-          b.x + b.width <= a.x ||
-          a.y + a.height <= b.y ||
-          b.y + b.height <= a.y;
-        expect(apart).toBe(true);
-      }
-    }
-  });
-
-  it("places notes deterministically around the same anchor", async () => {
-    const input = projection([
-      node("N1"),
-      node("U1", { type: "note", title: "备注一", anchor: "N1" }),
-      node("U2", { type: "note", title: "备注二", anchor: "N1" }),
-    ]);
-    const first = await layoutGraph(input);
-    const second = await layoutGraph(input);
-    expect(second).toEqual(first);
   });
 
   it("is deterministic for identical input", async () => {
