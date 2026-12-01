@@ -124,7 +124,7 @@ export interface AttackgraphInvokeMap {
   "attackgraph:tasks:list": { input: undefined; output: TaskRecord[] };
   "attackgraph:tasks:get": { input: { taskId: string }; output: TaskRecord };
   "attackgraph:tasks:create": { input: TaskConfigFile; output: TaskRecord };
-  "attackgraph:tasks:delete": { input: { taskId: string }; output: void };
+  "attackgraph:tasks:delete": { input: { taskId: string }; output: undefined };
   "attackgraph:tasks:pause": { input: { taskId: string }; output: TaskRecord };
   "attackgraph:tasks:resume": { input: { taskId: string }; output: TaskRecord };
   "attackgraph:tasks:cancel": { input: { taskId: string }; output: TaskRecord };

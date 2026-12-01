@@ -1,46 +1,60 @@
-import { type KeyboardEvent, useCallback } from "react";
-import type { OpenTab } from "./workspace-state.js";
-
-export interface TabBarProps {
-  tabs: readonly OpenTab[];
-  activeId: string | null;
-  onActivate: (taskId: string) => void;
-  onClose: (taskId: string) => void;
-}
+import type { KeyboardEvent } from "react";
+import type { OpenTab, TaskView } from "./workspace-state.js";
 
 /**
  * 编辑器式标签栏。
  *
- * 键盘操作与 VS Code 一致：←/→ 移动焦点并激活，Delete 或 Backspace 关闭。
+ * 栏里每个打开的任务占一个标签；当前激活的标签内部再分出
+ * 「推理」「资产」两个平级视图标签，与 VS Code 的编辑器分页一致。
  */
-export function TabBar({ tabs, activeId, onActivate, onClose }: TabBarProps) {
-  const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
-      if (event.key === "Delete" || event.key === "Backspace") {
-        event.preventDefault();
-        const tab = tabs[index];
-        if (tab !== undefined) onClose(tab.taskId);
-        return;
-      }
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      if (tabs.length === 0) return;
-      event.preventDefault();
-      const delta = event.key === "ArrowRight" ? 1 : -1;
-      const next = tabs[(index + delta + tabs.length) % tabs.length];
-      if (next === undefined) return;
-      onActivate(next.taskId);
-      const buttons =
-        event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[data-tab]");
-      buttons?.[(index + delta + tabs.length) % tabs.length]?.focus();
-    },
-    [onActivate, onClose, tabs],
-  );
 
+export interface TabBarProps {
+  tabs: readonly OpenTab[];
+  activeId: string | null;
+  /** 当前任务正在显示哪个视图。 */
+  activeView: TaskView;
+  onActivate: (taskId: string) => void;
+  onSelectView: (taskId: string, view: TaskView) => void;
+  onClose: (taskId: string) => void;
+}
+
+const VIEW_ORDER: readonly TaskView[] = ["reasoning", "assets"];
+
+const VIEW_LABELS: Readonly<Record<TaskView, string>> = Object.freeze({
+  reasoning: "推理",
+  assets: "资产",
+});
+
+export function TabBar({
+  tabs,
+  activeId,
+  activeView,
+  onActivate,
+  onSelectView,
+  onClose,
+}: TabBarProps) {
   if (tabs.length === 0) return null;
+
+  const handleViewKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    taskId: string,
+    index: number,
+  ): void => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    const nextIndex = (index + delta + VIEW_ORDER.length) % VIEW_ORDER.length;
+    const next = VIEW_ORDER[nextIndex];
+    if (next === undefined) return;
+    onSelectView(taskId, next);
+    const buttons =
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons?.[nextIndex]?.focus();
+  };
 
   return (
     <div className="ide-tabs" role="tablist" aria-label="打开的任务">
-      {tabs.map((tab, index) => {
+      {tabs.map((tab) => {
         const active = tab.taskId === activeId;
         return (
           <div
@@ -48,26 +62,47 @@ export function TabBar({ tabs, activeId, onActivate, onClose }: TabBarProps) {
             key={tab.taskId}
             data-tab={tab.taskId}
           >
-            <button
-              type="button"
-              role="tab"
-              className="ide-tab-label"
-              aria-selected={active}
-              tabIndex={active ? 0 : -1}
-              title={tab.title}
-              onClick={() => onActivate(tab.taskId)}
-              onKeyDown={(event) => handleKeyDown(event, index)}
-            >
-              {tab.title}
-            </button>
-            <button
-              type="button"
-              className="ide-tab-close"
-              aria-label={`关闭 ${tab.title}`}
-              onClick={() => onClose(tab.taskId)}
-            >
-              ×
-            </button>
+            <span className="ide-tab-task">
+              <button
+                type="button"
+                className="ide-tab-label"
+                title={tab.title}
+                onClick={() => onActivate(tab.taskId)}
+              >
+                {tab.title}
+              </button>
+              <button
+                type="button"
+                className="ide-tab-close"
+                aria-label={`关闭 ${tab.title}`}
+                title={`关闭 ${tab.title}`}
+                onClick={() => onClose(tab.taskId)}
+              >
+                ×
+              </button>
+            </span>
+
+            {active && (
+              <span className="ide-tab-views" role="tablist" aria-label={`${tab.title} 视图`}>
+                {VIEW_ORDER.map((view, index) => {
+                  const selected = view === activeView;
+                  return (
+                    <button
+                      type="button"
+                      key={view}
+                      role="tab"
+                      aria-selected={selected}
+                      tabIndex={selected ? 0 : -1}
+                      className={`ide-tab-view${selected ? " is-active" : ""}`}
+                      onClick={() => onSelectView(tab.taskId, view)}
+                      onKeyDown={(event) => handleViewKeyDown(event, tab.taskId, index)}
+                    >
+                      {VIEW_LABELS[view]}
+                    </button>
+                  );
+                })}
+              </span>
+            )}
           </div>
         );
       })}

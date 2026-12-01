@@ -193,7 +193,7 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
 
       case "attackgraph:chains:svg": {
         const input = asObject(rawInput);
-        const revision = input["revision"];
+        const revision = input.revision;
         return service.svg(
           requireString(input, "taskId"),
           requireString(input, "chain"),
@@ -203,7 +203,7 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
 
       case "attackgraph:chains:set-position": {
         const input = asObject(rawInput);
-        const position = input["position"];
+        const position = input.position;
         if (
           typeof position !== "object" ||
           position === null ||
@@ -228,7 +228,7 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
 
       case "attackgraph:task:messages": {
         const input = asObject(rawInput);
-        const agent = input["agent"];
+        const agent = input.agent;
         const taskId = requireString(input, "taskId");
         return {
           taskId,
@@ -238,7 +238,7 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
 
       case "attackgraph:task:post-message": {
         const input = asObject(rawInput);
-        return service.postMessage(requireString(input, "taskId"), input["message"] as never);
+        return service.postMessage(requireString(input, "taskId"), input.message as never);
       }
 
       case "attackgraph:task:artifacts":
@@ -255,7 +255,7 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
 
       case "attackgraph:vulns:stats": {
         const input = asObject(rawInput ?? {});
-        return service.vulnerabilityStats(parseVulnScope(input["scope"] ?? "all"));
+        return service.vulnerabilityStats(parseVulnScope(input.scope ?? "all"));
       }
 
       default:

@@ -367,9 +367,6 @@ button:disabled {
   }
 }
 
-@media (prefers-color-scheme: light) {
-}
-
 /* D-style status rail: roomy 56px bar, brand + section nav, status + more. */
 
 .app-nav-link.is-active {
@@ -2401,6 +2398,50 @@ button:disabled {
   color: var(--danger);
 }
 
+/* 当前标签内的视图分页：推理 / 资产。 */
+.ide-tab.is-active {
+  max-width: none;
+}
+
+.ide-tab-task {
+  display: flex;
+  align-items: stretch;
+}
+
+.ide-tab-views {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 6px 0 2px;
+  border-left: 1px solid var(--line);
+  margin-left: 4px;
+}
+
+.ide-tab-view {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 0 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ide-tab-view:hover {
+  color: var(--text);
+}
+
+.ide-tab-view.is-active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.ide-tab-view:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
 /* --- body --- */
 
 .ide-body {
@@ -3194,40 +3235,6 @@ button:disabled {
   flex-direction: column;
   gap: 8px;
   font-size: 12px;
-}
-
-/* ===== 任务顶层标签（推理 / 资产）===== */
-
-.task-tabs {
-  display: flex;
-  gap: 2px;
-  flex: 0 0 auto;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 8px;
-}
-
-.task-tab {
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: none;
-  color: var(--muted);
-  font-size: 12px;
-  padding: 6px 14px;
-  cursor: pointer;
-}
-
-.task-tab:hover {
-  color: var(--text);
-}
-
-.task-tab-active {
-  color: var(--text);
-  border-bottom-color: var(--accent);
-}
-
-.task-tab:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 
 .task-tab-panel {

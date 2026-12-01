@@ -47,6 +47,14 @@ export interface OpenTab {
   title: string;
 }
 
+/**
+ * 任务内的视图标签。推理（攻击图）与资产是平级的两个页面，
+ * 都挂在同一个任务标签下。
+ */
+export type TaskView = "reasoning" | "assets";
+
+export const DEFAULT_TASK_VIEW: TaskView = "reasoning";
+
 /** 从任务记录生成标签，标题优先用任务名。 */
 export function tabOf(task: Pick<TaskRecord, "id" | "name">): OpenTab {
   const title = task.name.trim();

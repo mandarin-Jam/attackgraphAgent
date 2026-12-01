@@ -175,7 +175,7 @@ export function CreateTaskDialog({ api, onCreated, onClose, defaultModel }: Crea
             />
           </label>
 
-          <label className="config-field">
+          <div className="config-field">
             <span>模型</span>
             {models.length > 0 ? (
               <select
@@ -197,7 +197,7 @@ export function CreateTaskDialog({ api, onCreated, onClose, defaultModel }: Crea
                 onChange={(event) => setForm({ ...form, model: event.target.value })}
               />
             )}
-          </label>
+          </div>
 
           <label className="config-field">
             <span>描述（可选）</span>

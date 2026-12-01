@@ -63,12 +63,6 @@ function projection(chain: string, nodes: GraphNode[]): GraphProjection {
 
 const TASK_ID = "t-1";
 
-/** 默认标签是「资产」；画布相关用例需要先切到「推理」。 */
-async function openReasoningTab(): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByRole("tab", { name: "推理" }));
-  return screen.findByRole("tab", { name: /主画布/ });
-}
-
 /** 收集订阅回调的假事件通道，直接在测试里推送事件。 */
 function fakeEvents() {
   const handlers: ((envelope: AttackgraphEventEnvelope) => void)[] = [];
@@ -198,7 +192,7 @@ describe("TaskDetail", () => {
 
     // 任务操作已移到侧栏右键菜单，头部不再显示状态徽章；
     // 状态事件的作用变成触发一次画布列表刷新。
-    await openReasoningTab();
+    await screen.findByRole("tab", { name: /主画布/ });
     expect(api.chains).toHaveBeenCalledTimes(1);
 
     act(() => {
@@ -214,7 +208,7 @@ describe("TaskDetail", () => {
     ]);
     render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
-    const rootTab = await openReasoningTab();
+    const rootTab = await screen.findByRole("tab", { name: /主画布/ });
     const subTab = screen.getByRole("tab", { name: /子任务 A/ });
     expect(rootTab.getAttribute("aria-selected")).toBe("true");
     expect(subTab.getAttribute("aria-selected")).toBe("false");
@@ -264,7 +258,7 @@ describe("TaskDetail", () => {
       />,
     );
 
-    await openReasoningTab();
+    await screen.findByRole("tab", { name: /主画布/ });
     fireEvent.keyDown(window, { key: "2", code: "Digit2", altKey: true });
     expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-1");
 
@@ -285,7 +279,7 @@ describe("TaskDetail", () => {
     });
     render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
-    await openReasoningTab();
+    await screen.findByRole("tab", { name: /主画布/ });
     fireEvent.click(screen.getByRole("button", { name: "↗ sub-1/N3" }));
 
     const pane = await screen.findByTestId("canvas-pane");
@@ -307,7 +301,7 @@ describe("TaskDetail", () => {
     });
     render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
-    await openReasoningTab();
+    await screen.findByRole("tab", { name: /主画布/ });
     fireEvent.click(screen.getByRole("button", { name: "↗ sub-1" }));
 
     const pane = await screen.findByTestId("canvas-pane");
@@ -340,7 +334,7 @@ describe("TaskDetail", () => {
     });
     render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
-    await openReasoningTab();
+    await screen.findByRole("tab", { name: /主画布/ });
     fireEvent.click(await screen.findByRole("button", { name: "↗ ghost/N1" }));
 
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "找不到目标画布：ghost");
@@ -365,83 +359,18 @@ describe("TaskDetail", () => {
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "加载失败");
   });
 
-  it("opens on the 资产 tab by default for a fresh task", async () => {
+  it("renders the asset view as an empty placeholder", () => {
     render(
       <TaskDetail
-        task={task({ id: "fresh-task" })}
+        task={task()}
         client={fakeApi([chain()])}
+        view="assets"
         refreshIntervalMs={1_000_000}
       />,
     );
 
-    const assets = await screen.findByRole("tab", { name: "资产" });
-    expect(assets.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tab", { name: "推理" }).getAttribute("aria-selected")).toBe("false");
-  });
-
-  it("falls back to 推理 when the task has no assets yet", async () => {
-    const api: TaskDetailApi = {
-      ...fakeApi([chain()]),
-      assets: vi.fn(async () => ({ taskId: TASK_ID, revision: 1, groups: {} })),
-    };
-    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
-
-    await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "推理" }).getAttribute("aria-selected")).toBe("true"),
-    );
-  });
-
-  it("stays on 资产 once the user picks it, even when empty", async () => {
-    const api: TaskDetailApi = {
-      ...fakeApi([chain()]),
-      assets: vi.fn(async () => ({ taskId: TASK_ID, revision: 1, groups: {} })),
-    };
-    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
-
-    // 先等回落到推理，再手动点资产。
-    await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "推理" }).getAttribute("aria-selected")).toBe("true"),
-    );
-    fireEvent.click(screen.getByRole("tab", { name: "资产" }));
-    expect(await screen.findByText("尚未从攻击图中推导出资产。")).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "资产" }).getAttribute("aria-selected")).toBe("true");
-  });
-
-  it("remembers the picked tab per task", async () => {
-    const api = fakeApi([chain()]);
-    const { unmount } = render(
-      <TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />,
-    );
-    await screen.findByText("example.com");
-    unmount();
-
-    // 重新挂载同一任务，仍停在「资产」。
-    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
-    expect((await screen.findByRole("tab", { name: "资产" })).getAttribute("aria-selected")).toBe(
-      "true",
-    );
-  });
-
-  it("keeps tab state separate across tasks", async () => {
-    const api = fakeApi([chain()]);
-    const { rerender } = render(
-      <TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />,
-    );
-    await screen.findByText("example.com");
-
-    // 另一个任务没有资产，切过去应回落推理。
-    rerender(
-      <TaskDetail
-        task={task({ id: "t-2", name: "另一个任务" })}
-        client={{
-          ...api,
-          assets: vi.fn(async () => ({ taskId: "t-2", revision: 1, groups: {} })),
-        }}
-        refreshIntervalMs={1_000_000}
-      />,
-    );
-    await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "推理" }).getAttribute("aria-selected")).toBe("true"),
-    );
+    expect(screen.getByLabelText("资产")).toBeTruthy();
+    // 资产页内容暂留空，不应渲染画布。
+    expect(screen.queryByTestId("canvas-pane")).toBeNull();
   });
 });

@@ -13,9 +13,11 @@ import { TaskListPane } from "./ide/TaskListPane.js";
 import { VulnPane } from "./ide/VulnPane.js";
 import {
   DEFAULT_SIDE_COLLAPSE,
+  DEFAULT_TASK_VIEW,
   type OpenTab,
   type SideCollapseState,
   syncTabTitles,
+  type TaskView,
   tabOf,
   toggleSection,
 } from "./ide/workspace-state.js";
@@ -57,6 +59,8 @@ export function App() {
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  /** 当前任务显示哪个视图（推理 / 资产），由标签栏控制。 */
+  const [activeView, setActiveView] = useState<TaskView>(DEFAULT_TASK_VIEW);
   const [collapsed, setCollapsed] = useState<SideCollapseState>(DEFAULT_SIDE_COLLAPSE);
   /** 整个左侧栏横向折叠，腾出全部宽度给主工作区。 */
   const [sidebarHidden, setSidebarHidden] = useState(false);
@@ -230,7 +234,7 @@ export function App() {
       offNew();
       offConfig();
     };
-  }, []);
+  }, [client.listModels]);
 
   /** 任务列表右键菜单触发的生命周期操作。 */
   const runTaskAction = useCallback(
@@ -304,10 +308,12 @@ export function App() {
             <TabBar
               tabs={tabs}
               activeId={activeId}
+              activeView={activeView}
               onActivate={(taskId) => {
                 setActiveId(taskId);
                 window.history.pushState({}, "", taskHash(taskId));
               }}
+              onSelectView={(_taskId, view) => setActiveView(view)}
               onClose={handleCloseTab}
             />
           </div>
@@ -329,7 +335,7 @@ export function App() {
               <PocPanel item={pocItem} onClose={() => setPocItem(null)} />
             </div>
           ) : selected !== null ? (
-            <TaskDetail task={selected} client={client} />
+            <TaskDetail task={selected} client={client} view={activeView} />
           ) : (
             // 还没打开任务时，主区显示首页；新建任务走弹窗，不再占用主区。
             <div className="ide-main-home">

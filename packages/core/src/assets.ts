@@ -173,9 +173,9 @@ export function deriveTaskAssets(
         continue;
       }
       existing.firstSeenAt =
-        existing.firstSeenAt < asset.firstSeenAt ? existing.firstSeenAt : asset.firstSeenAt;
+        existing.firstSeenAt <= asset.firstSeenAt ? existing.firstSeenAt : asset.firstSeenAt;
       existing.lastSeenAt =
-        existing.lastSeenAt > asset.lastSeenAt ? existing.lastSeenAt : asset.lastSeenAt;
+        existing.lastSeenAt >= asset.lastSeenAt ? existing.lastSeenAt : asset.lastSeenAt;
       existing.attributes = { ...existing.attributes, ...asset.attributes };
       for (const node of asset.sourceNodes) {
         if (!existing.sourceNodes.includes(node) && existing.sourceNodes.length < 64) {
