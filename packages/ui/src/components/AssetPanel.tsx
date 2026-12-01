@@ -16,6 +16,8 @@ export interface AssetPanelProps {
   client: AssetPanelApi;
   /** 资产变化时递增，用于重取快照。 */
   refreshKey?: number;
+  /** 首次加载完成时上报资产总数，供父级决定是否停留在本页。 */
+  onLoaded?: (total: number) => void;
 }
 
 /** 展示顺序：先看目标面，再看基础设施，最后是凭据。 */
@@ -46,7 +48,7 @@ function messageOf(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-export function AssetPanel({ taskId, client, refreshKey = 0 }: AssetPanelProps) {
+export function AssetPanel({ taskId, client, refreshKey = 0, onLoaded }: AssetPanelProps) {
   const [data, setData] = useState<TaskAssetView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +62,7 @@ export function AssetPanel({ taskId, client, refreshKey = 0 }: AssetPanelProps) 
         if (!activeRef.current) return;
         setData(next);
         setError(null);
+        onLoaded?.(countAssets(next));
       })
       .catch((reason: unknown) => {
         if (activeRef.current) setError(messageOf(reason));
@@ -143,4 +146,8 @@ function formatAttributes(asset: AssetView): string {
   return Object.entries(asset.attributes)
     .map(([key, value]) => `${key}: ${value}`)
     .join(" · ");
+}
+
+function countAssets(view: TaskAssetView): number {
+  return Object.values(view.groups).reduce((sum, list) => sum + list.length, 0);
 }

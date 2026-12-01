@@ -58,13 +58,16 @@ export const TASK_TAB_LABELS: Readonly<Record<TaskTab, string>> = Object.freeze(
   assets: "资产",
 });
 
-const TASK_TAB_ORDER: readonly TaskTab[] = ["reasoning", "assets"];
+const TASK_TAB_ORDER: readonly TaskTab[] = ["assets", "reasoning"];
+
+/** 任务打开时默认展示的标签。 */
+export const DEFAULT_TASK_TAB: TaskTab = "assets";
 
 /** 每个任务各自记住自己停在哪个标签，切换任务时随之切换。 */
 const ACTIVE_TABS = new Map<string, TaskTab>();
 
 export function readActiveTab(taskId: string): TaskTab {
-  return ACTIVE_TABS.get(taskId) ?? "reasoning";
+  return ACTIVE_TABS.get(taskId) ?? DEFAULT_TASK_TAB;
 }
 
 export function writeActiveTab(taskId: string, tab: TaskTab): void {
@@ -130,9 +133,11 @@ export function TaskDetail({ task, client, refreshIntervalMs = 10_000 }: TaskDet
     readActiveChain(browserStorage(), task.id),
   );
   // 标签与任务绑定：按 task.id 分别记忆，切任务时恢复各自的位置。
-  const [activeTab, setActiveTab] = useState<TaskTab>(
-    () => ACTIVE_TABS.get(task.id) ?? "reasoning",
-  );
+  const [activeTab, setActiveTab] = useState<TaskTab>(() => readActiveTab(task.id));
+  /** 资产页首次加载后上报的总数；null 表示还没拿到。 */
+  const [assetTotal, setAssetTotal] = useState<number | null>(null);
+  /** 用户在本任务里手动选过标签，则不再自动回落。 */
+  const userPickedTabRef = useRef(false);
   const [assetRefreshKey, setAssetRefreshKey] = useState(0);
   const [highlight, setHighlight] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -196,13 +201,27 @@ export function TaskDetail({ task, client, refreshIntervalMs = 10_000 }: TaskDet
 
   // 任务切换时重新读取该任务自己的标签状态。
   useEffect(() => {
-    setActiveTab(ACTIVE_TABS.get(task.id) ?? "reasoning");
+    setActiveTab(readActiveTab(task.id));
+    setAssetTotal(null);
+    userPickedTabRef.current = false;
   }, [task.id]);
+
+  /**
+   * 新任务还没有资产时，停在空白的资产页没有意义：
+   * 自动回落到推理，等资产出现后再由用户自己切回去。
+   */
+  useEffect(() => {
+    if (activeTab !== "assets" || userPickedTabRef.current) return;
+    if (assetTotal !== 0) return;
+    setActiveTab("reasoning");
+    writeActiveTab(task.id, "reasoning");
+  }, [activeTab, assetTotal, task.id]);
 
   const selectTab = useCallback(
     (tab: TaskTab) => {
+      userPickedTabRef.current = true;
       setActiveTab(tab);
-      ACTIVE_TABS.set(task.id, tab);
+      writeActiveTab(task.id, tab);
     },
     [task.id],
   );
@@ -345,6 +364,7 @@ export function TaskDetail({ task, client, refreshIntervalMs = 10_000 }: TaskDet
               taskId={task.id}
               client={client as AssetPanelApi}
               refreshKey={assetRefreshKey}
+              onLoaded={setAssetTotal}
             />
           </div>
         )
