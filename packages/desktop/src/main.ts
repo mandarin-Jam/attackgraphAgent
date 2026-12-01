@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ATTACKGRAPH_EVENT_CHANNEL, type InvokeChannel, type InvokeResult } from "@attackgraph/ipc";
 import { toInvokeFailure } from "@attackgraph/server";
+import { toModelProviderSettings } from "@attackgraph/shared";
 import {
   app,
   BrowserWindow,
@@ -14,6 +15,7 @@ import {
   shell,
 } from "electron";
 import { FileConfigStore } from "./config-store.js";
+import { defaultConfigDir } from "./global-config.js";
 import {
   APP_ORIGIN,
   APP_SCHEME,
@@ -259,16 +261,31 @@ function buildMenu(): void {
 /** Start the backend for the current workspace. */
 async function startBackend(): Promise<void> {
   if (state.workspace === null) return;
-  const { TaskService, VulnIndex } = await import("@attackgraph/server");
+  const { AgentTaskExecutor, TaskService, VulnIndex } = await import("@attackgraph/server");
+  const configStore = new FileConfigStore();
+  const globalConfig = await configStore.providerSettings();
+  const modelConfig = toModelProviderSettings(globalConfig?.model);
+  const configDir = defaultConfigDir();
+
   await service.start({
     workspaceRoot: state.workspace.root,
     uiDir: state.uiDir,
     createService: (workspace) => {
       const vulnIndex = new VulnIndex({ dbPath: workspace.dbPath });
-      return new TaskService({ runsRoot: workspace.tasksDir, vulnIndex });
+      // 没有 executor 时 startTask 只会把状态改成 running 然后什么也不做，
+      // 任务会永远停在「运行中」而没有任何事件。
+      const executor = new AgentTaskExecutor({
+        ...(modelConfig === undefined ? {} : { modelConfig }),
+        ...(globalConfig?.sandbox?.image === undefined
+          ? {}
+          : { toolsetImage: globalConfig.sandbox.image }),
+        toolsFile: join(configDir, "tools.json"),
+        skillsDir: join(configDir, "skills"),
+      });
+      return new TaskService({ runsRoot: workspace.tasksDir, vulnIndex, executor });
     },
     // 让界面能读写真实的 ~/.config/attackgraph/config.yaml。
-    configStore: new FileConfigStore(),
+    configStore,
   });
 }
 

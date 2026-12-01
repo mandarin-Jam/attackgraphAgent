@@ -2,6 +2,7 @@ import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttackgraphApiClient } from "./api/client.js";
 import { ConfigPage } from "./ide/ConfigPage.js";
+import { CreateTaskDialog } from "./ide/CreateTaskDialog.js";
 import { desktopBridge } from "./ide/desktop-bridge.js";
 import { SideSectionPane } from "./ide/SideSectionPane.js";
 import { StatusBar } from "./ide/StatusBar.js";
@@ -19,7 +20,6 @@ import {
   tabOf,
   toggleSection,
 } from "./ide/workspace-state.js";
-import { HomePage } from "./pages/HomePage.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { TaskDetail } from "./pages/TaskDetail.js";
 
@@ -65,6 +65,8 @@ export function App() {
   const [configOpen, setConfigOpen] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  /** 配置里已选的默认模型，用于新建任务时预填。 */
+  const [defaultModel, setDefaultModel] = useState<string>("");
   /**
    * 从漏洞列表点进某个任务时，需要直接落到报告视图并定位那条漏洞。
    * 切到其它任务时必须清空，否则会误开上一个任务的报告。
@@ -186,6 +188,14 @@ export function App() {
     if (bridge === undefined) return;
     const offNew = bridge.onNewTask(() => {
       setCreating(true);
+      // 打开弹窗前把默认模型拉回来预填，失败不影响手动输入。
+      void client
+        .listModels()
+        .then((catalog) => {
+          const first = catalog.models[0]?.value;
+          if (first !== undefined) setDefaultModel((current) => current || first);
+        })
+        .catch(() => undefined);
     });
     const offConfig = bridge.onOpenConfig(() => {
       setConfigOpen(true);
@@ -305,18 +315,8 @@ export function App() {
                   }
                 : {})}
             />
-          ) : creating ? (
-            <div className="ide-create">
-              <HomePage
-                client={client}
-                onSelectTask={(task) => activateTask(task)}
-                initialView="tasks"
-                showViewTabs={false}
-              />
-            </div>
           ) : (
-            // 还没打开任务时，主区直接显示原 web 首页内容（不含其顶部栏，
-            // 顶部栏由 IDE 外壳自己提供）。
+            // 还没打开任务时，主区显示首页；新建任务走弹窗，不再占用主区。
             <div className="ide-main-home">
               <LandingPage client={client} onSelectTask={(task) => activateTask(task)} />
             </div>
@@ -331,6 +331,20 @@ export function App() {
         health={health}
         tabCount={tabs.length}
       />
+
+      {creating && (
+        <CreateTaskDialog
+          api={client}
+          defaultModel={defaultModel}
+          onClose={() => setCreating(false)}
+          onCreated={(task) => {
+            setCreating(false);
+            // 创建即启动：直接打开新任务的详情页。
+            activateTask(task);
+            void loadTasks().catch(() => undefined);
+          }}
+        />
+      )}
     </div>
   );
 }
