@@ -2793,6 +2793,14 @@ button:disabled {
   gap: 1px;
 }
 
+.ide-context-menu-status {
+  padding: 3px 10px 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .ide-context-menu-item {
   border: 0;
   background: none;

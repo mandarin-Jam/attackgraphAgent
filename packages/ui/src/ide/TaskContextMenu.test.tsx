@@ -36,6 +36,7 @@ describe("TaskContextMenu", () => {
       <TaskContextMenu
         x={100}
         y={200}
+        status="running"
         items={menuItemsFor("running")}
         onSelect={onSelect}
         onClose={onClose}

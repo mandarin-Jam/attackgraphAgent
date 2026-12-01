@@ -1,5 +1,5 @@
 import type { TaskRecord } from "@attackgraph/shared";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { menuItemsFor, type TaskAction, TaskContextMenu } from "./TaskContextMenu.js";
 
 export interface TaskListPaneProps {
@@ -9,6 +9,8 @@ export interface TaskListPaneProps {
   onOpen: (task: TaskRecord) => void;
   /** 右键菜单触发的任务操作；不传则不显示菜单。 */
   onAction?: (task: TaskRecord, action: TaskAction) => void;
+  /** 右键时重新取一次最新状态，避免菜单基于过期数据。 */
+  onRefreshTask?: (taskId: string) => Promise<TaskRecord>;
 }
 
 interface MenuState {
@@ -24,8 +26,31 @@ export function TaskListPane({
   loading,
   onOpen,
   onAction,
+  onRefreshTask,
 }: TaskListPaneProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
+
+  // 列表数据更新后（例如状态事件到达），菜单里的状态要跟着走。
+  useEffect(() => {
+    if (menu === null) return;
+    const latest = tasks.find((task) => task.id === menu.task.id);
+    if (latest === undefined || latest === menu.task) return;
+    setMenu((current) => (current === null ? null : { ...current, task: latest }));
+  }, [menu, tasks]);
+
+  const openMenu = (task: TaskRecord, x: number, y: number): void => {
+    setMenu({ task, x, y });
+    if (onRefreshTask === undefined) return;
+    void onRefreshTask(task.id)
+      .then((fresh) => {
+        setMenu((current) =>
+          current === null || current.task.id !== fresh.id ? current : { ...current, task: fresh },
+        );
+      })
+      .catch(() => {
+        // 取不到就用列表里的快照，不影响菜单可用。
+      });
+  };
 
   return (
     <div className="ide-pane">
@@ -44,7 +69,7 @@ export function TaskListPane({
                 onContextMenu={(event) => {
                   if (onAction === undefined) return;
                   event.preventDefault();
-                  setMenu({ task, x: event.clientX, y: event.clientY });
+                  openMenu(task, event.clientX, event.clientY);
                 }}
                 title={`${task.name}\n${task.id}`}
               >
@@ -59,6 +84,7 @@ export function TaskListPane({
         <TaskContextMenu
           x={menu.x}
           y={menu.y}
+          status={menu.task.status}
           items={menuItemsFor(menu.task.status)}
           onSelect={(action) => onAction(menu.task, action)}
           onClose={() => setMenu(null)}

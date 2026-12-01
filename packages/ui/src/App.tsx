@@ -103,6 +103,41 @@ export function App() {
     };
   }, [client, loadTasks]);
 
+  /**
+   * 任务状态实时同步：订阅列表里每个任务的事件流。
+   *
+   * 之前只有 TaskDetail 订阅了「当前打开的任务」，导致侧栏右键菜单与
+   * 底部状态栏在任务自行完成/暂停时停留在旧状态。
+   */
+  const watchIds = useMemo(
+    () =>
+      tasks
+        .map((task) => task.id)
+        .sort()
+        .join(","),
+    [tasks],
+  );
+  useEffect(() => {
+    if (watchIds === "") return;
+    const offs = watchIds.split(",").map((taskId) =>
+      client.watchTask(taskId, (envelope) => {
+        if (envelope.event !== "task.status") return;
+        const payload = envelope.payload as { status?: unknown };
+        if (typeof payload.status !== "string") return;
+        setTasks((current) =>
+          current.map((item) =>
+            item.id === taskId && item.status !== payload.status
+              ? { ...item, status: payload.status as TaskRecord["status"] }
+              : item,
+          ),
+        );
+      }),
+    );
+    return () => {
+      for (const off of offs) off();
+    };
+  }, [client, watchIds]);
+
   // URL 只记录当前激活的任务，刷新后据此恢复标签。
   useEffect(() => {
     let active = true;
@@ -242,6 +277,7 @@ export function App() {
               loading={tasksLoading}
               onOpen={activateTask}
               onAction={runTaskAction}
+              onRefreshTask={(taskId) => client.getTask(taskId)}
             />
           </SideSectionPane>
 

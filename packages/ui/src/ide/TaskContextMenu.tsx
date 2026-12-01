@@ -11,6 +11,8 @@ export interface ContextMenuItem {
 export interface TaskContextMenuProps {
   x: number;
   y: number;
+  /** 任务当前状态，显示在菜单标题上。 */
+  status: string;
   items: readonly ContextMenuItem[];
   onSelect: (action: TaskAction) => void;
   onClose: () => void;
@@ -22,7 +24,7 @@ export interface TaskContextMenuProps {
  * 用绝对定位贴住鼠标位置，并在点击外部、按 Esc、或滚动时关闭。
  * 菜单本身不判断业务状态——哪些项可点由调用方通过 `disabled` 决定。
  */
-export function TaskContextMenu({ x, y, items, onSelect, onClose }: TaskContextMenuProps) {
+export function TaskContextMenu({ x, y, status, items, onSelect, onClose }: TaskContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -65,6 +67,9 @@ export function TaskContextMenu({ x, y, items, onSelect, onClose }: TaskContextM
       aria-label="任务操作"
       style={{ left: `${x}px`, top: `${y}px` }}
     >
+      <div className="ide-context-menu-status" role="presentation">
+        状态：{taskStatusText(status)}
+      </div>
       {items.map((item) => (
         <button
           type="button"
@@ -99,4 +104,17 @@ export function menuItemsFor(status: string): ContextMenuItem[] {
       disabled: status !== "pending" && status !== "running" && status !== "paused",
     },
   ];
+}
+
+/** 任务状态的中文名；右键菜单与状态栏共用这一份映射。 */
+export const TASK_STATUS_TEXT: Readonly<Record<string, string>> = Object.freeze({
+  pending: "待开始",
+  running: "运行中",
+  paused: "已暂停",
+  completed: "已完成",
+  cancelled: "已取消",
+});
+
+export function taskStatusText(status: string): string {
+  return TASK_STATUS_TEXT[status] ?? status;
 }
