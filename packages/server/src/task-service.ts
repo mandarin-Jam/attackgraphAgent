@@ -13,10 +13,10 @@ import {
   renderSvg,
 } from "@attackgraph/layout";
 import { listTaskArtifacts, writeJsonAtomic } from "@attackgraph/reports";
+import { Mailbox } from "@attackgraph/agent";
 import {
   AttackgraphError,
   formatZodError,
-  type GraphNode,
   type GraphProjection,
   type TaskConfigFile,
   TaskConfigFileSchema,
@@ -26,6 +26,7 @@ import {
   type TaskState,
 } from "@attackgraph/shared";
 import { TaskEventStore } from "./event-store.js";
+import { AssetService } from "./asset-service.js";
 import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
 import { SseHub } from "./sse.js";
 import {
@@ -67,18 +68,13 @@ interface TaskRuntime {
   events: TaskEventStore;
   cache: FileLayoutCache;
   positions: FileUserPositionStore;
+  mailbox: Mailbox;
   streamSeq: number;
 }
 
 interface ActiveExecution {
   control: TaskExecutionControl;
   settled: Promise<void>;
-}
-
-export interface UserNodeResult {
-  chain: string;
-  revision: number;
-  node: GraphNode;
 }
 
 export interface ArtifactEntry {
@@ -129,6 +125,7 @@ export class TaskService {
   private readonly executions = new Map<string, ActiveExecution>();
   private readonly specs = new Map<string, TaskSpec>();
   private readonly executor: TaskExecutor | undefined;
+  private readonly assetService: AssetService;
   private initialized = false;
   private shuttingDown = false;
 
@@ -142,6 +139,7 @@ export class TaskService {
     });
     this.hub = options.hub ?? new SseHub();
     this.executor = options.executor;
+    this.assetService = new AssetService(options.now === undefined ? {} : { now: options.now });
   }
 
   /**
@@ -516,6 +514,48 @@ export class TaskService {
     return { taskId: id, artifacts: await listTaskArtifacts(record.runDir) };
   }
 
+  /** Every canvas of one task, used by asset derivation and the reports view. */
+  private async projectionsOf(id: string): Promise<GraphProjection[]> {
+    const record = this.getTask(id);
+    const runtime = await this.runtimeFor(record);
+    return record.chains.map((chain) => runtime.events.projectionOf(chain));
+  }
+
+  /** Derived asset set for the task asset page; recomputed from the canvases. */
+  async assets(id: string): Promise<{ taskId: string; revision: number; groups: unknown }> {
+    const record = this.getTask(id);
+    const projections = await this.projectionsOf(id);
+    return this.assetService.grouped(record.runDir, id, projections);
+  }
+
+  /** Recompute and persist `assets.json`. */
+  async refreshAssets(id: string): Promise<{ taskId: string; revision: number; total: number }> {
+    const record = this.getTask(id);
+    const projections = await this.projectionsOf(id);
+    const summary = await this.assetService.summary(record.runDir, id, projections);
+    return { taskId: summary.taskId, revision: summary.revision, total: summary.total };
+  }
+
+  /** Conversation history for the chat panel. */
+  async messages(id: string, agent?: string): Promise<unknown[]> {
+    const record = this.getTask(id);
+    const runtime = await this.runtimeFor(record);
+    return runtime.mailbox.history(agent);
+  }
+
+  /** Post a message from the user agent into the task mailbox. */
+  async postMessage(
+    id: string,
+    input: { from: string; to: string; kind: string; body: string; refs?: string[] },
+  ): Promise<unknown> {
+    const record = this.getTask(id);
+    if (record.status === "completed" || record.status === "cancelled") {
+      throw new AttackgraphError("INVALID_STATE", "task is finished", { task: id });
+    }
+    const runtime = await this.runtimeFor(record);
+    return runtime.mailbox.append(input as never);
+  }
+
   async reports(id: string): Promise<TaskReports> {
     const record = this.getTask(id);
     let summary: string | null = null;
@@ -582,6 +622,7 @@ export class TaskService {
       events,
       cache: new FileLayoutCache(join(record.runDir, RUN_DIRS.layout)),
       positions: new FileUserPositionStore(join(record.runDir, RUN_DIRS.layout)),
+      mailbox: new Mailbox({ dir: join(record.runDir, RUN_DIRS.messages) }),
       streamSeq: 0,
     };
     this.runtimes.set(record.id, runtime);

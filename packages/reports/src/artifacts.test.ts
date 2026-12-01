@@ -51,7 +51,7 @@ describe("taskRunPaths / ensureTaskRunDir", () => {
   it("creates the standard directory skeleton", async () => {
     await ensureTaskRunDir(runDir);
     const entries = (await readdir(runDir)).sort();
-    expect(entries).toEqual(["layout", "render", "vulnerabilities", "workspace"]);
+    expect(entries).toEqual(["layout", "messages", "render", "vulnerabilities", "workspace"]);
   });
 });
 

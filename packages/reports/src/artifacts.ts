@@ -17,6 +17,8 @@ export const TASK_RUN_FILES = Object.freeze({
   vulnerabilitiesCsv: "vulnerabilities.csv",
   coverage: "coverage.json",
   sarif: "report.sarif",
+  /** Derived asset view over the task canvases. */
+  assetsJson: "assets.json",
 });
 
 export const TASK_RUN_DIRS = Object.freeze({
@@ -25,6 +27,8 @@ export const TASK_RUN_DIRS = Object.freeze({
   vulnerabilities: "vulnerabilities",
   /** Host path bind-mounted into every task container at `/workspace`. */
   workspace: "workspace",
+  /** Inter-agent mailbox: `mailbox.jsonl` + `cursors.json`. */
+  messages: "messages",
 });
 
 export interface TaskRunPaths {
@@ -40,6 +44,8 @@ export interface TaskRunPaths {
   renderDir: string;
   vulnerabilitiesDir: string;
   workspaceDir: string;
+  assetsJson: string;
+  messagesDir: string;
 }
 
 export interface ArtifactFile {
@@ -63,6 +69,8 @@ export function taskRunPaths(runDir: string): TaskRunPaths {
     renderDir: join(runDir, TASK_RUN_DIRS.render),
     vulnerabilitiesDir: join(runDir, TASK_RUN_DIRS.vulnerabilities),
     workspaceDir: join(runDir, TASK_RUN_DIRS.workspace),
+    assetsJson: join(runDir, TASK_RUN_FILES.assetsJson),
+    messagesDir: join(runDir, TASK_RUN_DIRS.messages),
   };
 }
 
@@ -75,6 +83,7 @@ export async function ensureTaskRunDir(runDir: string): Promise<TaskRunPaths> {
     mkdir(paths.renderDir, { recursive: true }),
     mkdir(paths.vulnerabilitiesDir, { recursive: true }),
     mkdir(paths.workspaceDir, { recursive: true }),
+    mkdir(paths.messagesDir, { recursive: true }),
   ]);
   return paths;
 }

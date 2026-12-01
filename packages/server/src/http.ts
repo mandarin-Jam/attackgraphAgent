@@ -323,6 +323,33 @@ async function route(
     return;
   }
 
+  // Derived asset view for the task asset page.
+  if (parts.length === 4 && parts[0] === "api" && parts[3] === "assets") {
+    if (method === "GET") {
+      sendJson(res, 200, await service.assets(taskId));
+      return;
+    }
+    if (method === "POST") {
+      sendJson(res, 200, await service.refreshAssets(taskId));
+      return;
+    }
+  }
+
+  // Inter-agent mailbox, surfaced by the persistent chat panel.
+  if (parts.length === 4 && parts[3] === "messages") {
+    if (method === "GET") {
+      sendJson(res, 200, {
+        taskId,
+        messages: await service.messages(taskId, url.searchParams.get("agent") ?? undefined),
+      });
+      return;
+    }
+    if (method === "POST") {
+      sendJson(res, 201, await service.postMessage(taskId, (await readJsonBody(req)) as never));
+      return;
+    }
+  }
+
   if (
     parts.length === 8 &&
     parts[3] === "chains" &&
