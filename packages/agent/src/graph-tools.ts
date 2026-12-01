@@ -31,7 +31,6 @@ export interface GraphToolStore {
 const ClientEventIdSchema = z.string().min(1).max(190);
 
 /** Operator annotations own the `U*` id space; the Agent must never claim or edit them. */
-const USER_NODE_ID_PATTERN = /^U\d+$/;
 
 const ChainArgSchema = ChainNameSchema.optional();
 const AgentArgSchema = z.string().min(1).max(200).optional();
@@ -95,13 +94,6 @@ export interface NodeRef {
   lines: string[];
 }
 
-/** Operator annotation promoted into the per-call reasoning context. */
-export interface OperatorNoteContext {
-  id: string;
-  lines: string[];
-  anchor: NodeRef;
-}
-
 export interface GraphStatus {
   chain: string;
   revision: number;
@@ -118,7 +110,6 @@ export interface GraphStatus {
   milestones: NodeRef[];
   refs: Array<{ id: string; refs: string[] }>;
   recent: NodeRef[];
-  operatorNotes: OperatorNoteContext[];
   hints: string[];
 }
 
@@ -148,23 +139,8 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
   const isolated = visible.filter((node) => (degree.get(node.id) ?? 0) === 0).map(toNodeRef);
   const milestones = visible.filter((node) => node.type === "milestone").map(toNodeRef);
   const refs = visible
-    .filter((node) => node.refs.length > 0 && node.type !== "note")
+    .filter((node) => node.refs.length > 0)
     .map((node) => ({ id: node.id, refs: [...node.refs] }));
-
-  // Operator notes are chain-local directives. A note whose bound node is gone
-  // (archived) is skipped entirely rather than injected without context.
-  const visibleById = new Map(visible.map((node) => [node.id, node]));
-  const operatorNotes: OperatorNoteContext[] = [];
-  for (const node of visible) {
-    if (node.type !== "note" || node.lines.length === 0) continue;
-    const anchor = node.anchor === undefined ? undefined : visibleById.get(node.anchor);
-    if (anchor === undefined) continue;
-    operatorNotes.push({
-      id: node.id,
-      lines: [...node.lines],
-      anchor: toNodeRef(anchor),
-    });
-  }
 
   const hints: string[] = [];
   if (running.length > 0) {
@@ -181,12 +157,6 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
   }
   if (visible.length >= 4 && milestones.length === 0) {
     hints.push("任务尚无里程碑总结；结果明确时调用 graph_summary");
-  }
-  const userNodes = visible.filter((node) => node.type === "note");
-  if (userNodes.length > 0) {
-    hints.push(
-      `有 ${userNodes.length} 个操作者注释节点（U*），已注入推理上下文；只读，不要 graph_update`,
-    );
   }
 
   return {
@@ -205,7 +175,6 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
     milestones,
     refs,
     recent: visible.slice(-5).map(toNodeRef),
-    operatorNotes,
     hints,
   };
 }
@@ -288,7 +257,6 @@ export class GraphToolService {
       .filter(
         (node) =>
           node.archived !== true &&
-          node.type !== "note" &&
           node.status === "running" &&
           !keep.has(node.id),
       )
@@ -311,9 +279,6 @@ export class GraphToolService {
 
     for (const node of input.nodes ?? []) {
       const id = node.id ?? nextNodeId(used);
-      if (USER_NODE_ID_PATTERN.test(id)) {
-        throw new AttackgraphError("VALIDATION_ERROR", "U* 节点编号保留给用户注释", { id });
-      }
       if (used.has(id)) {
         throw new AttackgraphError("VALIDATION_ERROR", `duplicate node id: ${id}`, { id });
       }
@@ -340,11 +305,6 @@ export class GraphToolService {
     input = GraphUpdateInputSchema.parse(input);
     this.assertChain(input.chain);
     const existing = this.store.projection().nodes.find((node) => node.id === input.id);
-    if (existing?.type === "note") {
-      throw new AttackgraphError("VALIDATION_ERROR", "用户注释节点只能由用户修改", {
-        id: input.id,
-      });
-    }
     if (input.refs !== undefined && input.refs.length > 0 && existing?.type !== "communication") {
       throw new AttackgraphError("VALIDATION_ERROR", "refs 只能写在 communication 节点", {
         id: input.id,

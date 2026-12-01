@@ -39,11 +39,14 @@ export const MailboxCursorSchema = z.record(z.string(), z.number().int().min(0))
 
 export type MailboxCursor = z.infer<typeof MailboxCursorSchema>;
 
-/** What a caller supplies when appending; seq and id are assigned by the store. */
 export const MailboxAppendSchema = MailboxMessageSchema.omit({
   id: true,
   seq: true,
   createdAt: true,
+}).extend({
+  // Optional on input so callers can omit an empty ref list; the stored
+  // message always carries an array.
+  refs: z.array(RefSchema).max(16).optional(),
 });
 
-export type MailboxAppend = z.infer<typeof MailboxAppendSchema>;
+export type MailboxAppend = z.input<typeof MailboxAppendSchema>;

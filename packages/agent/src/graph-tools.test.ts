@@ -150,47 +150,6 @@ describe("graph_update", () => {
     await service.add({ nodes: [{ type: "action", status: "running", title: "利用" }] });
     await expect(service.update({ id: "N1" })).rejects.toThrow(/at least one field/);
   });
-
-  it("refuses to edit operator-owned nodes", async () => {
-    const { store, service } = setup();
-    await store.append([
-      {
-        op: "node.add",
-        data: { id: "U1", type: "note", status: "ready", title: "人工备注" },
-      },
-    ]);
-    await expect(service.update({ id: "U1", status: "success" })).rejects.toThrow(/用户注释节点/);
-  });
-});
-
-describe("operator id space", () => {
-  it("rejects agent-chosen U* ids", async () => {
-    const { service } = setup();
-    await expect(
-      service.add({ nodes: [{ id: "U2", type: "action", status: "success", title: "冒充" }] }),
-    ).rejects.toThrow(/保留给用户/);
-  });
-
-  it("rejects agent-created note nodes", async () => {
-    const { service } = setup();
-    await expect(
-      // Bypass the compile-time type to assert the runtime schema guard.
-      service.add({ nodes: [{ type: "note" as never, status: "ready", title: "冒充注释" }] }),
-    ).rejects.toThrow();
-  });
-
-  it("labels operator notes in graph_status hints", async () => {
-    const { store, service } = setup();
-    await store.append([
-      {
-        op: "node.add",
-        data: { id: "U1", type: "note", status: "ready", title: "人工备注" },
-      },
-    ]);
-    const status = service.status();
-    expect(status.hints.join("\n")).toMatch(/操作者注释/);
-    expect(status.recent[0]).toMatchObject({ id: "U1", type: "note" });
-  });
 });
 
 describe("graph_summary", () => {

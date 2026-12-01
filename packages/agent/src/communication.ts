@@ -378,7 +378,7 @@ export function createMessageDeliveryFilter(
     const links = new GraphToolService(options.store);
     const currentlyRunning = options.store
       .projection()
-      .nodes.filter((node) => node.status === "running" && node.type !== "note");
+      .nodes.filter((node) => node.status === "running");
     for (const node of currentlyRunning) {
       await links.update({ id: node.id, status: "suspended" });
     }
