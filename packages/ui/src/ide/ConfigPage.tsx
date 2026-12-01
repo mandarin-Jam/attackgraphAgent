@@ -6,17 +6,16 @@ import type {
 } from "@attackgraph/shared";
 import { MODEL_PROVIDERS } from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FloatingDialog } from "../components/FloatingDialog.js";
 
-export interface ConfigDialogApi {
+export interface ConfigPageApi {
   listModels(): Promise<ModelCatalog>;
   getConfig(): Promise<GlobalConfigView>;
   updateConfig(patch: GlobalConfigUpdate): Promise<GlobalConfigView>;
   health?(): Promise<{ status: string }>;
 }
 
-export interface ConfigDialogProps {
-  api: ConfigDialogApi;
+export interface ConfigPageProps {
+  api: ConfigPageApi;
   serverUrl?: string | undefined;
   onClose: () => void;
 }
@@ -47,11 +46,11 @@ interface FormState {
 const EMPTY_FORM: FormState = { provider: "", apiKey: "", baseUrl: "", sandboxImage: "" };
 
 /**
- * 配置面板：编辑 `~/.config/attackgraph/config.yaml` 的全部字段。
+ * 配置页面：占据主工作区，编辑 `~/.config/attackgraph/config.yaml` 的全部字段。
  *
  * 密钥是只写的——读取时只告知是否已设置，输入框留空表示保持原值。
  */
-export function ConfigDialog({ api, serverUrl, onClose }: ConfigDialogProps) {
+export function ConfigPage({ api, serverUrl, onClose }: ConfigPageProps) {
   const [config, setConfig] = useState<GlobalConfigView | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
@@ -168,15 +167,38 @@ export function ConfigDialog({ api, serverUrl, onClose }: ConfigDialogProps) {
   const needsBaseUrl = form.provider === "openai-compatible";
 
   return (
-    <FloatingDialog titleId="config-dialog-title" className="config-dialog">
-      <header className="floating-dialog-header">
-        <h2 id="config-dialog-title">配置</h2>
-        <button type="button" className="button button-small" onClick={onClose} title="关闭">
-          ×
-        </button>
+    <div className="config-page">
+      <header className="config-page-header">
+        <h2>配置</h2>
+        <div className="config-page-header-actions">
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={save}
+            disabled={saving || loading}
+          >
+            {saving ? "保存中…" : "保存"}
+          </button>
+          <button
+            type="button"
+            className="button button-small"
+            onClick={clearKey}
+            disabled={saving || !hasKey}
+            title="删除已保存的 API Key"
+          >
+            清除密钥
+          </button>
+          <button type="button" className="button button-small" onClick={load} disabled={loading}>
+            重新读取
+          </button>
+          <button type="button" className="button button-small" onClick={onClose} title="返回">
+            返回
+          </button>
+          {saved && <span className="config-saved">已保存</span>}
+        </div>
       </header>
 
-      <div className="config-body">
+      <div className="config-page-body">
         <section className="config-section">
           <h3>运行环境</h3>
           <dl className="config-kv">
@@ -266,30 +288,6 @@ export function ConfigDialog({ api, serverUrl, onClose }: ConfigDialogProps) {
           </div>
         </section>
 
-        <div className="config-actions">
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={save}
-            disabled={saving || loading}
-          >
-            {saving ? "保存中…" : "保存"}
-          </button>
-          <button
-            type="button"
-            className="button button-small"
-            onClick={clearKey}
-            disabled={saving || !hasKey}
-            title="删除已保存的 API Key"
-          >
-            清除密钥
-          </button>
-          <button type="button" className="button button-small" onClick={load} disabled={loading}>
-            重新读取
-          </button>
-          {saved && <span className="config-saved">已保存</span>}
-        </div>
-
         <section className="config-section">
           <h3>可用模型</h3>
           {loading && models.length === 0 ? (
@@ -323,6 +321,6 @@ export function ConfigDialog({ api, serverUrl, onClose }: ConfigDialogProps) {
           </div>
         )}
       </div>
-    </FloatingDialog>
+    </div>
   );
 }

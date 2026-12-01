@@ -2,7 +2,7 @@
 import type { GlobalConfigUpdate, GlobalConfigView } from "@attackgraph/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConfigDialog } from "./ConfigDialog.js";
+import { ConfigPage } from "./ConfigPage.js";
 
 afterEach(() => {
   cleanup();
@@ -13,7 +13,7 @@ const view = (overrides: Partial<GlobalConfigView> = {}): GlobalConfigView => ({
   ...overrides,
 });
 
-type Api = Parameters<typeof ConfigDialog>[0]["api"];
+type Api = Parameters<typeof ConfigPage>[0]["api"];
 
 const makeApi = (overrides: Partial<Api> = {}): Api => ({
   listModels: vi.fn(async () => ({ models: [], errors: [] })),
@@ -23,10 +23,10 @@ const makeApi = (overrides: Partial<Api> = {}): Api => ({
   ...overrides,
 });
 
-describe("ConfigDialog", () => {
+describe("ConfigPage", () => {
   it("fills the form from the loaded config and never echoes the key", async () => {
     render(
-      <ConfigDialog
+      <ConfigPage
         api={makeApi({
           getConfig: vi.fn(async () =>
             view({
@@ -46,7 +46,7 @@ describe("ConfigDialog", () => {
 
   it("saves provider, base url and sandbox image", async () => {
     const updateConfig = vi.fn(async (_patch: GlobalConfigUpdate) => view());
-    render(<ConfigDialog api={makeApi({ updateConfig })} onClose={vi.fn()} />);
+    render(<ConfigPage api={makeApi({ updateConfig })} onClose={vi.fn()} />);
     await screen.findByText("运行环境");
 
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "openai" } });
@@ -67,7 +67,7 @@ describe("ConfigDialog", () => {
 
   it("omits api_key when the field is left blank", async () => {
     const updateConfig = vi.fn(async (_patch: GlobalConfigUpdate) => view());
-    render(<ConfigDialog api={makeApi({ updateConfig })} onClose={vi.fn()} />);
+    render(<ConfigPage api={makeApi({ updateConfig })} onClose={vi.fn()} />);
     await screen.findByText("运行环境");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateConfig).toHaveBeenCalled());
@@ -76,7 +76,7 @@ describe("ConfigDialog", () => {
 
   it("sends the typed api key when provided", async () => {
     const updateConfig = vi.fn(async (_patch: GlobalConfigUpdate) => view());
-    render(<ConfigDialog api={makeApi({ updateConfig })} onClose={vi.fn()} />);
+    render(<ConfigPage api={makeApi({ updateConfig })} onClose={vi.fn()} />);
     await screen.findByText("运行环境");
     fireEvent.change(screen.getByPlaceholderText("尚未设置"), {
       target: { value: "sk-secret" },
@@ -91,7 +91,7 @@ describe("ConfigDialog", () => {
       view({ model: { has_api_key: false } }),
     );
     render(
-      <ConfigDialog
+      <ConfigPage
         api={makeApi({
           getConfig: vi.fn(async () => view({ model: { has_api_key: true } })),
           updateConfig,
@@ -107,7 +107,7 @@ describe("ConfigDialog", () => {
   });
 
   it("disables clearing when no key is stored", async () => {
-    render(<ConfigDialog api={makeApi()} onClose={vi.fn()} />);
+    render(<ConfigPage api={makeApi()} onClose={vi.fn()} />);
     await screen.findByText("运行环境");
     expect((screen.getByRole("button", { name: "清除密钥" }) as HTMLButtonElement).disabled).toBe(
       true,
@@ -115,7 +115,7 @@ describe("ConfigDialog", () => {
   });
 
   it("marks base url as required for openai-compatible", async () => {
-    render(<ConfigDialog api={makeApi()} onClose={vi.fn()} />);
+    render(<ConfigPage api={makeApi()} onClose={vi.fn()} />);
     await screen.findByText("运行环境");
     fireEvent.change(screen.getByRole("combobox"), {
       target: { value: "openai-compatible" },
@@ -125,7 +125,7 @@ describe("ConfigDialog", () => {
 
   it("lists discovered models", async () => {
     render(
-      <ConfigDialog
+      <ConfigPage
         api={makeApi({
           listModels: vi.fn(async () => ({
             models: [{ value: "openai/gpt-4o", provider: "openai", model: "gpt-4o" }],
@@ -140,7 +140,7 @@ describe("ConfigDialog", () => {
 
   it("surfaces save failures", async () => {
     render(
-      <ConfigDialog
+      <ConfigPage
         api={makeApi({
           updateConfig: vi.fn(async (_patch: GlobalConfigUpdate) => {
             throw new Error("openai-compatible provider 必须配置 base_url");
@@ -157,13 +157,13 @@ describe("ConfigDialog", () => {
     );
   });
 
-  it("closes on Escape and on the × button", async () => {
+  it("closes on Escape and on the 返回 button", async () => {
     const onClose = vi.fn();
-    render(<ConfigDialog api={makeApi()} onClose={onClose} />);
+    render(<ConfigPage api={makeApi()} onClose={onClose} />);
     await screen.findByText("配置");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTitle("关闭"));
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

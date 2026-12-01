@@ -1,4 +1,3 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   app,
@@ -185,17 +184,9 @@ function buildMenu(): void {
       label: "配置",
       submenu: [
         {
-          label: "打开配置…",
+          label: "配置",
           accelerator: "CmdOrCtrl+,",
           click: () => sendToFocused("attackgraph:open-config"),
-        },
-        { type: "separator" },
-        {
-          label: "打开配置文件",
-          click: () => {
-            // 逐用户配置；不存在时 openPath 会返回错误字符串，忽略即可。
-            void shell.openPath(join(homedir(), ".config", "attackgraph", "config.yaml"));
-          },
         },
       ],
     },
