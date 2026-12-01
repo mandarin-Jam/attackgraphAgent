@@ -834,13 +834,18 @@ button:disabled {
   position: fixed;
   z-index: 100;
   inset: 0;
-  display: grid;
+  display: flex;
   overflow: auto;
   padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
     max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
   background: rgb(0 0 0 / 62%);
   backdrop-filter: blur(3px);
-  place-items: center;
+}
+
+/* margin:auto 在 flex 容器里同时实现水平与垂直居中，
+ * 且内容超过视口时不会像 place-items 那样把顶部裁掉。 */
+.modal-backdrop > .modal {
+  margin: auto;
 }
 
 .modal {
@@ -3018,7 +3023,7 @@ button:disabled {
 
 .create-task {
   width: min(560px, 100%);
-  align-self: start;
+  /* 沿用 .modal-backdrop 的 place-items: center，弹窗始终居中。 */
 }
 
 .create-task-body {
