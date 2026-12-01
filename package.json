@@ -15,10 +15,7 @@
   },
   "scripts": {
     "build": "tsc -b && pnpm --filter @attackgraph/ui build",
-    "build:release": "pnpm build && pnpm --filter @attackgraph/release build",
     "build:desktop": "tsc -b && npm run build --workspace @attackgraph/ui && npm run build --workspace @attackgraph/desktop",
-    "package": "pnpm build:release",
-    "test:package": "bash scripts/package-e2e.sh",
     "clean": "tsc -b --clean && rm -rf packages/*/dist",
     "typecheck": "tsc -b",
     "lint": "biome check .",
@@ -27,13 +24,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:e2e": "pnpm build && playwright test",
-    "test:e2e:ui": "pnpm build && playwright test --ui",
     "test:docker": "ATTACKGRAPH_DOCKER_TESTS=1 vitest run packages/sandbox/src/docker.integration.test.ts",
     "build:toolset": "bash scripts/build-toolset.sh",
     "publish:toolset": "bash scripts/publish-toolset.sh",
     "test:toolset": "bash scripts/smoke-toolset.sh",
-    "lab:web-ctf": "node fixtures/web-ctf-lab/server.mjs"
+    "lab:web-ctf": "node fixtures/web-ctf-lab/server.mjs",
+    "package": "pnpm --filter @attackgraph/desktop package"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

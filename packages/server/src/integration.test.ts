@@ -19,8 +19,7 @@ import {
 } from "@attackgraph/reports";
 import type { TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type StartedHttpServer, startHttpServer } from "./http.js";
-import { TaskService } from "./task-service.js";
+import { type TaskEvent, TaskService } from "./task-service.js";
 
 /**
  * INT-1..6: compose the real service, event store, layout, reports, and
@@ -29,7 +28,6 @@ import { TaskService } from "./task-service.js";
 
 let root: string;
 let service: TaskService;
-let started: StartedHttpServer | undefined;
 let id = 0;
 
 const config: TaskConfigFile = {
@@ -68,61 +66,30 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  if (started !== undefined) {
-    started.server.closeAllConnections();
-    await started.close();
-  }
-  started = undefined;
   await service.stop();
   await rm(root, { recursive: true, force: true });
 });
 
-async function readUntil(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  predicate: (text: string) => boolean,
-  timeoutMs = 3000,
-): Promise<string> {
-  const decoder = new TextDecoder();
-  let text = "";
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate(text)) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error(`SSE timeout; received: ${JSON.stringify(text)}`);
-    const chunk = await Promise.race([
-      reader.read(),
-      new Promise<never>((_resolve, reject) =>
-        setTimeout(() => reject(new Error(`SSE timeout: ${text}`)), remaining),
-      ),
-    ]);
-    if (chunk.done) break;
-    text += decoder.decode(chunk.value, { stream: true });
-  }
-  return text;
-}
-
-describe("INT-1 service → graph → layout → SSE", () => {
+describe("INT-1 service → graph → layout → events", () => {
   it("creates and starts a task, records events, and serves layout/SVG live", async () => {
-    started = await startHttpServer(service, { port: 0 });
+    const record = await service.createTask(config);
+    const started = await service.startTask(record.id);
+    expect(started.id).toBe("task-1");
+    expect(started.status).toBe("running");
 
-    const created = await fetch(`${started.url}/api/tasks`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(config),
+    // 事件总线直接产出结构化事件，无需任何传输层。
+    const received: TaskEvent[] = [];
+    const off = service.hub.subscribe(record.id, {
+      write: (event) => {
+        received.push(event);
+        return true;
+      },
     });
-    const record = (await created.json()) as { id: string; runDir: string; status: string };
-    expect(record.id).toBe("task-1");
-    expect(record.status).toBe("running");
-
-    const controller = new AbortController();
-    const stream = await fetch(`${started.url}/api/tasks/${record.id}/stream`, {
-      signal: controller.signal,
+    received.push(service.taskStatusFrame(record.id));
+    expect(received.at(-1)).toMatchObject({
+      event: "task.status",
+      payload: { id: "task-1", status: "running" },
     });
-    const reader = stream.body?.getReader();
-    expect(reader).toBeDefined();
-    if (reader === undefined) return;
-
-    let frames = await readUntil(reader, (text) => text.includes("event: task.status"));
-    expect(frames).toContain('"status":"running"');
 
     const events = await service.eventStore(record.id);
     await events.append("root", [
@@ -132,10 +99,11 @@ describe("INT-1 service → graph → layout → SSE", () => {
       { op: "edge.add", data: { from: "N1", to: "N2" } },
     ]);
 
-    frames = await readUntil(reader, (text) => text.includes("event: graph.revision"));
-    expect(frames).toContain('"chain":"root","revision":4');
-    await reader.cancel().catch(() => undefined);
-    controller.abort();
+    expect(received).toContainEqual({
+      event: "graph.revision",
+      payload: { chain: "root", revision: 4 },
+    });
+    off();
 
     const layout = await service.layout(record.id, "root");
     expect(layout.nodes.map((node) => node.id)).toEqual(["N1", "N2"]);

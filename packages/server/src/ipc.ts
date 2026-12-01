@@ -16,14 +16,14 @@ import {
   TaskConfigFileSchema,
 } from "@attackgraph/shared";
 import type { ConfigStore } from "./config-store.js";
-import type { SseHub } from "./sse.js";
-import type { TaskService, VulnScope } from "./task-service.js";
+import type { EventHub } from "./event-hub.js";
+import type { TaskEvent, TaskService, VulnScope } from "./task-service.js";
 
 /**
- * IPC 传输层：与 http.ts 一一对应的请求分发，但不经过网络。
+ * IPC 传输层：渲染进程与主进程之间的请求分发，不经过网络。
  *
  * 桌面主进程通过 `ipcMain.handle` 调用 `invoke`，把结果直接送到渲染进程；
- * 事件推送走 `onEvent`，由主进程转发成 `webContents.send`。
+ * 事件推送走 `watch`，由主进程转发成 `webContents.send`。
  */
 
 export type IpcHandler = <C extends keyof AttackgraphInvokeMap>(
@@ -66,7 +66,7 @@ function requireString(input: Record<string, unknown>, key: string): string {
   return value;
 }
 
-/** 只把事件信封发给订阅了该任务与事件的接收方。 */
+/** 只把事件信封发给订阅了该任务的接收方。 */
 class EventFanout {
   private readonly listeners = new Map<string, Set<IpcEventSink>>();
 
@@ -84,46 +84,16 @@ class EventFanout {
     return this.listeners.get(taskId)?.size ?? 0;
   }
 
-  emit(taskId: string, chunk: string): void {
+  emit(taskId: string, event: TaskEvent): void {
     const set = this.listeners.get(taskId);
     if (set === undefined || set.size === 0) return;
-    for (const envelope of parseFrames(taskId, chunk)) {
-      for (const sink of [...set]) sink(envelope);
-    }
+    const envelope: AttackgraphEventEnvelope = {
+      taskId,
+      event: event.event,
+      payload: event.payload as AttackgraphEventMap[AttackgraphEventName],
+    };
+    for (const sink of [...set]) sink(envelope);
   }
-}
-
-/**
- * SSE 帧 → 事件信封。服务端仍然按 SSE 格式产出，因为它同时服务浏览器模式；
- * 这里解析成结构化对象，渲染进程不必再处理文本协议。
- */
-export function parseFrames(taskId: string, chunk: string): AttackgraphEventEnvelope[] {
-  const out: AttackgraphEventEnvelope[] = [];
-  for (const block of chunk.split("\n\n")) {
-    if (block.trim() === "" || block.startsWith(":")) continue;
-    let name: string | null = null;
-    let data: string | null = null;
-    for (const line of block.split("\n")) {
-      if (line.startsWith("event: ")) name = line.slice("event: ".length).trim();
-      else if (line.startsWith("data: ")) data = line.slice("data: ".length).trim();
-    }
-    if (name === null || data === null) continue;
-    let payload: unknown;
-    try {
-      payload = JSON.parse(data);
-    } catch {
-      continue;
-    }
-    if (typeof payload !== "object" || payload === null) continue;
-    if (name === "task.status" || name === "graph.revision" || name === "artifact.ready") {
-      out.push({
-        taskId,
-        event: name as AttackgraphEventName,
-        payload: payload as AttackgraphEventMap[AttackgraphEventName],
-      });
-    }
-  }
-  return out;
 }
 
 export interface IpcBridge {
@@ -142,12 +112,12 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
     (() =>
       discoverModels(options.modelConfig === undefined ? {} : { config: options.modelConfig }));
 
-  // 服务端仍然往 hub 里写 SSE 文本；这里订阅同名频道，转成结构化事件。
-  const hub: SseHub = service.hub;
+  // 服务端把结构化事件投进 EventHub；这里订阅同名频道，转发给 IPC 订阅者。
+  const hub: EventHub<TaskEvent> = service.hub;
   const tapTask = (taskId: string): (() => void) =>
     hub.subscribe(taskId, {
-      write: (chunk) => {
-        fanout.emit(taskId, chunk);
+      write: (event) => {
+        fanout.emit(taskId, event);
         return true;
       },
     });
@@ -297,13 +267,13 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
     invoke,
     fanout,
     watch: async (taskId, sink) => {
-      // 通道存在性检查：任务不存在时立刻报错，和 HTTP 的握手前校验一致。
+      // 任务不存在时立刻报错，不建立订阅。
       service.getTask(taskId);
       const offFanout = fanout.subscribe(taskId, sink);
       const offHub = tapTask(taskId);
-      // 首帧：把当前状态直接推给新订阅者，替代 SSE 的连接首包。
-      const initial = parseFrames(taskId, service.taskStatusFrame(taskId));
-      for (const envelope of initial) sink(envelope);
+      // 首帧：把当前状态直接推给新订阅者，省去一次额外请求。
+      const initial = service.taskStatusFrame(taskId);
+      fanout.emit(taskId, initial);
       return () => {
         offFanout();
         offHub();

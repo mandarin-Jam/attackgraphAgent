@@ -8,7 +8,7 @@
 
 ## 分层说明
 
-- **接入层**：桌面应用（Electron）主进程直接内嵌任务服务，渲染进程通过 **IPC** 调用，不监听任何网络端口；界面资源由自定义 `app://bundle/` 协议从磁盘读取。CLI 仍通过 loopback HTTP/SSE 访问（`attackgraph serve`），与桌面端共用同一套业务层。
+- **接入层**：桌面应用（Electron）主进程直接内嵌任务服务，渲染进程通过 **IPC** 调用，不监听任何网络端口；界面资源由自定义 `app://bundle/` 协议从磁盘读取。项目不提供 CLI/headless 模式。
 - **首次启动**：`bootstrap` 创建 `~/.config/attackgraph/` 与空的 `skills/`，交互式把模型 API 配置与默认沙箱镜像写入 `config.yaml` 并拉取镜像；技能包与工具目录只从该目录读取，不随包内置。
 - **任务编排**：`TaskService` / `TaskRegistry` 管理任务生命周期与运行目录，`AgentTaskExecutor` 启动多 Agent 运行时（root 协调 + 子 Agent）并在终态落盘报告。
 - **Agent 运行时**：模型密钥只留在宿主；root agent 通过 `create_agent` 派生 subagent（可选用技能装配），`communicate` 负责跨 Agent 通信，检查点把当前图上下文注入每次模型调用。
@@ -24,11 +24,10 @@
 %%{init: {"theme":"base","themeVariables":{"fontSize":"15px","primaryColor":"#eff6ff","primaryBorderColor":"#60a5fa","primaryTextColor":"#0f172a","lineColor":"#64748b"},"flowchart":{"nodeSpacing":36,"rankSpacing":42,"curve":"basis","htmlLabels":true,"wrappingWidth":380,"subGraphTitleMargin":{"top":12,"bottom":12}}}}%%
 flowchart TB
   BROWSER["浏览器工作台<br/>任务列表 · 创建任务<br/>攻击图画布 · 漏洞检索 · 文档"]
-  CLI["CLI<br/>启动 · task create<br/>index scan"]
 
   subgraph APP["AttackGraph 本地应用 · Electron 主进程 · 不监听端口"]
     HTTP["接入与配置<br/>IPC 请求通道（ipcMain.handle）<br/>任务 CRUD · 暂停 / 恢复 / 取消<br/>图 / 布局 / SVG · 报告 · 漏洞检索<br/>app://bundle/ 静态资源<br/>Bootstrap：~/.config/attackgraph<br/>skills/ · tools.json（用户维护）· config.yaml"]
-    ORCH["任务编排<br/>TaskService · TaskRegistry<br/>创建即启动 · 暂停 / 恢复 / 取消<br/>AgentTaskExecutor · 终态落盘<br/>SSE Hub → IPC 事件转发"]
+    ORCH["任务编排<br/>TaskService · TaskRegistry<br/>创建即启动 · 暂停 / 恢复 / 取消<br/>AgentTaskExecutor · 终态落盘<br/>EventHub → IPC 事件转发"]
     RUNTIME["Agent 运行时<br/>@openai/agents<br/>Multi Agent · root + subagents<br/>Model Provider（Key 仅宿主）<br/>检查点 · 用量统计 · 注释只读讨论<br/>SkillRegistry 按需装配"]
     TOOLS["工具面<br/>图：graph_add / update / link<br/>graph_observe / status / summary<br/>报告：create / list / get<br/>协作：create_agent / communicate<br/>动作：run_command / read_file / write_file<br/>exec_command / read_output<br/>write_stdin / stop_process<br/>tools.json 仅注入提示词"]
     DATA["图、报告与索引<br/>events.jsonl 追加日志<br/>→ 投影 chains / nodes / edges / refs<br/>→ elkjs 布局缓存 + 拖拽位置<br/>任务总结 · 漏洞报告<br/>Markdown / CSV / JSON / SARIF / coverage<br/>全局 SQLite 漏洞索引<br/>runs/&lt;task-id&gt;：run / spec / workspace"]
@@ -42,12 +41,7 @@ flowchart TB
     SANDBOX["独立非 internal bridge 网络<br/>/workspace 可写 bind mount<br/>nmap · ffuf · nuclei · curl ...<br/>镜像 inspect / pull / 预检"]
   end
 
-  MANAGER["CLI 服务端<br/>attackgraph serve<br/>HTTP + SSE（仅 loopback）"]
-
   BROWSER -->|"IPC"| HTTP
-  CLI -->|"HTTP（仅 serve 模式）"| MANAGER
-  MANAGER --> ORCH
-  CLI -.->|"index scan"| DATA
   HTTP --> ORCH
   ORCH --> RUNTIME
   RUNTIME --> TOOLS
@@ -66,7 +60,7 @@ flowchart TB
   classDef data fill:#eef2f5,stroke:#64748b,color:#0f172a;
   classDef box fill:#ffe8e8,stroke:#dc2626,color:#0f172a;
 
-  class BROWSER,CLI,MODEL,REGISTRY,TARGET ext;
+  class BROWSER,MODEL,REGISTRY,TARGET ext;
   class HTTP access;
   class ORCH orch;
   class RUNTIME runtime;
@@ -82,26 +76,24 @@ flowchart TB
 | 任务创建即启动、暂停 / 恢复 / 取消 | `packages/server/src/task-service.ts`、`packages/agent/src/agent-loop.ts`                       |
 | 用量统计                           | `packages/agent/src/usage.ts`                                                                   |
 | 图记录与实时画布                   | `packages/core/src/event-log.ts`、`packages/core/src/projection.ts`、`packages/ui/src/canvas/`  |
-| 布局缓存、拖拽位置与 SVG 导出      | `packages/layout/`、`packages/server/src/http.ts`                                               |
+| 布局缓存、拖拽位置与 SVG 导出      | `packages/layout/`、`packages/server/src/ipc.ts`                                                |
 | 任务总结与漏洞报告                 | `packages/reports/`                                                                             |
 | 跨任务漏洞检索                     | `packages/server/src/vuln-index.ts`                                                             |
 | 多 Agent 与技能装配                | `packages/agent/src/multi-agent.ts`、`packages/agent/src/skills.ts`                             |
 | 沙箱动作工具与工具目录             | `packages/agent/src/shell-tools.ts`、`packages/agent/src/process-tools.ts`、`packages/sandbox/` |
-| 首次启动配置与默认镜像拉取         | `packages/cli/src/bootstrap.ts`                                                                 |
-| CLI 与内置工作台                   | `packages/cli/src/`、`packages/server/src/static.ts`、`packages/ui/`                            |
+| 内置工作台                         | `packages/ui/`、`packages/desktop/src/server-manager.ts`                                        |
 
 ## 系统配置
 
-应用没有 UI 配置页，配置来自 YAML 文件、CLI 参数与运行路径相关的环境变量。模型 API 与默认沙箱镜像都只放在 `~/.config/attackgraph/config.yaml`，不再从环境变量或 `.env` 读取。
+配置全部集中在应用内的「配置」页面，直接读写 `~/.config/attackgraph/config.yaml`。模型 API 与默认沙箱镜像都只放在 `~/.config/attackgraph/config.yaml`，不再从环境变量或 `.env` 读取。
 
 ### 配置来源与优先级
 
-| 配置层       | 位置                                    | 说明                                                                 |
-| ------------ | --------------------------------------- | -------------------------------------------------------------------- |
-| 进程环境变量 | 启动 `attackgraph` 的环境               | 仅用于运行路径、端口等；模型 API 与密钥不读环境变量                  |
-| 全局配置     | `~/.config/attackgraph/config.yaml`     | `model.*` 保存模型连接，`sandbox.image` 是默认镜像；首次启动自动生成 |
-| CLI 参数     | 默认启动 / `task create` / `index scan` | 覆盖路径、端口等运行参数                                             |
-| 任务配置     | `attackgraph-task.yaml`                 | 任务模型、说明与沙箱；交互式确认值 > 任务 YAML > 默认值              |
+| 配置层       | 位置                                | 说明                                                                 |
+| ------------ | ----------------------------------- | -------------------------------------------------------------------- |
+| 进程环境变量 | 启动 `attackgraph` 的环境           | 仅用于运行路径、端口等；模型 API 与密钥不读环境变量                  |
+| 全局配置     | `~/.config/attackgraph/config.yaml` | `model.*` 保存模型连接，`sandbox.image` 是默认镜像；首次启动自动生成 |
+| 任务配置     | `attackgraph-task.yaml`             | 任务模型、说明与沙箱；交互式确认值 > 任务 YAML > 默认值              |
 
 配置目录默认是 `~/.config/attackgraph`（其次 `$XDG_CONFIG_HOME/attackgraph`），可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
 
@@ -146,23 +138,6 @@ sandbox:
 | `ATTACKGRAPH_DB_PATH`    | 全局漏洞索引 SQLite 路径                                                                 |
 | `ATTACKGRAPH_DATA_DIR`   | 全局数据目录，默认 XDG data 下的 `attackgraph/`；Windows 为 `%LOCALAPPDATA%\attackgraph` |
 | `ATTACKGRAPH_UI_DIR`     | 覆盖前端静态资源目录                                                                     |
-| `ATTACKGRAPH_SERVER_URL` | `task create` 提交目标，默认 `http://127.0.0.1:8787`                                     |
-| `ATTACKGRAPH_API_URL`    | 仅开发：Vite 代理目标，默认 `http://127.0.0.1:8787`                                      |
-
-### CLI 参数
-
-| 命令                               | 参数                                                                                |
-| ---------------------------------- | ----------------------------------------------------------------------------------- |
-| `attackgraph`                      | `--port`（默认 `8787`）、`--runs-dir`、`--db`、`--ui-dir`、`--no-open`              |
-| `attackgraph task create`          | `--config`（默认 `./attackgraph-task.yaml`）、`--server`、`--yes`                   |
-| `attackgraph index scan`           | `--runs-dir`、`--db`                                                                |
-| `attackgraph config reset-api-key` | 清除 `config.yaml` 的 `model.api_key`，保留 provider/base_url 与沙箱配置            |
-| `attackgraph tools sync`           | `--image`、`--file`、`--force`；从镜像导出 `/opt/attackgraph/tools.json` 到全局配置 |
-| `attackgraph uninstall`            | `--yes`；删除配置、数据库与任务快照等数据，保留 Docker 镜像                         |
-
-桌面应用完全不监听网络端口：渲染进程与主进程之间走 Electron IPC（请求用 `ipcMain.handle`，实时事件用 `webContents.send`）；界面静态资源由 `app://bundle/` 协议提供。
-
-`attackgraph serve`（CLI 模式）仍监听 loopback（默认 `127.0.0.1`，拒绝 `0.0.0.0` 等对外地址），通过 HTTP + SSE 对外提供同一套能力，供 `task create` 与浏览器调试使用。
 
 ### 任务配置
 

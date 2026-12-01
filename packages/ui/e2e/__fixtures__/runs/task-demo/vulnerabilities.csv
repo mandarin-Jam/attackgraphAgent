@@ -1,3 +1,0 @@
-id,title,severity,cvss_score,endpoint
-sql-injection-login,登录接口 SQL 注入,critical,9.1,/login
-xss-search,搜索页反射型 XSS,medium,6.1,/search

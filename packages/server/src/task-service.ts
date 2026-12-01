@@ -26,9 +26,9 @@ import {
   type TaskState,
 } from "@attackgraph/shared";
 import { AssetService } from "./asset-service.js";
+import { EventHub } from "./event-hub.js";
 import { TaskEventStore } from "./event-store.js";
 import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
-import { SseHub } from "./sse.js";
 import {
   createEventGraphToolStore,
   type TaskExecutionControl,
@@ -55,7 +55,7 @@ export interface TaskServiceOptions {
   runsRoot: string;
   now?: () => Date;
   idFactory?: (now: Date) => string;
-  hub?: SseHub;
+  hub?: EventHub<TaskEvent>;
   /** SVC-3 / AGT-5: starts the Agent runtime on resume. */
   executor?: TaskExecutor;
   /** Global cross-task vulnerability index; optional in focused unit tests. */
@@ -88,33 +88,51 @@ export interface TaskReports {
   vulnerabilities: unknown[];
 }
 
-function formatSseEvent(event: string, sequence: number, data: Record<string, unknown>): string {
-  return `event: ${event}\nid: ${sequence}\ndata: ${JSON.stringify(data)}\n\n`;
+/** 任务事件：直接是结构化对象，不存在文本协议。 */
+export type TaskEvent =
+  | { event: "task.status"; payload: TaskStatusPayload }
+  | { event: "graph.revision"; payload: GraphRevisionPayload }
+  | { event: "artifact.ready"; payload: ArtifactReadyPayload };
+
+export interface TaskStatusPayload {
+  id: string;
+  status: string;
+  pauseReason?: string;
+  outcome?: string;
 }
 
-export function formatTaskStatusEvent(record: TaskRecord, sequence = 0): string {
-  return formatSseEvent("task.status", sequence, {
-    id: record.id,
-    status: record.status,
-    ...(record.pauseReason === undefined ? {} : { pauseReason: record.pauseReason }),
-    ...(record.outcome === undefined ? {} : { outcome: record.outcome }),
-  });
+export interface GraphRevisionPayload {
+  chain: string;
+  revision: number;
 }
 
-export function formatGraphRevisionEvent(
-  chain: string,
-  revision: number,
-  sequence: number,
-): string {
-  return formatSseEvent("graph.revision", sequence, { chain, revision });
+export interface ArtifactReadyPayload {
+  kind: string;
+  path: string;
+}
+
+export function taskStatusEvent(record: TaskRecord): TaskEvent {
+  return {
+    event: "task.status",
+    payload: {
+      id: record.id,
+      status: record.status,
+      ...(record.pauseReason === undefined ? {} : { pauseReason: record.pauseReason }),
+      ...(record.outcome === undefined ? {} : { outcome: record.outcome }),
+    },
+  };
+}
+
+export function graphRevisionEvent(chain: string, revision: number): TaskEvent {
+  return { event: "graph.revision", payload: { chain, revision } };
 }
 
 /**
  * Server-side task orchestration (SVC-3): owns registry-backed records, the
- * per-task event store, layout cache, and task-level SSE notifications.
+ * per-task event store, layout cache, and task-level event notifications.
  */
 export class TaskService {
-  readonly hub: SseHub;
+  readonly hub: EventHub<TaskEvent>;
 
   private readonly registry: TaskRegistry;
   private readonly runsRoot: string;
@@ -136,7 +154,7 @@ export class TaskService {
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.idFactory === undefined ? {} : { idFactory: options.idFactory }),
     });
-    this.hub = options.hub ?? new SseHub();
+    this.hub = options.hub ?? new EventHub();
     this.executor = options.executor;
     this.assetService = new AssetService(options.now === undefined ? {} : { now: options.now });
   }
@@ -584,9 +602,9 @@ export class TaskService {
     return { summary, vulnerabilities };
   }
 
-  /** Current task.status SSE payload for a new subscriber. */
-  taskStatusFrame(id: string): string {
-    return formatTaskStatusEvent(this.getTask(id));
+  /** 新订阅者的首帧：当前任务状态。 */
+  taskStatusFrame(id: string): TaskEvent {
+    return taskStatusEvent(this.getTask(id));
   }
 
   private async assertChain(id: string, chain: string): Promise<void> {
@@ -633,22 +651,14 @@ export class TaskService {
     const runtime = this.runtimes.get(record.id);
     if (runtime === undefined) return;
     runtime.streamSeq += 1;
-    this.hub.publishChunk(
-      record.id,
-      runtime.streamSeq,
-      formatTaskStatusEvent(record, runtime.streamSeq),
-    );
+    this.hub.publish(record.id, runtime.streamSeq, taskStatusEvent(record));
   }
 
   private publishGraphRevision(taskId: string, chain: string, revision: number): void {
     const runtime = this.runtimes.get(taskId);
     if (runtime === undefined) return;
     runtime.streamSeq += 1;
-    this.hub.publishChunk(
-      taskId,
-      runtime.streamSeq,
-      formatGraphRevisionEvent(chain, revision, runtime.streamSeq),
-    );
+    this.hub.publish(taskId, runtime.streamSeq, graphRevisionEvent(chain, revision));
   }
 
   /** Exposed for tests and future lifecycle code. */

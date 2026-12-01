@@ -1,27 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { parseFrames, toInvokeFailure } from "./ipc.js";
-
-describe("parseFrames", () => {
-  it("turns SSE chunks into structured envelopes", () => {
-    const chunk =
-      'event: task.status\nid: 1\ndata: {"id":"t-1","status":"running"}\n\n' +
-      'event: graph.revision\nid: 2\ndata: {"chain":"root","revision":4}\n\n';
-
-    expect(parseFrames("t-1", chunk)).toEqual([
-      { taskId: "t-1", event: "task.status", payload: { id: "t-1", status: "running" } },
-      { taskId: "t-1", event: "graph.revision", payload: { chain: "root", revision: 4 } },
-    ]);
-  });
-
-  it("drops heartbeats and unknown event names", () => {
-    const chunk = ": heartbeat\n\n" + 'event: something.else\ndata: {"a":1}\n\n';
-    expect(parseFrames("t-1", chunk)).toEqual([]);
-  });
-
-  it("skips malformed JSON instead of throwing", () => {
-    expect(parseFrames("t-1", "event: task.status\ndata: not-json\n\n")).toEqual([]);
-  });
-});
+import { describe, expect, it } from "vitest";
+import { toInvokeFailure } from "./ipc.js";
 
 describe("toInvokeFailure", () => {
   it("keeps the attackgraph error code", () => {
@@ -54,7 +32,10 @@ describe("createIpcBridge", () => {
       listTasks: () => [{ id: "t-1" }],
       getTask: (id: string) => ({ id }),
       chains: async () => [{ chain: "root" }],
-      taskStatusFrame: () => 'event: task.status\ndata: {"id":"t-1","status":"running"}\n\n',
+      taskStatusFrame: () => ({
+        event: "task.status",
+        payload: { id: "t-1", status: "running" },
+      }),
       hub: { subscribe: () => () => undefined },
     }) as never;
 
@@ -85,7 +66,7 @@ describe("createIpcBridge", () => {
     );
   });
 
-  it("pushes the initial status frame to new subscribers", async () => {
+  it("pushes the initial status event to new subscribers", async () => {
     const { createIpcBridge } = await import("./ipc.js");
     const bridge = createIpcBridge({ service: service() });
     const seen: unknown[] = [];
@@ -94,6 +75,5 @@ describe("createIpcBridge", () => {
       { taskId: "t-1", event: "task.status", payload: { id: "t-1", status: "running" } },
     ]);
     off();
-    expect(vi.isMockFunction(off)).toBe(false);
   });
 });

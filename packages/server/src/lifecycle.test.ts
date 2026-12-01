@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskConfigFile } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { SseSink } from "./sse.js";
+import type { EventSink } from "./event-hub.js";
+import type { TaskEvent } from "./task-service.js";
 import { TaskService } from "./task-service.js";
 
 let root: string;
@@ -101,7 +102,7 @@ describe("service startup recovery", () => {
 });
 
 describe("service stop", () => {
-  it("pauses running tasks and closes SSE clients", async () => {
+  it("pauses running tasks and closes event subscribers", async () => {
     const tasks = service();
     await tasks.createTask(config());
     await tasks.createTask(config());
@@ -110,7 +111,7 @@ describe("service stop", () => {
     await tasks.cancelTask("task-2");
 
     let closed = false;
-    const sink: SseSink = {
+    const sink: EventSink<TaskEvent> = {
       write: () => true,
       close: () => {
         closed = true;
