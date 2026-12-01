@@ -2,6 +2,8 @@ import type { ChainSummary } from "@attackgraph/core";
 import type { LayoutResult } from "@attackgraph/layout";
 import type { Vulnerability } from "@attackgraph/reports";
 import type {
+  GlobalConfigUpdate,
+  GlobalConfigView,
   GraphNode,
   GraphProjection,
   ModelCatalog,
@@ -148,6 +150,19 @@ export class AttackgraphApiClient {
 
   listModels(): Promise<ModelCatalog> {
     return this.request("/api/models");
+  }
+
+  /** 读取配置（密钥已脱敏，只有 has_api_key）。 */
+  getConfig(): Promise<GlobalConfigView> {
+    return this.request("/api/config");
+  }
+
+  /** 写入配置；`api_key` 留空表示保留原值。 */
+  updateConfig(patch: GlobalConfigUpdate): Promise<GlobalConfigView> {
+    return this.request("/api/config", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    });
   }
 
   listTasks(): Promise<TaskRecord[]> {

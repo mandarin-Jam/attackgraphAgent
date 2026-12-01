@@ -104,3 +104,50 @@ export const GlobalConfigSchema = z.strictObject({
 });
 
 export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
+
+/**
+ * `GET /api/config` 的返回体：把配置交给界面时**永远不带明文密钥**，
+ * 只说明"是否已设置"。写入走 `PUT /api/config`，密钥字段留空表示不修改。
+ */
+export const GlobalConfigViewSchema = z.strictObject({
+  path: z.string().min(1),
+  sandbox: z
+    .strictObject({
+      image: z.string().optional(),
+    })
+    .optional(),
+  model: z
+    .strictObject({
+      provider: ModelProviderNameSchema.optional(),
+      base_url: z.string().optional(),
+      /** 是否已保存密钥；真实值不出进程。 */
+      has_api_key: z.boolean(),
+    })
+    .optional(),
+});
+
+export type GlobalConfigView = z.infer<typeof GlobalConfigViewSchema>;
+
+/**
+ * `PUT /api/config` 的请求体。
+ *
+ * - `api_key` 省略或为空字符串 = 保留原密钥
+ * - `clear_api_key: true` = 显式删除密钥
+ */
+export const GlobalConfigUpdateSchema = z.strictObject({
+  sandbox: z
+    .strictObject({
+      image: z.string().max(512).optional(),
+    })
+    .optional(),
+  model: z
+    .strictObject({
+      provider: ModelProviderNameSchema.optional(),
+      api_key: z.string().max(8192).optional(),
+      base_url: z.string().max(2048).optional(),
+      clear_api_key: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+export type GlobalConfigUpdate = z.infer<typeof GlobalConfigUpdateSchema>;

@@ -4,11 +4,13 @@ import { SeveritySchema } from "@attackgraph/reports";
 import {
   AttackgraphError,
   formatZodError,
+  GlobalConfigUpdateSchema,
   isAttackgraphError,
   type ModelCatalog,
   type ModelProviderSettings,
   TaskConfigFileSchema,
 } from "@attackgraph/shared";
+import type { ConfigStore } from "./config-store.js";
 import { SSE_HEARTBEAT_MS, type SseHub, type SseSink } from "./sse.js";
 import { assertUiDir, serveStaticUi } from "./static.js";
 import type { TaskService, VulnScope } from "./task-service.js";
@@ -32,6 +34,8 @@ export interface HttpServerOptions {
   modelConfig?: ModelProviderSettings;
   /** Model discovery override; defaults to the configured provider address. */
   modelCatalog?: () => Promise<ModelCatalog>;
+  /** 配置读写；不传则 `/api/config` 返回 404。 */
+  configStore?: ConfigStore;
 }
 
 export interface StartedHttpServer {
@@ -167,6 +171,7 @@ async function route(
   hub: SseHub,
   uiDir: string | undefined,
   modelCatalog: () => Promise<ModelCatalog>,
+  configStore: ConfigStore | undefined,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   const method = req.method ?? "GET";
@@ -191,6 +196,22 @@ async function route(
   if (method === "GET" && parts.length === 2 && parts[0] === "api" && parts[1] === "models") {
     sendJson(res, 200, await modelCatalog());
     return;
+  }
+
+  if (parts.length === 2 && parts[0] === "api" && parts[1] === "config") {
+    if (configStore === undefined) {
+      throw new AttackgraphError("NOT_FOUND", "config endpoint disabled", {});
+    }
+    if (method === "GET") {
+      sendJson(res, 200, await configStore.read());
+      return;
+    }
+    if (method === "PUT") {
+      const patch = GlobalConfigUpdateSchema.parse(await readJsonBody(req));
+      sendJson(res, 200, await configStore.update(patch));
+      return;
+    }
+    throw new AttackgraphError("NOT_FOUND", "method not allowed", { method });
   }
 
   if (parts[0] === "api" && parts[1] === "vulnerabilities") {
@@ -407,9 +428,10 @@ export function createHttpServer(
   hub: SseHub = service.hub,
   uiDir?: string,
   modelCatalog: () => Promise<ModelCatalog> = discoverModels,
+  configStore?: ConfigStore,
 ): Server {
   return createServer((req, res) => {
-    void route(req, res, service, hub, uiDir, modelCatalog).catch((error: unknown) => {
+    void route(req, res, service, hub, uiDir, modelCatalog, configStore).catch((error: unknown) => {
       if (res.writableEnded || res.destroyed) return;
       if (res.headersSent) {
         res.end();
@@ -432,6 +454,7 @@ export async function startHttpServer(
     options.modelCatalog ??
       (() =>
         discoverModels(options.modelConfig === undefined ? {} : { config: options.modelConfig })),
+    options.configStore,
   );
   const host = options.host ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;

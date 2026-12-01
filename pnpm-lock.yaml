@@ -83,6 +83,9 @@ importers:
 
   packages/desktop:
     dependencies:
+      '@attackgraph/cli':
+        specifier: workspace:*
+        version: link:../cli
       '@attackgraph/server':
         specifier: workspace:*
         version: link:../server

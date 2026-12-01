@@ -11,6 +11,7 @@
     "package": "node build.mjs --package"
   },
   "dependencies": {
+    "@attackgraph/cli": "workspace:*",
     "@attackgraph/server": "workspace:*",
     "@attackgraph/shared": "workspace:*"
   },

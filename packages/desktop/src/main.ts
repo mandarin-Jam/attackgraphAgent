@@ -9,6 +9,7 @@ import {
   nativeTheme,
   shell,
 } from "electron";
+import { FileConfigStore } from "./config-store.js";
 import { ServerManager } from "./server-manager.js";
 import {
   createTaskWindowRegistry,
@@ -226,6 +227,8 @@ async function startBackend(): Promise<void> {
       const vulnIndex = new VulnIndex({ dbPath: workspace.dbPath });
       return new TaskService({ runsRoot: workspace.tasksDir, vulnIndex });
     },
+    // 让界面能读写真实的 ~/.config/attackgraph/config.yaml。
+    configStore: new FileConfigStore(),
     startServer: (taskService, options) => startHttpServer(taskService, options),
   });
 }

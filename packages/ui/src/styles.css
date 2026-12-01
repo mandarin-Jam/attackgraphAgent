@@ -3525,3 +3525,73 @@ button:disabled {
   font-size: 11px;
   color: var(--danger);
 }
+
+/* ===== 配置表单 ===== */
+
+.config-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.config-field > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.config-field input,
+.config-field select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.config-field input:focus-visible,
+.config-field select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.config-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.config-set {
+  color: var(--ok);
+  font-style: normal;
+  font-size: 11px;
+}
+
+.config-req {
+  color: var(--warn);
+  font-style: normal;
+  font-size: 11px;
+}
+
+.config-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.config-saved {
+  color: var(--ok);
+  font-size: 12px;
+}

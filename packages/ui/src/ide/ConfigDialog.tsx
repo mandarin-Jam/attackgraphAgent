@@ -1,45 +1,87 @@
-import type { ModelCatalog } from "@attackgraph/shared";
+import type {
+  GlobalConfigUpdate,
+  GlobalConfigView,
+  ModelCatalog,
+  ModelProviderName,
+} from "@attackgraph/shared";
+import { MODEL_PROVIDERS } from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FloatingDialog } from "../components/FloatingDialog.js";
 
 export interface ConfigDialogApi {
   listModels(): Promise<ModelCatalog>;
+  getConfig(): Promise<GlobalConfigView>;
+  updateConfig(patch: GlobalConfigUpdate): Promise<GlobalConfigView>;
   health?(): Promise<{ status: string }>;
 }
 
 export interface ConfigDialogProps {
   api: ConfigDialogApi;
-  /** 当前工作区根目录，用于展示；桌面壳会传入。 */
-  workspaceRoot?: string | undefined;
   serverUrl?: string | undefined;
   onClose: () => void;
 }
+
+const PROVIDER_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  deepseek: "DeepSeek",
+  openai: "OpenAI",
+  "openai-compatible": "OpenAI 兼容",
+});
+
+const PROVIDER_HINTS: Readonly<Record<string, string>> = Object.freeze({
+  deepseek: "默认地址 https://api.deepseek.com/v1",
+  openai: "默认地址 https://api.openai.com/v1",
+  "openai-compatible": "必须填写网关地址",
+});
 
 function messageOf(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
+interface FormState {
+  provider: string;
+  apiKey: string;
+  baseUrl: string;
+  sandboxImage: string;
+}
+
+const EMPTY_FORM: FormState = { provider: "", apiKey: "", baseUrl: "", sandboxImage: "" };
+
 /**
- * 配置面板：展示当前后端连接与可用模型。
+ * 配置面板：编辑 `~/.config/attackgraph/config.yaml` 的全部字段。
  *
- * 目前只读——模型与密钥来自 ~/.config/attackgraph/config.yaml，
- * 由 CLI 写入；界面负责把"现在实际生效的是什么"讲清楚。
+ * 密钥是只写的——读取时只告知是否已设置，输入框留空表示保持原值。
  */
-export function ConfigDialog({ api, workspaceRoot, serverUrl, onClose }: ConfigDialogProps) {
+export function ConfigDialog({ api, serverUrl, onClose }: ConfigDialogProps) {
+  const [config, setConfig] = useState<GlobalConfigView | null>(null);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
   const [health, setHealth] = useState<string>("checking");
-  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const activeRef = useRef(true);
+
+  const adopt = useCallback((next: GlobalConfigView) => {
+    setConfig(next);
+    setForm({
+      provider: next.model?.provider ?? "",
+      apiKey: "",
+      baseUrl: next.model?.base_url ?? "",
+      sandboxImage: next.sandbox?.image ?? "",
+    });
+  }, []);
 
   const load = useCallback(() => {
     setLoading(true);
     void Promise.all([
+      api.getConfig(),
       api.listModels(),
       api.health === undefined ? Promise.resolve({ status: "ok" }) : api.health(),
     ])
-      .then(([models, ping]) => {
+      .then(([next, models, ping]) => {
         if (!activeRef.current) return;
+        adopt(next);
         setCatalog(models);
         setHealth(ping.status);
         setError(null);
@@ -52,7 +94,7 @@ export function ConfigDialog({ api, workspaceRoot, serverUrl, onClose }: ConfigD
       .finally(() => {
         if (activeRef.current) setLoading(false);
       });
-  }, [api]);
+  }, [adopt, api]);
 
   useEffect(() => {
     activeRef.current = true;
@@ -70,8 +112,60 @@ export function ConfigDialog({ api, workspaceRoot, serverUrl, onClose }: ConfigD
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
+  const save = useCallback(() => {
+    setSaving(true);
+    setSaved(false);
+    const patch: GlobalConfigUpdate = {
+      sandbox: { image: form.sandboxImage.trim() },
+      model: {
+        ...(form.provider === "" ? {} : { provider: form.provider as ModelProviderName }),
+        base_url: form.baseUrl.trim(),
+        // 留空 = 保留原密钥。
+        ...(form.apiKey.trim() === "" ? {} : { api_key: form.apiKey.trim() }),
+      },
+    };
+    void api
+      .updateConfig(patch)
+      .then((next) => {
+        if (!activeRef.current) return;
+        adopt(next);
+        setSaved(true);
+        setError(null);
+        // 配置变更会影响可用模型，顺手刷新一次。
+        return api.listModels().then((models) => {
+          if (activeRef.current) setCatalog(models);
+        });
+      })
+      .catch((reason: unknown) => {
+        if (activeRef.current) setError(messageOf(reason));
+      })
+      .finally(() => {
+        if (activeRef.current) setSaving(false);
+      });
+  }, [adopt, api, form]);
+
+  const clearKey = useCallback(() => {
+    setSaving(true);
+    void api
+      .updateConfig({ model: { clear_api_key: true } })
+      .then((next) => {
+        if (!activeRef.current) return;
+        adopt(next);
+        setSaved(true);
+        setError(null);
+      })
+      .catch((reason: unknown) => {
+        if (activeRef.current) setError(messageOf(reason));
+      })
+      .finally(() => {
+        if (activeRef.current) setSaving(false);
+      });
+  }, [adopt, api]);
+
   const models = catalog?.models ?? [];
   const catalogErrors = catalog?.errors ?? [];
+  const hasKey = config?.model?.has_api_key === true;
+  const needsBaseUrl = form.provider === "openai-compatible";
 
   return (
     <FloatingDialog titleId="config-dialog-title" className="config-dialog">
@@ -84,9 +178,9 @@ export function ConfigDialog({ api, workspaceRoot, serverUrl, onClose }: ConfigD
 
       <div className="config-body">
         <section className="config-section">
-          <h3>后端</h3>
+          <h3>运行环境</h3>
           <dl className="config-kv">
-            <dt>状态</dt>
+            <dt>后端</dt>
             <dd className={health === "ok" ? "config-ok" : "config-bad"}>
               {health === "checking" ? "连接中…" : health === "ok" ? "正常" : "不可达"}
             </dd>
@@ -96,11 +190,11 @@ export function ConfigDialog({ api, workspaceRoot, serverUrl, onClose }: ConfigD
                 <dd className="mono">{serverUrl}</dd>
               </>
             )}
-            {workspaceRoot !== undefined && (
+            {config !== null && (
               <>
-                <dt>工作区</dt>
-                <dd className="mono" title={workspaceRoot}>
-                  {workspaceRoot}
+                <dt>配置文件</dt>
+                <dd className="mono" title={config.path}>
+                  {config.path}
                 </dd>
               </>
             )}
@@ -108,18 +202,100 @@ export function ConfigDialog({ api, workspaceRoot, serverUrl, onClose }: ConfigD
         </section>
 
         <section className="config-section">
-          <h3>
-            可用模型
-            <button type="button" className="button button-small" onClick={load} disabled={loading}>
-              重新获取
-            </button>
-          </h3>
+          <h3>模型</h3>
+          <div className="config-form">
+            <label className="config-field">
+              <span>提供商</span>
+              <select
+                value={form.provider}
+                onChange={(event) => setForm({ ...form, provider: event.target.value })}
+              >
+                <option value="">未设置</option>
+                {MODEL_PROVIDERS.map((provider) => (
+                  <option key={provider} value={provider}>
+                    {PROVIDER_LABELS[provider] ?? provider}
+                  </option>
+                ))}
+              </select>
+              {form.provider !== "" && (
+                <small className="config-hint">{PROVIDER_HINTS[form.provider]}</small>
+              )}
+            </label>
+
+            <label className="config-field">
+              <span>
+                API Key
+                {hasKey && <em className="config-set">已设置</em>}
+              </span>
+              <input
+                type="password"
+                value={form.apiKey}
+                placeholder={hasKey ? "留空表示不修改" : "尚未设置"}
+                autoComplete="off"
+                onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
+              />
+            </label>
+
+            <label className="config-field">
+              <span>
+                网关地址
+                {needsBaseUrl && <em className="config-req">必填</em>}
+              </span>
+              <input
+                type="text"
+                value={form.baseUrl}
+                placeholder={needsBaseUrl ? "https://your-gateway/v1" : "留空使用提供商默认地址"}
+                onChange={(event) => setForm({ ...form, baseUrl: event.target.value })}
+              />
+            </label>
+          </div>
+        </section>
+
+        <section className="config-section">
+          <h3>沙箱</h3>
+          <div className="config-form">
+            <label className="config-field">
+              <span>默认镜像</span>
+              <input
+                type="text"
+                value={form.sandboxImage}
+                placeholder="例如 attackgraph/toolset:latest（留空表示不使用沙箱）"
+                onChange={(event) => setForm({ ...form, sandboxImage: event.target.value })}
+              />
+            </label>
+          </div>
+        </section>
+
+        <div className="config-actions">
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={save}
+            disabled={saving || loading}
+          >
+            {saving ? "保存中…" : "保存"}
+          </button>
+          <button
+            type="button"
+            className="button button-small"
+            onClick={clearKey}
+            disabled={saving || !hasKey}
+            title="删除已保存的 API Key"
+          >
+            清除密钥
+          </button>
+          <button type="button" className="button button-small" onClick={load} disabled={loading}>
+            重新读取
+          </button>
+          {saved && <span className="config-saved">已保存</span>}
+        </div>
+
+        <section className="config-section">
+          <h3>可用模型</h3>
           {loading && models.length === 0 ? (
             <p className="ide-pane-hint">正在读取模型列表…</p>
           ) : models.length === 0 ? (
-            <p className="ide-pane-hint">
-              没有发现可用模型。请先在 config.yaml 中配置 provider 与 api_key。
-            </p>
+            <p className="ide-pane-hint">没有发现可用模型。请在上方填写提供商与 API Key 后保存。</p>
           ) : (
             <ul className="config-model-list">
               {models.map((model) => (

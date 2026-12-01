@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { StartedHttpServer, TaskService } from "@attackgraph/server";
+import type { ConfigStore, StartedHttpServer, TaskService } from "@attackgraph/server";
 import { ensureWorkspace, type WorkspaceLayout } from "./workspace.js";
 
 /**
@@ -13,6 +13,8 @@ export interface StartHttpServerOptions {
   host?: string;
   port?: number;
   uiDir?: string;
+  /** 配置读写端点；桌面端总会注入。 */
+  configStore?: ConfigStore;
 }
 
 export interface ServerManagerOptions {
@@ -22,6 +24,8 @@ export interface ServerManagerOptions {
   uiDir?: string;
   /** Creates the task service for the given workspace. */
   createService: (workspace: WorkspaceLayout) => TaskService;
+  /** 配置存储；由主进程注入，使 `/api/config` 可读写真实 config.yaml。 */
+  configStore?: ConfigStore;
   /** Thin wrapper over `startHttpServer`, injected so tests can stub it. */
   startServer: (
     service: TaskService,
@@ -59,6 +63,7 @@ export class ServerManager {
       host: "127.0.0.1",
       port: 0,
       ...(options.uiDir === undefined ? {} : { uiDir: options.uiDir }),
+      ...(options.configStore === undefined ? {} : { configStore: options.configStore }),
     });
 
     this.running = { server, workspace: layout, url: server.url };
