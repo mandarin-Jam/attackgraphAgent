@@ -37,11 +37,15 @@ declare module "electron" {
     once(event: string, listener: (...args: unknown[]) => void): this;
     setTitle(title: string): void;
     show(): void;
+    readonly webContents: {
+      send(channel: string, ...args: unknown[]): void;
+    };
   }
 
   export const BrowserWindow: {
     new (options?: BrowserWindowOptions): BrowserWindow;
     getAllWindows(): BrowserWindow[];
+    getFocusedWindow(): BrowserWindow | null;
   };
 
   export interface OpenDialogResult {
@@ -83,6 +87,16 @@ declare module "electron" {
    */
   export const nativeTheme: {
     themeSource: "system" | "light" | "dark";
+  };
+
+  export const ipcRenderer: {
+    on(channel: string, listener: () => void): void;
+    removeListener(channel: string, listener: () => void): void;
+    send(channel: string, ...args: unknown[]): void;
+  };
+
+  export const contextBridge: {
+    exposeInMainWorld(key: string, api: unknown): void;
   };
 
   export const app: {

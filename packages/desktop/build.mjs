@@ -42,6 +42,18 @@ await build({
   sourcemap: true,
 });
 
+// preload 必须单独打包成 CJS：它运行在隔离的渲染上下文里，不能走 ESM。
+await build({
+  absWorkingDir: repoRoot,
+  entryPoints: [join(packageDir, "src", "preload.ts")],
+  outfile: join(distDir, "preload.cjs"),
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  target: "node20",
+  external: ["electron"],
+});
+
 // The renderer loads the prebuilt React bundle over HTTP; copy it in place.
 await cp(uiDist, packagedUi, { recursive: true });
 

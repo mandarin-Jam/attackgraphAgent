@@ -74,6 +74,7 @@ async function createMainWindow(): Promise<BrowserWindow> {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      preload: join(__dirname, "preload.cjs"),
     },
   });
 
@@ -121,7 +122,11 @@ export async function openTaskWindow(taskId: string): Promise<void> {
   const window = new BrowserWindow({
     ...(bounds ?? { width: 1440, height: 900 }),
     title: `AttackGraph — ${taskId}`,
-    webPreferences: { contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      preload: join(__dirname, "preload.cjs"),
+    },
   });
 
   taskWindows.register(taskId, window);
@@ -133,11 +138,23 @@ export async function openTaskWindow(taskId: string): Promise<void> {
   await window.loadURL(uiUrl(`/#/tasks/${encodeURIComponent(taskId)}`));
 }
 
+/** 把菜单动作发给当前聚焦的窗口；没有窗口时退回主窗口。 */
+function sendToFocused(channel: string): void {
+  const target = BrowserWindow.getFocusedWindow() ?? state.mainWindow;
+  target?.webContents.send(channel);
+}
+
 function buildMenu(): void {
   const template: MenuItemConstructorOptions[] = [
     {
       label: "文件",
       submenu: [
+        {
+          label: "新建任务",
+          accelerator: "CmdOrCtrl+N",
+          click: () => sendToFocused("attackgraph:new-task"),
+        },
+        { type: "separator" },
         {
           label: "打开工作区…",
           accelerator: "CmdOrCtrl+O",

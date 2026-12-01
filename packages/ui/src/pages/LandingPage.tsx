@@ -1,6 +1,5 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { useEffect, useState } from "react";
-import { StatusBadge } from "../components/StatusBadge.js";
 
 /** New landing page: editorial hero plus a random three-task preview. */
 
@@ -13,22 +12,10 @@ export interface LandingPageProps {
   onSelectTask: (task: TaskRecord) => void;
 }
 
-const PREVIEW_COUNT = 3;
-
 const HERO_LINE = "攻击推理";
 const HERO_LINE_REST = "一图尽览";
 const TYPE_INTERVAL_MS = 170;
 const TYPE_DELAY_MS = 260;
-
-const DATE_FORMAT = new Intl.DateTimeFormat("zh-CN", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-function formatTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : DATE_FORMAT.format(date);
-}
 
 function prefersReducedMotion(): boolean {
   return (
@@ -68,57 +55,11 @@ function useTypewriter(text: string): { shown: string; done: boolean } {
   return { shown: text.slice(0, count), done: count >= text.length };
 }
 
-/**
- * The three sampled cards repeat inside a doubled track so the marquee can
- * loop seamlessly even when the workspace only has a few tasks.
- */
-function marqueeCards(tasks: readonly TaskRecord[]): TaskRecord[] {
-  if (tasks.length === 0) return [];
-  const repeats = Math.max(1, Math.ceil(6 / tasks.length));
-  return Array.from({ length: repeats }, () => tasks).flat();
-}
-
-/** Fisher-Yates sample; returns all tasks when there are fewer than `count`. */
-export function sampleTasks(tasks: readonly TaskRecord[], count = PREVIEW_COUNT): TaskRecord[] {
-  const pool = [...tasks];
-  for (let index = pool.length - 1; index > 0; index -= 1) {
-    const swap = Math.floor(Math.random() * (index + 1));
-    const current = pool[index];
-    const other = pool[swap];
-    if (current === undefined || other === undefined) continue;
-    pool[index] = other;
-    pool[swap] = current;
-  }
-  return pool.slice(0, count);
-}
-
-export function LandingPage({ client, onSelectTask }: LandingPageProps) {
+export function LandingPage({ client }: LandingPageProps) {
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { shown, done } = useTypewriter(HERO_LINE);
-  const cards = marqueeCards(tasks);
-
-  const renderCard = (task: TaskRecord, key: string, clone: boolean) => (
-    <button
-      type="button"
-      className="landing-card"
-      key={key}
-      onClick={() => onSelectTask(task)}
-      tabIndex={clone ? -1 : undefined}
-    >
-      <span className="landing-card-top">
-        <span className="landing-card-id">TASK / {task.id.slice(-6)}</span>
-        <StatusBadge status={task.status} pauseReason={task.pauseReason} />
-      </span>
-      <span className="landing-card-title">{task.name}</span>
-      <span className="landing-card-targets">{task.targets.join(" · ")}</span>
-      <span className="landing-card-meta">
-        <span>{task.chains.length} 个画布</span>
-        <span>{formatTime(task.createdAt)}</span>
-      </span>
-    </button>
-  );
 
   useEffect(() => {
     let active = true;
@@ -126,7 +67,7 @@ export function LandingPage({ client, onSelectTask }: LandingPageProps) {
       .listTasks()
       .then((records) => {
         if (active) {
-          setTasks(sampleTasks(records));
+          setTasks(records);
           setError(null);
         }
       })
@@ -218,18 +159,7 @@ export function LandingPage({ client, onSelectTask }: LandingPageProps) {
             前往任务控制台
           </a>
         </div>
-      ) : (
-        <section className="landing-marquee" aria-label="随机任务预览">
-          <div className="landing-marquee-track">
-            <div className="landing-marquee-group">
-              {cards.map((task, index) => renderCard(task, `a-${index}-${task.id}`, false))}
-            </div>
-            <div className="landing-marquee-group" aria-hidden="true">
-              {cards.map((task, index) => renderCard(task, `b-${index}-${task.id}`, true))}
-            </div>
-          </div>
-        </section>
-      )}
+      ) : null}
     </section>
   );
 }

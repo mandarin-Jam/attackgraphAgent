@@ -23,6 +23,48 @@ export const ACTIVITY_LABELS: Readonly<Record<ActivityView, string>> = Object.fr
   reports: "总结书",
 });
 
+/**
+ * 左侧栏的两个纵向分区。
+ *
+ * 取消原先最左侧的图标活动栏后，任务与漏洞改为上下堆叠、各自可折叠，
+ * 折起来时只留标题条，把高度让给另一个分区。
+ */
+export type SideSection = "tasks" | "vulns";
+
+export const SIDE_SECTIONS: readonly SideSection[] = Object.freeze(["tasks", "vulns"]);
+
+export const SIDE_SECTION_LABELS: Readonly<Record<SideSection, string>> = Object.freeze({
+  tasks: "任务",
+  vulns: "漏洞",
+});
+
+export interface SideCollapseState {
+  tasks: boolean;
+  vulns: boolean;
+}
+
+export const DEFAULT_SIDE_COLLAPSE: SideCollapseState = Object.freeze({
+  tasks: false,
+  vulns: false,
+});
+
+/** 折叠状态翻转；两个分区允许同时折叠。 */
+export function toggleSection(state: SideCollapseState, section: SideSection): SideCollapseState {
+  return { ...state, [section]: !state[section] };
+}
+
+/**
+ * 分区高度权重：都展开时任务占 3/5、漏洞占 2/5；
+ * 只有一个展开时它占满整个侧边栏。
+ */
+export function sectionFlex(state: SideCollapseState, section: SideSection): number {
+  const collapsed = state[section];
+  if (collapsed) return 0;
+  const other: SideSection = section === "tasks" ? "vulns" : "tasks";
+  if (state[other]) return 1;
+  return section === "tasks" ? 3 : 2;
+}
+
 export interface OpenTab {
   taskId: string;
   /** 标签标题；任务被删除后可能只剩 id。 */

@@ -1,22 +1,25 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttackgraphApiClient } from "./api/client.js";
-import { ActivityBar, SideBar } from "./ide/ActivityBar.js";
 import { AssetPane } from "./ide/AssetPane.js";
+import { desktopBridge } from "./ide/desktop-bridge.js";
+import { SideSectionPane } from "./ide/SideSectionPane.js";
 import { StatusBar } from "./ide/StatusBar.js";
 import { TabBar } from "./ide/TabBar.js";
 import { TaskListPane } from "./ide/TaskListPane.js";
+import { VulnPane } from "./ide/VulnPane.js";
 import {
-  ACTIVITY_LABELS,
-  type ActivityView,
   closeTab,
+  DEFAULT_SIDE_COLLAPSE,
   type OpenTab,
   openTab,
+  type SideCollapseState,
   syncTabTitles,
   tabOf,
+  toggleSection,
 } from "./ide/workspace-state.js";
-import { DocumentsPage } from "./pages/DocumentsPage.js";
 import { HomePage } from "./pages/HomePage.js";
+import { LandingPage } from "./pages/LandingPage.js";
 import { TaskDetail } from "./pages/TaskDetail.js";
 
 /**
@@ -54,13 +57,22 @@ export function App() {
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [activeView, setActiveView] = useState<ActivityView>("tasks");
+  const [collapsed, setCollapsed] = useState<SideCollapseState>(DEFAULT_SIDE_COLLAPSE);
+  /** 整个左侧栏横向折叠，腾出全部宽度给主工作区。 */
+  const [sidebarHidden, setSidebarHidden] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
-  const [showDocs, setShowDocs] = useState(false);
   const [assets, setAssets] = useState<unknown>(null);
   const [assetsLoading, setAssetsLoading] = useState(false);
   const [assetsError, setAssetsError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  /**
+   * 从漏洞列表点进某个任务时，需要直接落到报告视图并定位那条漏洞。
+   * 切到其它任务时必须清空，否则会误开上一个任务的报告。
+   */
+  const [reportFor, setReportFor] = useState<{
+    taskId: string;
+    vulnerabilityId: string;
+  } | null>(null);
   const activeRef = useRef(true);
 
   const loadTasks = useCallback(async (): Promise<TaskRecord[]> => {
@@ -140,7 +152,7 @@ export function App() {
     };
   }, [selected]);
 
-  const activateTask = useCallback((task: TaskRecord) => {
+  const activateTask = useCallback((task: TaskRecord, report?: { vulnerabilityId: string }) => {
     setTabs((current) => openTab(current, tabOf(task), task.id).tabs);
     setTasks((current) =>
       current.some((item) => item.id === task.id)
@@ -148,9 +160,12 @@ export function App() {
         : [...current, task],
     );
     setActiveId(task.id);
-    setShowDocs(false);
     setCreating(false);
     setLinkError(null);
+    // 只有明确要求看报告时才保留，普通切换一律回到画布。
+    setReportFor(
+      report === undefined ? null : { taskId: task.id, vulnerabilityId: report.vulnerabilityId },
+    );
     window.history.pushState({}, "", taskHash(task.id));
   }, []);
 
@@ -164,9 +179,20 @@ export function App() {
     [activeId, tabs],
   );
 
+  // 桌面菜单「文件 → 新建任务」通过 preload 桥接过来；
+  // 浏览器里没有该桥接，这段自然不生效。
+  useEffect(() => {
+    const bridge = desktopBridge();
+    if (bridge === undefined) return;
+    const offNew = bridge.onNewTask(() => {
+      setCreating(true);
+    });
+    return offNew;
+  }, []);
+
   // 资产面板按激活任务拉取，切任务即刷新。
   useEffect(() => {
-    if (selected === null || activeView !== "assets") {
+    if (selected === null) {
       setAssets(null);
       setAssetsError(null);
       return;
@@ -190,69 +216,22 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [activeView, client, selected]);
+  }, [client, selected]);
 
   return (
-    <div className="ide-shell">
+    <div className={`ide-shell${sidebarHidden ? " is-sidebar-hidden" : ""}`}>
       <a className="skip-link" href="#main">
         跳到主要内容
       </a>
 
-      <header className="ide-titlebar">
-        <span className="ide-brand" translate="no">
-          AttackGraph
-        </span>
-        <TabBar
-          tabs={tabs}
-          activeId={activeId}
-          onActivate={(taskId) => {
-            setActiveId(taskId);
-            setShowDocs(false);
-            window.history.pushState({}, "", taskHash(taskId));
-          }}
-          onClose={handleCloseTab}
-        />
-        <button
-          type="button"
-          className={`ide-docs-button${showDocs ? " is-active" : ""}`}
-          onClick={() => setShowDocs((value) => !value)}
-          title="文档"
-        >
-          ?
-        </button>
-      </header>
-
       <div className="ide-body">
-        <ActivityBar
-          active={activeView}
-          onSelect={(view) => {
-            setActiveView(view);
-            setShowDocs(false);
-          }}
-          health={health}
-        />
-
-        {activeView === "tasks" ? (
-          <SideBar
-            title={ACTIVITY_LABELS.tasks}
-            footer={
-              <div className="ide-sidebar-actions">
-                <button
-                  type="button"
-                  className="button button-small"
-                  onClick={() => setCreating(true)}
-                >
-                  ＋ 新建
-                </button>
-                <button
-                  type="button"
-                  className="button button-small"
-                  onClick={() => void loadTasks()}
-                >
-                  刷新
-                </button>
-              </div>
-            }
+        <aside className="ide-sidebar" aria-label="任务与漏洞">
+          <SideSectionPane
+            section="tasks"
+            collapsed={collapsed.tasks}
+            state={collapsed}
+            onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
+            badge={tasks.length}
           >
             <TaskListPane
               tasks={tasks}
@@ -260,47 +239,84 @@ export function App() {
               loading={tasksLoading}
               onOpen={activateTask}
             />
-          </SideBar>
-        ) : activeView === "assets" ? (
-          <SideBar title={ACTIVITY_LABELS.assets}>
-            <AssetPane assets={assets} loading={assetsLoading} error={assetsError} />
-          </SideBar>
-        ) : (
-          <SideBar title={ACTIVITY_LABELS[activeView]}>
-            <div className="ide-pane ide-pane-embed">
-              <HomePage
-                client={client}
-                onSelectTask={activateTask}
-                initialView={activeView === "vulns" ? "vulnerabilities" : "tasks"}
-                showViewTabs={false}
-              />
-            </div>
-          </SideBar>
-        )}
+            {selected !== null && (
+              <div className="ide-assets-inline">
+                <h3 className="ide-asset-group-title">当前任务资产</h3>
+                <AssetPane assets={assets} loading={assetsLoading} error={assetsError} />
+              </div>
+            )}
+          </SideSectionPane>
+
+          <SideSectionPane
+            section="vulns"
+            collapsed={collapsed.vulns}
+            state={collapsed}
+            onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
+          >
+            <VulnPane
+              client={client}
+              onSelect={(item) => {
+                const task = tasks.find((candidate) => candidate.id === item.taskId);
+                if (task === undefined) return;
+                activateTask(task, { vulnerabilityId: item.vulnerability.id });
+              }}
+            />
+          </SideSectionPane>
+        </aside>
 
         <main className="ide-main" id="main" tabIndex={-1}>
+          <div className="ide-tabstrip">
+            <button
+              type="button"
+              className="ide-sidebar-toggle"
+              aria-label={sidebarHidden ? "展开侧边栏" : "收起侧边栏"}
+              aria-expanded={!sidebarHidden}
+              title={sidebarHidden ? "展开侧边栏" : "收起侧边栏"}
+              onClick={() => setSidebarHidden((value) => !value)}
+            >
+              {sidebarHidden ? "»" : "«"}
+            </button>
+            <TabBar
+              tabs={tabs}
+              activeId={activeId}
+              onActivate={(taskId) => {
+                setActiveId(taskId);
+                window.history.pushState({}, "", taskHash(taskId));
+              }}
+              onClose={handleCloseTab}
+            />
+          </div>
           {linkError !== null && (
             <div className="alert alert-error" role="alert">
               {linkError}
             </div>
           )}
-          {showDocs ? (
-            <DocumentsPage />
-          ) : selected !== null ? (
-            <TaskDetail key={selected.id} task={selected} client={client} />
+          {selected !== null ? (
+            <TaskDetail
+              key={`${selected.id}:${reportFor?.vulnerabilityId ?? ""}`}
+              task={selected}
+              client={client}
+              {...(reportFor !== null && reportFor.taskId === selected.id
+                ? {
+                    initialView: "reports" as const,
+                    initialVulnerabilityId: reportFor.vulnerabilityId,
+                  }
+                : {})}
+            />
           ) : creating ? (
             <div className="ide-create">
               <HomePage
                 client={client}
-                onSelectTask={activateTask}
+                onSelectTask={(task) => activateTask(task)}
                 initialView="tasks"
                 showViewTabs={false}
               />
             </div>
           ) : (
-            <div className="placeholder-panel">
-              <h2>没有打开的任务</h2>
-              <p>从左侧任务列表选择一个任务，即可进入画布与对话区。</p>
+            // 还没打开任务时，主区直接显示原 web 首页内容（不含其顶部栏，
+            // 顶部栏由 IDE 外壳自己提供）。
+            <div className="ide-main-home">
+              <LandingPage client={client} onSelectTask={(task) => activateTask(task)} />
             </div>
           )}
         </main>

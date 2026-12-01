@@ -102,11 +102,6 @@ interface LiveTaskState {
   pauseReason?: string;
 }
 
-const VIEW_LABELS: Readonly<Record<DetailView, string>> = Object.freeze({
-  canvases: "画布",
-  reports: "报告",
-});
-
 function tabId(chain: string): string {
   return `canvas-tab-${encodeURIComponent(chain)}`;
 }
@@ -344,19 +339,6 @@ export function TaskDetail({
           </p>
         </div>
         <div className="heading-meta">
-          <fieldset className="view-toggle" aria-label="视图切换">
-            {(Object.keys(VIEW_LABELS) as DetailView[]).map((item) => (
-              <button
-                type="button"
-                className="button button-small"
-                key={item}
-                aria-pressed={view === item}
-                onClick={() => setView(item)}
-              >
-                {VIEW_LABELS[item]}
-              </button>
-            ))}
-          </fieldset>
           {streamLabel !== "" && (
             <span className={`stream-state stream-${streamState}`} role="status">
               {streamLabel}

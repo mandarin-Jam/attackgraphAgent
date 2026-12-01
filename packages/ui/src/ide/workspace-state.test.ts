@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   closeTab,
+  DEFAULT_SIDE_COLLAPSE,
   hasTab,
   MAX_TABS,
   type OpenTab,
   openTab,
+  sectionFlex,
   syncTabTitles,
   tabOf,
+  toggleSection,
 } from "./workspace-state.js";
 
 const tab = (taskId: string, title = taskId): OpenTab => ({ taskId, title });
@@ -87,5 +90,36 @@ describe("syncTabTitles", () => {
   it("leaves tabs whose task disappeared untouched", () => {
     const next = syncTabTitles([tab("a", "保留")], []);
     expect(next[0]?.title).toBe("保留");
+  });
+});
+
+describe("side sections", () => {
+  it("starts with both sections expanded", () => {
+    expect(DEFAULT_SIDE_COLLAPSE).toEqual({ tasks: false, vulns: false });
+  });
+
+  it("toggles one section without touching the other", () => {
+    const next = toggleSection(DEFAULT_SIDE_COLLAPSE, "vulns");
+    expect(next).toEqual({ tasks: false, vulns: true });
+  });
+
+  it("lets both sections collapse at once", () => {
+    let state = toggleSection(DEFAULT_SIDE_COLLAPSE, "tasks");
+    state = toggleSection(state, "vulns");
+    expect(state).toEqual({ tasks: true, vulns: true });
+  });
+
+  it("gives tasks more room than vulns when both are open", () => {
+    const state = DEFAULT_SIDE_COLLAPSE;
+    expect(sectionFlex(state, "tasks")).toBeGreaterThan(sectionFlex(state, "vulns"));
+  });
+
+  it("gives the open section all the room when the other is collapsed", () => {
+    expect(sectionFlex({ tasks: false, vulns: true }, "tasks")).toBe(1);
+    expect(sectionFlex({ tasks: true, vulns: false }, "vulns")).toBe(1);
+  });
+
+  it("returns zero flex for a collapsed section", () => {
+    expect(sectionFlex({ tasks: true, vulns: false }, "tasks")).toBe(0);
   });
 });

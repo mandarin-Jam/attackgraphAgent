@@ -300,6 +300,7 @@ describe("TaskDetail", () => {
         task={task()}
         client={api}
         refreshIntervalMs={1_000_000}
+        initialView="reports"
         streamFactory={(url) => {
           const source = new FakeEventSource(url);
           sources.push(source);
@@ -308,7 +309,7 @@ describe("TaskDetail", () => {
       />,
     );
 
-    await screen.findByRole("tab", { name: /主画布/ });
+    await screen.findByText(/正在重连|实时/);
     expect(sources[0]?.url).toBe("/api/tasks/t-1/stream");
 
     act(() => {
@@ -327,7 +328,6 @@ describe("TaskDetail", () => {
     });
     await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(3));
 
-    fireEvent.click(screen.getByRole("button", { name: "报告" }));
     await waitFor(() => expect(api.reports).toHaveBeenCalledTimes(1));
     act(() => {
       sources[0]?.emit("artifact.ready", {
@@ -353,13 +353,8 @@ describe("TaskDetail", () => {
 
     expect(await screen.findByText("任务完成")).toBeTruthy();
     expect(screen.getByRole("region", { name: "任务总结" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "报告" }).getAttribute("aria-pressed")).toBe("true");
+    // 报告视图下不该出现画布标签。
     expect(screen.queryByRole("tab", { name: /子任务 A/ })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "画布" }));
-    fireEvent.click(await screen.findByRole("tab", { name: /子任务 A/ }));
-    expect((await screen.findByTestId("canvas-pane")).textContent).toContain("sub-1");
-    expect(screen.getByRole("button", { name: "画布" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("reports refs that point at a missing chain without leaving the canvas", async () => {

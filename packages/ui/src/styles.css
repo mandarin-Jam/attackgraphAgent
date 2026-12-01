@@ -731,29 +731,6 @@ button:disabled {
   text-decoration-color: currentColor;
 }
 
-.view-toggle {
-  display: inline-flex;
-  min-inline-size: 0;
-  gap: 2px;
-  margin: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 2px;
-  background: var(--surface-2);
-}
-
-.view-toggle .button {
-  border-color: transparent;
-  background: transparent;
-  min-height: 30px;
-}
-
-.view-toggle .button[aria-pressed="true"] {
-  border-color: var(--line);
-  background: var(--surface-3);
-  box-shadow: var(--shadow-1);
-}
-
 /* ---------------------------------- alerts ------------------------------- */
 
 .alert {
@@ -1316,12 +1293,12 @@ button:disabled {
   min-width: 0;
 }
 
-/* IDE 主区里画布与对话区并排：画布吃满剩余宽度，对话区固定右侧。 */
+/* IDE 主区里画布与对话区并排：画布吃满剩余宽度，对话区固定右侧。
+ * 第一行放任务标题，第二行同时容纳"画布列"和"对话列"。 */
 .ide-main > .task-detail {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(320px, 1fr) clamp(280px, 32%, 420px);
   grid-template-rows: auto minmax(0, 1fr);
-  grid-auto-rows: auto;
   height: 100%;
   min-height: 0;
 }
@@ -1329,20 +1306,27 @@ button:disabled {
 .ide-main > .task-detail > .section-heading,
 .ide-main > .task-detail > .alert {
   grid-column: 1 / -1;
+  grid-row: 1;
 }
 
-/* 画布区（标签栏 + 面板 + 报告）占第一列，纵向排布。 */
+/*
+ * 画布侧元素（标签栏、面板、报告）共用第 2 行第 1 列。
+ * 只写 grid-column 让它们自动落到同一行，显式写 grid-row:2 会互相覆盖。
+ */
 .ide-main > .task-detail > :not(.section-heading):not(.alert):not(.chat-panel) {
   grid-column: 1;
+  grid-row: 2;
   min-height: 0;
 }
 
-/* 对话区从第一行跨到网格末尾，需覆盖隐式行，故用 span 兜住。 */
+/*
+ * 对话区固定在右列第 2 行。
+ * 不能写 `2 / -1`：那会跨到画布元素的隐式行，把第一列挤成 0 宽。
+ */
 .ide-main > .task-detail > .chat-panel {
   grid-column: 2;
-  grid-row: 1 / span 99;
+  grid-row: 2;
   align-self: stretch;
-  height: 100%;
   min-height: 0;
   min-width: 0;
   max-width: none;
@@ -2743,7 +2727,7 @@ button:disabled {
   background: var(--surface);
   min-width: 0;
   max-width: none;
-  height: 100%;
+  min-height: 0;
 }
 
 .chat-panel-collapsed {
@@ -2764,8 +2748,10 @@ button:disabled {
 }
 
 .chat-messages {
-  flex: 1;
+  flex: 1 1 auto;
   overflow-y: auto;
+  /* flex 子项默认 min-height:auto，不加这条会让消息区撑破容器。 */
+  min-height: 0;
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -2855,48 +2841,24 @@ button:disabled {
 
 .ide-shell {
   display: grid;
-  grid-template-rows: 36px 1fr 24px;
+  grid-template-rows: 1fr 24px;
   height: 100dvh;
   overflow: hidden;
   background: var(--bg);
 }
 
-.ide-titlebar {
+.ide-tabstrip {
   display: flex;
   align-items: stretch;
-  gap: 8px;
-  padding-left: 12px;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 34px;
+  /* 抵消 .ide-main 的 16px 内边距，让标签条贴齐主区左右与顶部边缘。 */
+  margin: -16px -16px 12px;
+  padding-right: 8px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   min-width: 0;
-}
-
-.ide-brand {
-  display: flex;
-  align-items: center;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  flex: 0 0 auto;
-  padding-right: 12px;
-}
-
-.ide-docs-button {
-  margin: 6px 10px 6px 0;
-  width: 24px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--text-2);
-  cursor: pointer;
-  flex: 0 0 auto;
-}
-
-.ide-docs-button.is-active {
-  border-color: var(--accent);
-  color: var(--accent-strong);
 }
 
 /* --- tabs --- */
@@ -2966,95 +2928,90 @@ button:disabled {
 
 .ide-body {
   display: grid;
-  grid-template-columns: 48px 260px 1fr;
+  grid-template-columns: 280px 1fr;
   min-height: 0;
   overflow: hidden;
 }
 
-.ide-activity {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  background: var(--surface);
-  border-right: 1px solid var(--line);
-  padding-top: 6px;
-}
-
-.ide-activity-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 0;
-  border: 0;
-  border-left: 2px solid transparent;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.ide-activity-item.is-active {
-  border-left-color: var(--accent);
-  color: var(--text);
-  background: var(--surface-2);
-}
-
-.ide-activity-icon {
-  font-size: 16px;
-  line-height: 1;
-}
-
-.ide-activity-text {
-  font-size: 10px;
-  letter-spacing: 0.04em;
-}
-
-.ide-health {
-  margin-top: auto;
-  padding: 10px 0;
-  text-align: center;
-  font-size: 10px;
-}
-
-.ide-health-ok {
-  color: var(--ok);
-}
-.ide-health-down {
-  color: var(--danger);
-}
-.ide-health-checking {
-  color: var(--warn);
-}
-
+/* 左侧栏：任务与漏洞上下堆叠，各自可折叠。 */
 .ide-sidebar {
-  display: grid;
-  grid-template-rows: 30px 1fr auto;
+  display: flex;
+  flex-direction: column;
   background: var(--surface);
   border-right: 1px solid var(--line);
   min-height: 0;
   overflow: hidden;
 }
 
-.ide-sidebar-header {
+.ide-section {
   display: flex;
-  align-items: center;
-  padding: 0 12px;
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--muted);
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
   border-bottom: 1px solid var(--line);
 }
 
-.ide-sidebar-body {
+.ide-section.is-collapsed {
+  flex: 0 0 auto;
+}
+
+.ide-section-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.ide-section-header:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.ide-section-caret {
+  font-size: 9px;
+  color: var(--muted);
+  width: 10px;
+}
+
+.ide-section-title {
+  flex: 1 1 auto;
+}
+
+.ide-section-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-radius: var(--radius-pill);
+  padding: 1px 6px;
+}
+
+.ide-section-body {
+  flex: 1 1 auto;
   overflow: auto;
   min-height: 0;
 }
 
-.ide-sidebar-footer {
+.ide-section-footer {
+  flex: 0 0 auto;
   border-top: 1px solid var(--line);
   padding: 6px 8px;
+}
+
+.ide-assets-inline {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 6px;
 }
 
 .ide-sidebar-actions {
@@ -3063,9 +3020,12 @@ button:disabled {
 }
 
 .ide-main {
+  /* 显式占第 2 列：折叠侧栏后第 1 列为 0 宽，自动放置会把主区挤进第 1 列。 */
+  grid-column: 2;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  /* 主区自身不滚动，交给画布/对话区各自滚动，这样高度链才能传递下去。 */
+  overflow: hidden;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -3073,6 +3033,8 @@ button:disabled {
 
 .ide-main > .task-detail {
   flex: 1 1 auto;
+  /* 让内部 grid 拿到确定高度，否则第 2 行会按内容收缩。 */
+  min-height: 0;
 }
 
 /* --- panes --- */
@@ -3236,6 +3198,32 @@ button:disabled {
   padding: 0;
 }
 
+/* 空状态下主区显示原 web 首页内容；内容整体居中。 */
+.ide-main-home {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ide-main-home > .landing {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.ide-main-home .landing-hero {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.ide-main-home .landing-empty {
+  justify-content: center;
+}
+
 /*
  * 桌面端（Electron）固定暗色。
  * Chromium 里 nativeTheme 会翻转 prefers-color-scheme，但 web 端仍保留双主题，
@@ -3263,4 +3251,127 @@ button:disabled {
   --danger: #ff6b6b;
   --danger-soft: rgba(255, 107, 107, 0.1);
   --ok-soft: rgba(74, 222, 128, 0.1);
+}
+
+/* --- 侧边栏漏洞列表 --- */
+
+.ide-vuln-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 4px 8px;
+}
+
+.ide-vuln-chip {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.ide-vuln-chip.is-active {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-soft);
+}
+
+.ide-vuln-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ide-vuln-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: left;
+  padding: 5px 8px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.ide-vuln-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.ide-vuln-severity {
+  flex: 0 0 auto;
+  width: 3px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--muted);
+}
+
+.ide-vuln-severity.severity-critical {
+  background: #ff4d4d;
+}
+.ide-vuln-severity.severity-high {
+  background: var(--accent);
+}
+.ide-vuln-severity.severity-medium {
+  background: var(--warn);
+}
+.ide-vuln-severity.severity-low {
+  background: #4a9eff;
+}
+.ide-vuln-severity.severity-info {
+  background: var(--muted);
+}
+
+.ide-vuln-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ===== 侧边栏横向折叠 =====
+ * 标题栏的按钮切换 .is-sidebar-hidden：
+ * 侧栏宽度归零，同时标题栏内边距收回，标签栏贴到最左侧。
+ */
+
+.ide-sidebar-toggle {
+  flex: 0 0 auto;
+  width: 26px;
+  margin: 4px 0 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ide-sidebar-toggle:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.ide-shell .ide-body {
+  grid-template-columns: 280px 1fr;
+  transition: grid-template-columns 160ms ease;
+}
+
+.ide-shell.is-sidebar-hidden .ide-body {
+  grid-template-columns: 0 1fr;
+}
+
+.ide-shell.is-sidebar-hidden .ide-sidebar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ide-shell .ide-body {
+    transition: none;
+  }
 }
