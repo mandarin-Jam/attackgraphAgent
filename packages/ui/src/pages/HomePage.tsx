@@ -263,7 +263,7 @@ export function HomePage({
   const severityCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const [severity, count] of Object.entries(vulnStats.bySeverity)) {
-      counts.set(severity, count);
+      counts.set(severity, Number(count));
     }
     return counts;
   }, [vulnStats]);

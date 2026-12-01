@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import type { ChainSummary } from "@attackgraph/core";
+import type { AttackgraphEventEnvelope } from "@attackgraph/ipc";
 import type { GraphNode, GraphProjection, TaskRecord } from "@attackgraph/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EventSourceLike, MessageEventLike } from "../api/sse.js";
 import {
   ACTIVE_CHAIN_STORAGE_PREFIX,
   readActiveChain,
@@ -63,25 +63,23 @@ function projection(chain: string, nodes: GraphNode[]): GraphProjection {
 
 const TASK_ID = "t-1";
 
-class FakeEventSource implements EventSourceLike {
-  readonly listeners = new Map<string, Array<(event: MessageEventLike) => void>>();
-  closed = false;
-
-  constructor(readonly url: string) {}
-
-  addEventListener(type: string, listener: (event: MessageEventLike) => void): void {
-    const existing = this.listeners.get(type) ?? [];
-    existing.push(listener);
-    this.listeners.set(type, existing);
-  }
-
-  close(): void {
-    this.closed = true;
-  }
-
-  emit(type: string, event: MessageEventLike = { data: "" }): void {
-    for (const listener of this.listeners.get(type) ?? []) listener(event);
-  }
+/** 收集订阅回调的假事件通道，直接在测试里推送事件。 */
+function fakeEvents() {
+  const handlers: ((envelope: AttackgraphEventEnvelope) => void)[] = [];
+  const watchTask = (taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void) => {
+    expect(taskId).toBe(TASK_ID);
+    handlers.push(handler);
+    return () => {
+      const index = handlers.indexOf(handler);
+      if (index !== -1) handlers.splice(index, 1);
+    };
+  };
+  const emit = (event: AttackgraphEventEnvelope["event"], payload: unknown) => {
+    for (const handler of [...handlers]) {
+      handler({ taskId: TASK_ID, event, payload: payload as never });
+    }
+  };
+  return { watchTask, emit, count: () => handlers.length };
 }
 
 function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
@@ -168,31 +166,18 @@ describe("active-chain persistence", () => {
 });
 
 describe("TaskDetail", () => {
-  it("reflects live status changes in the header badge", async () => {
-    const sources: FakeEventSource[] = [];
-    const api = fakeApi([chain()]);
-    render(
-      <TaskDetail
-        task={task()}
-        client={api}
-        refreshIntervalMs={1_000_000}
-        streamFactory={(url) => {
-          const source = new FakeEventSource(url);
-          sources.push(source);
-          return source;
-        }}
-      />,
-    );
+  it("reflects live status changes by refreshing the canvas list", async () => {
+    const events = fakeEvents();
+    const api: TaskDetailApi = { ...fakeApi([chain()]), watchTask: events.watchTask };
+    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
-    // 任务操作已移到侧栏右键菜单，头部不再显示状态徐章；
+    // 任务操作已移到侧栏右键菜单，头部不再显示状态徽章；
     // 状态事件的作用变成触发一次画布列表刷新。
     await screen.findByRole("tab", { name: /主画布/ });
     expect(api.chains).toHaveBeenCalledTimes(1);
 
     act(() => {
-      sources[0]?.emit("task.status", {
-        data: JSON.stringify({ id: TASK_ID, status: "paused", pauseReason: "user" }),
-      });
+      events.emit("task.status", { id: TASK_ID, status: "paused", pauseReason: "user" });
     });
     await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(2));
   });
@@ -306,53 +291,34 @@ describe("TaskDetail", () => {
     expect(api.graph).toHaveBeenCalledWith(TASK_ID, "sub-1");
   });
 
-  it("applies live status, graph revision, and artifact events with reconnect state", async () => {
-    const sources: FakeEventSource[] = [];
-    const api = fakeApi([chain()]);
+  it("applies live status, graph revision, and artifact events", async () => {
+    const events = fakeEvents();
+    const api: TaskDetailApi = {
+      ...fakeApi([chain()]),
+      reports: vi.fn(async () => ({ summary: null, vulnerabilities: [] })),
+      watchTask: events.watchTask,
+    };
     render(
-      <TaskDetail
-        task={task()}
-        client={api}
-        refreshIntervalMs={1_000_000}
-        initialView="reports"
-        streamFactory={(url) => {
-          const source = new FakeEventSource(url);
-          sources.push(source);
-          return source;
-        }}
-      />,
+      <TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} initialView="reports" />,
     );
 
-    await screen.findByText(/正在重连|实时/);
-    expect(sources[0]?.url).toBe("/api/tasks/t-1/stream");
+    await waitFor(() => expect(events.count()).toBe(1));
 
     act(() => {
-      sources[0]?.emit("open");
-      sources[0]?.emit("task.status", {
-        data: JSON.stringify({ id: TASK_ID, status: "paused", pauseReason: "user" }),
-      });
+      events.emit("task.status", { id: TASK_ID, status: "paused", pauseReason: "user" });
     });
     await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(2));
 
     act(() => {
-      sources[0]?.emit("graph.revision", {
-        data: JSON.stringify({ chain: "root", revision: 9 }),
-      });
+      events.emit("graph.revision", { chain: "root", revision: 9 });
     });
     await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(3));
 
     await waitFor(() => expect(api.reports).toHaveBeenCalledTimes(1));
     act(() => {
-      sources[0]?.emit("artifact.ready", {
-        data: JSON.stringify({ kind: "report", path: "vulnerabilities.json" }),
-      });
+      events.emit("artifact.ready", { kind: "report", path: "vulnerabilities.json" });
     });
     await waitFor(() => expect(api.reports).toHaveBeenCalledTimes(2));
-
-    act(() => {
-      sources[0]?.emit("error");
-    });
-    expect(await screen.findByText(/正在重连/)).toBeTruthy();
   });
 
   it("hides canvas tabs in the report view and switches back to a canvas", async () => {

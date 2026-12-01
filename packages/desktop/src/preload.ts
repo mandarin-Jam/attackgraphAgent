@@ -1,33 +1,82 @@
+import { ATTACKGRAPH_EVENT_CHANNEL, type AttackgraphEventEnvelope } from "@attackgraph/ipc";
 import { contextBridge, ipcRenderer } from "electron";
 
 /**
- * 预加载脚本：只暴露桌面菜单需要的少量通道。
+ * 预加载脚本：把主进程能力以最小白名单暴露给渲染进程。
  *
- * 渲染进程默认没有 Node 权限（contextIsolation + nodeIntegration:false），
- * 这里用最小白名单避免把整个 ipcRenderer 泄给页面。
+ * 渲染进程没有 Node 权限（contextIsolation + nodeIntegration:false），
+ * 也不能访问 `ipcRenderer` 本身；这里只暴露「按频道调用」和「订阅事件」两件事。
  */
 
 export interface AttackgraphBridge {
+  isDesktop: true;
+  /** 调用一个主进程通道，结果已解除 `InvokeResult` 包装，失败则抛错。 */
+  invoke: (channel: string, input?: unknown) => Promise<unknown>;
+  /** 订阅某个任务的事件流，返回取消订阅函数。 */
+  subscribe: (taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void) => () => void;
+  /** 打开 `~/.config/attackgraph/config.yaml`。 */
+  openConfigFile: () => Promise<{ path: string }>;
+  /** 当前工作区根目录。 */
+  workspaceRoot: () => Promise<{ root: string }>;
   /** 桌面菜单「文件 → 新建任务」触发的回调，返回取消订阅函数。 */
   onNewTask: (handler: () => void) => () => void;
-  /** 桌面菜单「配置 → 打开配置…」触发的回调。 */
+  /** 桌面菜单「配置」触发的回调。 */
   onOpenConfig: (handler: () => void) => () => void;
-  /** 标记当前运行在桌面壳里，页面可据此隐藏/显示桌面专属 UI。 */
-  isDesktop: true;
 }
 
+interface BridgeFailure {
+  __attackgraphError?: boolean;
+  code?: string;
+  message?: string;
+  details?: Record<string, unknown>;
+}
+
+type InvokeReply = { ok: true; value: unknown } | { ok: false; error: BridgeFailure };
+
 const bridge: AttackgraphBridge = {
+  isDesktop: true,
+
+  invoke: async (channel, input) => {
+    const reply = (await ipcRenderer.invoke("attackgraph:invoke", channel, input)) as InvokeReply;
+    if (reply.ok) return reply.value;
+    const error = new Error(reply.error.message ?? "调用失败") as Error & {
+      code?: string;
+      details?: Record<string, unknown>;
+    };
+    error.name = "ApiClientError";
+    error.code = reply.error.code ?? "IPC_ERROR";
+    if (reply.error.details !== undefined) error.details = reply.error.details;
+    throw error;
+  },
+
+  subscribe: (taskId, handler) => {
+    void ipcRenderer.invoke("attackgraph:watch", taskId);
+    const listener = (_event: unknown, envelope: AttackgraphEventEnvelope): void => {
+      if (envelope?.taskId === taskId) handler(envelope);
+    };
+    ipcRenderer.on(ATTACKGRAPH_EVENT_CHANNEL, listener);
+    return () => {
+      ipcRenderer.removeListener(ATTACKGRAPH_EVENT_CHANNEL, listener);
+    };
+  },
+
+  openConfigFile: () =>
+    ipcRenderer.invoke("attackgraph:open-config-file") as Promise<{ path: string }>,
+
+  workspaceRoot: () =>
+    ipcRenderer.invoke("attackgraph:workspace:root") as Promise<{ root: string }>,
+
   onNewTask: (handler) => {
     const listener = (): void => handler();
     ipcRenderer.on("attackgraph:new-task", listener);
     return () => ipcRenderer.removeListener("attackgraph:new-task", listener);
   },
+
   onOpenConfig: (handler) => {
     const listener = (): void => handler();
     ipcRenderer.on("attackgraph:open-config", listener);
     return () => ipcRenderer.removeListener("attackgraph:open-config", listener);
   },
-  isDesktop: true,
 };
 
 contextBridge.exposeInMainWorld("attackgraph", bridge);

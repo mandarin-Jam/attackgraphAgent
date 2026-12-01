@@ -11,6 +11,7 @@
   "references": [
     { "path": "../shared" },
     { "path": "../core" },
+    { "path": "../ipc" },
     { "path": "../layout" },
     { "path": "../reports" }
   ]

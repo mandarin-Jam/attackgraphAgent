@@ -90,9 +90,30 @@ declare module "electron" {
   };
 
   export const ipcRenderer: {
-    on(channel: string, listener: () => void): void;
-    removeListener(channel: string, listener: () => void): void;
+    on(channel: string, listener: (...args: unknown[]) => void): void;
+    removeListener(channel: string, listener: (...args: unknown[]) => void): void;
     send(channel: string, ...args: unknown[]): void;
+    invoke(channel: string, ...args: unknown[]): Promise<unknown>;
+  };
+
+  export const ipcMain: {
+    handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
+    removeHandler(channel: string): void;
+  };
+
+  export interface ProtocolSchemePrivileges {
+    standard?: boolean;
+    secure?: boolean;
+    supportFetchAPI?: boolean;
+    corsEnabled?: boolean;
+    stream?: boolean;
+  }
+
+  export const protocol: {
+    registerSchemesAsPrivileged(
+      schemes: { scheme: string; privileges: ProtocolSchemePrivileges }[],
+    ): void;
+    handle(scheme: string, handler: (request: Request) => Promise<Response> | Response): void;
   };
 
   export const contextBridge: {

@@ -1,15 +1,26 @@
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { ATTACKGRAPH_EVENT_CHANNEL, type InvokeChannel, type InvokeResult } from "@attackgraph/ipc";
+import { toInvokeFailure } from "@attackgraph/server";
 import {
   app,
   BrowserWindow,
   dialog,
+  ipcMain,
   Menu,
   type MenuItemConstructorOptions,
   nativeTheme,
+  protocol,
   shell,
 } from "electron";
 import { FileConfigStore } from "./config-store.js";
-import { ServerManager } from "./server-manager.js";
+import {
+  APP_ORIGIN,
+  APP_SCHEME,
+  defaultConfigPath,
+  readUiAsset,
+  ServerManager,
+} from "./server-manager.js";
 import {
   createTaskWindowRegistry,
   DEFAULT_WINDOW_BOUNDS,
@@ -24,8 +35,8 @@ import { ensureWorkspace, type WorkspaceLayout, workspaceLayout } from "./worksp
  *
  * - 首次启动让用户选一个工作目录，之后固定；`workspace.json` 是识别标志。
  * - 一个任务一个窗口；重复打开同一任务只聚焦已有窗口。
- * - 关闭任务窗口不会取消任务，后端继续运行。
- * - 所有窗口共用同一个本地 HTTP 服务。
+ * - 后端跑在本进程内，界面通过 IPC 调用，不监听端口。
+ * - 界面资源由 `app://bundle/` 协议提供。
  */
 
 interface AppState {
@@ -45,10 +56,16 @@ const state: AppState = {
 const service = new ServerManager();
 const taskWindows = createTaskWindowRegistry();
 
+/** 主进程里的静态资源需要显式登记为「安全、支持 fetch」的协议。 */
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+]);
+
 function uiUrl(path = "/"): string {
-  const base = service.url;
-  if (base === null) throw new Error("服务尚未启动");
-  return `${base}${path}`;
+  return `${APP_ORIGIN}${path}`;
 }
 
 async function chooseWorkspace(): Promise<string | null> {
@@ -145,6 +162,74 @@ function sendToFocused(channel: string): void {
   target?.webContents.send(channel);
 }
 
+/** 把事件信封广播给所有窗口，由各自的订阅者按 taskId 过滤。 */
+function broadcastEvent(envelope: unknown): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue;
+    window.webContents.send(ATTACKGRAPH_EVENT_CHANNEL, envelope);
+  }
+}
+
+/** 注册所有 IPC 请求通道：入参校验与业务分发都在 `createIpcBridge` 里。 */
+function registerIpcHandlers(): void {
+  ipcMain.handle(
+    "attackgraph:invoke",
+    async (_event, channel: string, input: unknown): Promise<unknown> => {
+      const bridge = service.bridge;
+      if (bridge === null) {
+        return {
+          ok: false,
+          error: { __attackgraphError: true, code: "NOT_FOUND", message: "服务尚未就绪" },
+        } satisfies InvokeResult<never>;
+      }
+      try {
+        const value = await bridge.invoke(channel as InvokeChannel, input as never);
+        return { ok: true, value } satisfies InvokeResult<unknown>;
+      } catch (error) {
+        return { ok: false, error: toInvokeFailure(error) } satisfies InvokeResult<never>;
+      }
+    },
+  );
+
+  ipcMain.handle("attackgraph:watch", async (_event, taskId: string): Promise<{ ok: boolean }> => {
+    const bridge = service.bridge;
+    if (bridge === null) return { ok: false };
+    try {
+      await bridge.watch(taskId, broadcastEvent);
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  });
+
+  ipcMain.handle("attackgraph:assets:refresh", async (_event, taskId: string) => {
+    const bridge = service.bridge;
+    if (bridge === null) return null;
+    return bridge.invoke("attackgraph:task:refresh-assets", { taskId });
+  });
+
+  ipcMain.handle("attackgraph:open-config-file", async () => {
+    const path = defaultConfigPath();
+    await shell.openPath(path);
+    return { path };
+  });
+
+  ipcMain.handle("attackgraph:workspace:root", () => ({ root: state.workspace?.root ?? "" }));
+}
+
+/** `app://bundle/...` → 磁盘上的 dist/web。 */
+async function handleAppProtocol(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const asset = await readUiAsset(state.uiDir, url.pathname);
+  if (asset === null) {
+    return new Response("Not Found", { status: 404 });
+  }
+  return new Response(new Uint8Array(asset.body), {
+    status: 200,
+    headers: { "content-type": asset.mime, "cache-control": "no-store" },
+  });
+}
+
 function buildMenu(): void {
   const template: MenuItemConstructorOptions[] = [
     {
@@ -163,8 +248,8 @@ function buildMenu(): void {
             void (async () => {
               const root = await chooseWorkspace();
               if (root === null) return;
-              await bootWorkspace(root);
               await service.stop();
+              await bootWorkspace(root);
               await startBackend();
               await state.mainWindow?.loadURL(uiUrl("/"));
             })();
@@ -210,7 +295,7 @@ function buildMenu(): void {
 /** Start the backend for the current workspace. */
 async function startBackend(): Promise<void> {
   if (state.workspace === null) return;
-  const { startHttpServer, TaskService, VulnIndex } = await import("@attackgraph/server");
+  const { TaskService, VulnIndex } = await import("@attackgraph/server");
   await service.start({
     workspaceRoot: state.workspace.root,
     uiDir: state.uiDir,
@@ -220,7 +305,6 @@ async function startBackend(): Promise<void> {
     },
     // 让界面能读写真实的 ~/.config/attackgraph/config.yaml。
     configStore: new FileConfigStore(),
-    startServer: (taskService, options) => startHttpServer(taskService, options),
   });
 }
 
@@ -230,6 +314,9 @@ async function bootstrap(): Promise<void> {
   // main.cjs 与打包后的 web/ 同级，都在 dist/ 下。
   state.uiDir = join(__dirname, "web");
   buildMenu();
+
+  protocol.handle(APP_SCHEME, handleAppProtocol);
+  registerIpcHandlers();
 
   const requested = process.argv[2];
   const root = requested ?? (await chooseWorkspace());
@@ -262,4 +349,4 @@ void app
   });
 
 /** Exposed for tests and future IPC wiring. */
-export { state as __appState, workspaceLayout };
+export { pathToFileURL, state as __appState, workspaceLayout };

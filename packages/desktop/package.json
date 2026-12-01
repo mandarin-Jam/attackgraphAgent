@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@attackgraph/cli": "workspace:*",
+    "@attackgraph/ipc": "workspace:*",
     "@attackgraph/server": "workspace:*",
     "@attackgraph/shared": "workspace:*"
   },

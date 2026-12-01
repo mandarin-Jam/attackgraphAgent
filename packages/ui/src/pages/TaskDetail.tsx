@@ -1,4 +1,5 @@
 import type { ChainSummary } from "@attackgraph/core";
+import type { AttackgraphEventEnvelope } from "@attackgraph/ipc";
 import type { TaskRecord } from "@attackgraph/shared";
 import {
   type KeyboardEvent,
@@ -9,13 +10,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
 import type { CanvasApi } from "../canvas/CanvasPane.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
 import { type ChatClient, ChatPanel, type ChatReference } from "../components/ChatPanel.js";
 import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 
 /** UI-3/UI-5/UI-6/UI-7: tabbed canvases, refs, reports, and live updates. */
+
+/** 实时通道状态：IPC 订阅建立后即稳定，不会重连。 */
+export type TaskStreamState = "connecting" | "open" | "stopped";
 
 /** React Flow dominates the bundle; load the canvas only when a tab is shown. */
 const CanvasPane = lazy(() =>
@@ -24,7 +27,8 @@ const CanvasPane = lazy(() =>
 
 export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
   chains(taskId: string): Promise<ChainSummary[]>;
-  taskStreamUrl?(taskId: string): string;
+  /** 订阅任务实时事件（IPC 推送）；返回取消订阅函数。 */
+  watchTask?(taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void): () => void;
   pauseTask?(taskId: string): Promise<TaskRecord>;
   resumeTask?(taskId: string): Promise<TaskRecord>;
   cancelTask?(taskId: string): Promise<TaskRecord>;
@@ -39,7 +43,6 @@ export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
 const STREAM_LABELS: Record<TaskStreamState, string> = {
   connecting: "实时连接中…",
   open: "",
-  reconnecting: "实时连接中断，正在重连…",
   stopped: "",
 };
 
@@ -88,8 +91,6 @@ export interface TaskDetailProps {
   task: TaskRecord;
   client: TaskDetailApi;
   refreshIntervalMs?: number;
-  /** Injectable EventSource factory; when omitted the browser global is used. */
-  streamFactory?: EventSourceFactory;
   /** Initial view; used when opening a task directly from the vulnerability board. */
   initialView?: DetailView;
   /** Selects a vulnerability when the report view mounts. */
@@ -108,7 +109,6 @@ export function TaskDetail({
   task,
   client,
   refreshIntervalMs = 10_000,
-  streamFactory,
   initialView = "canvases",
   initialVulnerabilityId,
 }: TaskDetailProps) {
@@ -158,27 +158,25 @@ export function TaskDetail({
   }, [refresh, refreshIntervalMs]);
 
   useEffect(() => {
-    if (streamFactory === undefined && typeof EventSource === "undefined") {
+    if (client.watchTask === undefined) {
       setStreamState("stopped");
       return;
     }
-    const stream = new TaskStatusStream(task.id, {
-      ...(client.taskStreamUrl === undefined ? {} : { streamUrl: client.taskStreamUrl(task.id) }),
-      ...(streamFactory === undefined ? {} : { eventSourceFactory: streamFactory }),
-      onStatus: () => {
-        void refresh();
-      },
-      onGraphRevision: () => {
-        void refresh();
-      },
-      onArtifactReady: () => {
+    setStreamState("connecting");
+    const off = client.watchTask(task.id, (envelope) => {
+      // 首帧到达即认为通道已通。
+      setStreamState("open");
+      if (envelope.event === "artifact.ready") {
         setReportRefreshKey((value) => value + 1);
-      },
-      onStateChange: setStreamState,
+        return;
+      }
+      void refresh();
     });
-    stream.start();
-    return () => stream.stop();
-  }, [client, refresh, streamFactory, task.id]);
+    return () => {
+      off();
+      setStreamState("stopped");
+    };
+  }, [client, refresh, task.id]);
 
   useEffect(() => {
     writeActiveChain(browserStorage(), task.id, activeChain);

@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@attackgraph/core": "workspace:*",
+    "@attackgraph/ipc": "workspace:*",
     "@attackgraph/layout": "workspace:*",
     "@attackgraph/reports": "workspace:*",
     "@attackgraph/shared": "workspace:*",

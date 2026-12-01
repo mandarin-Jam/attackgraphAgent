@@ -5,6 +5,7 @@
     { "path": "./packages/core" },
     { "path": "./packages/layout" },
     { "path": "./packages/reports" },
+    { "path": "./packages/ipc" },
     { "path": "./packages/sandbox" },
     { "path": "./packages/agent" },
     { "path": "./packages/server" },

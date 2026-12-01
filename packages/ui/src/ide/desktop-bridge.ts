@@ -1,3 +1,5 @@
+import type { AttackgraphEventEnvelope } from "@attackgraph/ipc";
+
 /**
  * 桌面壳通过 preload 注入的最小接口。
  *
@@ -5,6 +7,10 @@
  * 所有桌面专属能力都必须先判空再用。
  */
 export interface DesktopBridge {
+  invoke(channel: string, input?: unknown): Promise<unknown>;
+  subscribe(taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void): () => void;
+  openConfigFile?: () => Promise<{ path: string }>;
+  workspaceRoot?: () => Promise<{ root: string }>;
   onNewTask: (handler: () => void) => () => void;
   onOpenConfig: (handler: () => void) => () => void;
   isDesktop: true;
