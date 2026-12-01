@@ -1,16 +1,6 @@
-import type { TaskRecord } from "@attackgraph/shared";
 import { useEffect, useState } from "react";
 
-/** New landing page: editorial hero plus a random three-task preview. */
-
-export interface LandingPageApi {
-  listTasks(): Promise<TaskRecord[]>;
-}
-
-export interface LandingPageProps {
-  client: LandingPageApi;
-  onSelectTask: (task: TaskRecord) => void;
-}
+/** 首页：打字机动效的主视觉。 */
 
 const HERO_LINE = "攻击推理";
 const HERO_LINE_REST = "一图尽览";
@@ -55,32 +45,8 @@ function useTypewriter(text: string): { shown: string; done: boolean } {
   return { shown: text.slice(0, count), done: count >= text.length };
 }
 
-export function LandingPage({ client }: LandingPageProps) {
-  const [tasks, setTasks] = useState<TaskRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+export function LandingPage() {
   const { shown, done } = useTypewriter(HERO_LINE);
-
-  useEffect(() => {
-    let active = true;
-    client
-      .listTasks()
-      .then((records) => {
-        if (active) {
-          setTasks(records);
-          setError(null);
-        }
-      })
-      .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : String(reason));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [client]);
 
   return (
     <section className="landing" aria-label="首页">
@@ -141,25 +107,6 @@ export function LandingPage({ client }: LandingPageProps) {
           把每一步攻击动作写进结构化攻击图。人类不再阅读流水账，而是沿着一张可回放、可导出、可下钻的图，判断攻击到了哪里、证据是什么、下一步该做什么。
         </p>
       </div>
-
-      {error !== null && (
-        <div className="alert alert-error" role="alert">
-          {error}
-        </div>
-      )}
-
-      {loading ? (
-        <p className="empty-hint" role="status">
-          正在读取任务…
-        </p>
-      ) : tasks.length === 0 ? (
-        <div className="landing-empty">
-          <p>当前工作目录下还没有任务。</p>
-          <a className="button button-primary" href="#/tasks">
-            前往任务控制台
-          </a>
-        </div>
-      ) : null}
     </section>
   );
 }

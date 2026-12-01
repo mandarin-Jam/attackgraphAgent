@@ -2061,20 +2061,6 @@ button:disabled {
   }
 }
 
-.landing-empty {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
-  border: 1px dashed var(--line-strong);
-  padding: 28px;
-  color: var(--muted);
-}
-
-.landing-empty p {
-  margin: 0;
-}
-
 /* --------------------------------- documents ----------------------------- */
 
 /* --------------------------------- scrollbars ---------------------------- */
@@ -2650,10 +2636,6 @@ button:disabled {
 .ide-main-home .landing-hero {
   padding-left: 0;
   padding-right: 0;
-}
-
-.ide-main-home .landing-empty {
-  justify-content: center;
 }
 
 /*

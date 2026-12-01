@@ -338,7 +338,7 @@ export function App() {
           ) : (
             // 还没打开任务时，主区显示首页；新建任务走弹窗，不再占用主区。
             <div className="ide-main-home">
-              <LandingPage client={client} onSelectTask={(task) => activateTask(task)} />
+              <LandingPage />
             </div>
           )}
         </main>
