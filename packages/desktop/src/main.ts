@@ -207,27 +207,6 @@ function buildMenu(): void {
           click: () => sendToFocused("attackgraph:new-task"),
         },
         { type: "separator" },
-        {
-          label: "打开工作区…",
-          accelerator: "CmdOrCtrl+O",
-          click: () => {
-            void (async () => {
-              const root = await chooseWorkspace();
-              if (root === null) return;
-              await service.stop();
-              await bootWorkspace(root);
-              await startBackend();
-              await state.mainWindow?.loadURL(uiUrl("/"));
-            })();
-          },
-        },
-        {
-          label: "打开工作区目录",
-          click: () => {
-            if (state.workspace !== null) void shell.openPath(state.workspace.root);
-          },
-        },
-        { type: "separator" },
         { role: "quit", label: "退出" },
       ],
     },

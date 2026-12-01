@@ -4,8 +4,7 @@ import type { OpenTab, TaskView } from "./workspace-state.js";
 /**
  * 编辑器式标签栏。
  *
- * 栏里每个打开的任务占一个标签；当前激活的标签内部再分出
- * 「推理」「资产」两个平级视图标签，与 VS Code 的编辑器分页一致。
+ * 栏里只展示当前任务的「推理」「资产」两个视图标签，任务名由状态栏承载。
  */
 
 export interface TabBarProps {
@@ -13,9 +12,11 @@ export interface TabBarProps {
   activeId: string | null;
   /** 当前任务正在显示哪个视图。 */
   activeView: TaskView;
-  onActivate: (taskId: string) => void;
   onSelectView: (taskId: string, view: TaskView) => void;
-  onClose: (taskId: string) => void;
+  /** 是否存在常驻对话区；没有任务时不需要折叠按钮。 */
+  chatVisible?: boolean;
+  chatCollapsed?: boolean;
+  onToggleChat?: () => void;
 }
 
 const VIEW_ORDER: readonly TaskView[] = ["reasoning", "assets"];
@@ -29,9 +30,10 @@ export function TabBar({
   tabs,
   activeId,
   activeView,
-  onActivate,
   onSelectView,
-  onClose,
+  chatVisible = false,
+  chatCollapsed = false,
+  onToggleChat,
 }: TabBarProps) {
   if (tabs.length === 0) return null;
 
@@ -62,26 +64,6 @@ export function TabBar({
             key={tab.taskId}
             data-tab={tab.taskId}
           >
-            <span className="ide-tab-task">
-              <button
-                type="button"
-                className="ide-tab-label"
-                title={tab.title}
-                onClick={() => onActivate(tab.taskId)}
-              >
-                {tab.title}
-              </button>
-              <button
-                type="button"
-                className="ide-tab-close"
-                aria-label={`关闭 ${tab.title}`}
-                title={`关闭 ${tab.title}`}
-                onClick={() => onClose(tab.taskId)}
-              >
-                ×
-              </button>
-            </span>
-
             {active && (
               <span className="ide-tab-views" role="tablist" aria-label={`${tab.title} 视图`}>
                 {VIEW_ORDER.map((view, index) => {
@@ -106,6 +88,18 @@ export function TabBar({
           </div>
         );
       })}
+      {chatVisible && onToggleChat !== undefined && (
+        <button
+          type="button"
+          className="ide-tabstrip-action"
+          aria-label={chatCollapsed ? "展开对话区" : "收起对话区"}
+          aria-pressed={chatCollapsed}
+          title={chatCollapsed ? "展开对话区" : "收起对话区"}
+          onClick={onToggleChat}
+        >
+          {chatCollapsed ? "»" : "«"}
+        </button>
+      )}
     </div>
   );
 }

@@ -61,12 +61,14 @@ const entries = await readdir(packagedUi);
 if (entries.length === 0) throw new Error("UI 构建产物为空，请先执行 pnpm build");
 
 if (process.argv.includes("--package")) {
+  // 用包内的 bin 入口而不是根 node_modules 路径：pnpm 下依赖落在 .pnpm 的哈希目录里，
+  // 硬编码路径会在依赖版本变化后失效。
   execFileSync(
-    "node",
+    process.execPath,
     [
-      join(repoRoot, "node_modules", "electron-builder", "cli.js"),
+      join(packageDir, "node_modules", "electron-builder", "cli.js"),
       "--config",
-      join(packageDir, "electron-builder.yml"),
+      "electron-builder.yml",
     ],
     { stdio: "inherit", cwd: packageDir },
   );

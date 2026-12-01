@@ -14,7 +14,6 @@ describe("StatusBar", () => {
         taskName="扫码任务"
         taskStatus="paused"
         streamState={null}
-        health="ok"
         tabCount={1}
       />,
     );
@@ -31,7 +30,7 @@ describe("StatusBar", () => {
     ];
     for (const [raw, label] of cases) {
       const { unmount } = render(
-        <StatusBar taskName="t" taskStatus={raw} streamState={null} health="ok" tabCount={0} />,
+        <StatusBar taskName="t" taskStatus={raw} streamState={null} tabCount={0} />,
       );
       expect(screen.getByText(label)).toBeTruthy();
       unmount();
@@ -40,15 +39,16 @@ describe("StatusBar", () => {
 
   it("hides the status when no task is open", () => {
     render(
-      <StatusBar taskName={null} taskStatus={null} streamState={null} health="down" tabCount={0} />,
+      <StatusBar taskName={null} taskStatus={null} streamState={null} tabCount={0} />,
     );
-    expect(screen.getByText("后端不可达")).toBeTruthy();
     expect(screen.getByText("0 个标签")).toBeTruthy();
+    // 后端在线提示已移除，状态栏不再显示连接状态。
+    expect(screen.queryByText(/后端/)).toBeNull();
   });
 
   it("passes unknown states through verbatim", () => {
     render(
-      <StatusBar taskName="t" taskStatus="weird" streamState={null} health="ok" tabCount={0} />,
+      <StatusBar taskName="t" taskStatus="weird" streamState={null} tabCount={0} />,
     );
     expect(screen.getByText("weird")).toBeTruthy();
   });

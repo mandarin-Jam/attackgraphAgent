@@ -337,9 +337,9 @@ export function CanvasPane({
           </span>
         )}
         <label className="canvas-control">
-          <span>类型</span>
           <select
             name="node-type-filter"
+            aria-label="按节点类型筛选"
             value={filters.type}
             onChange={(event) =>
               updateType(event.target.value === "all" ? "all" : (event.target.value as NodeType))

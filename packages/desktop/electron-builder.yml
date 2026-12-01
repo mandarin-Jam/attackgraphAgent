@@ -3,13 +3,17 @@ productName: AttackGraph
 directories:
   output: release
   buildResources: build
+# 指向 node_modules 里已解压的 Electron 发行目录，避免打包时联网下载。
+electronDist: ../../node_modules/.pnpm/electron@35.7.5/node_modules/electron/dist
+# 只打主进程与已构建的前端产物；node_modules 由 esbuild 提前打包进 main.cjs，
+# 列入白名单可避免把仓库里其他 packages 的 dist 一起塞进 asar。
 files:
-  - main.cjs
-  - web/**/*
+  - dist/main.cjs
+  - dist/preload.cjs
+  - dist/web/**/*
   - package.json
-# node:sqlite and dockerode ship native/binary assets that cannot live in asar.
-asarUnpack:
-  - "**/*.node"
+  - "!**/*.tsbuildinfo"
+  - "!**/*.map"
 linux:
   target: [AppImage]
   category: Development
@@ -17,7 +21,7 @@ mac:
   target: [dmg]
   category: public.app-category.developer-tools
 win:
-  target: [nsis]
-nsis:
-  oneClick: false
-  allowToChangeInstallationDirectory: true
+  # dir 目标产出免安装目录（release/win-unpacked），无需联网下载 NSIS；
+  # 需要安装程序时改为 [nsis] 并在有网络的环境执行。
+  target: [dir]
+  signAndEditExecutable: false

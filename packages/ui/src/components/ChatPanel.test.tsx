@@ -106,20 +106,11 @@ describe("ChatPanel", () => {
     expect(calls[0]?.[1]).not.toHaveProperty("refs");
   });
 
-  it("collapses to a single toggle", () => {
-    const onToggleCollapse = vi.fn();
-    render(
-      <ChatPanel
-        taskId="t1"
-        api={client()}
-        references={[]}
-        onRemoveReference={vi.fn()}
-        collapsed
-        onToggleCollapse={onToggleCollapse}
-      />,
-    );
+  it("renders a static header without its own collapse control", () => {
+    render(<ChatPanel taskId="t1" api={client()} references={[]} onRemoveReference={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /对话/ }));
-    expect(onToggleCollapse).toHaveBeenCalled();
+    expect(screen.getByText("对话")).toBeTruthy();
+    // 收起入口已移到活动栏，组件内部不再提供折叠按钮。
+    expect(screen.queryByRole("button", { name: /收起对话区|展开对话区/ })).toBeNull();
   });
 });

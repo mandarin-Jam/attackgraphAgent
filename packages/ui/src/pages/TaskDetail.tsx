@@ -12,7 +12,7 @@ import {
 } from "react";
 import type { CanvasApi } from "../canvas/CanvasPane.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
-import { type ChatClient, ChatPanel, type ChatReference } from "../components/ChatPanel.js";
+import type { ChatReference } from "../components/ChatPanel.js";
 import type { TaskView } from "../ide/workspace-state.js";
 
 /** UI-3/UI-5/UI-6/UI-7: tabbed canvases, refs, reports, and live updates. */
@@ -92,6 +92,8 @@ export interface TaskDetailProps {
   client: TaskDetailApi;
   /** 由标签栏控制的视图：推理（攻击图）或资产。 */
   view?: TaskView;
+  /** 画布右键「引用到对话」：交给 App，由常驻对话区消费。 */
+  onAddReference?: (ref: ChatReference) => void;
   refreshIntervalMs?: number;
 }
 
@@ -107,10 +109,9 @@ export function TaskDetail({
   task,
   client,
   view = "reasoning",
+  onAddReference,
   refreshIntervalMs = 10_000,
 }: TaskDetailProps) {
-  const [references, setReferences] = useState<ChatReference[]>([]);
-  const [chatCollapsed, setChatCollapsed] = useState(false);
   const [chains, setChains] = useState<ChainSummary[]>([]);
   const [activeChain, setActiveChain] = useState<string | null>(() =>
     readActiveChain(browserStorage(), task.id),
@@ -253,21 +254,12 @@ export function TaskDetail({
     tabs?.[nextIndex]?.focus();
   };
 
-  const chatClient = client as unknown as ChatClient;
-
-  const addReference = useCallback((ref: ChatReference) => {
-    setReferences((current) =>
-      current.some((item) => item.chain === ref.chain && item.nodeId === ref.nodeId)
-        ? current
-        : [...current, ref],
-    );
-  }, []);
-
-  const removeReference = useCallback((ref: ChatReference) => {
-    setReferences((current) =>
-      current.filter((item) => !(item.chain === ref.chain && item.nodeId === ref.nodeId)),
-    );
-  }, []);
+  const addReference = useCallback(
+    (ref: ChatReference) => {
+      onAddReference?.(ref);
+    },
+    [onAddReference],
+  );
 
   const activeSummary = chains.find((chain) => chain.chain === activeChain) ?? null;
   const streamLabel = STREAM_LABELS[streamState];
@@ -368,18 +360,6 @@ export function TaskDetail({
             </article>
           )}
         </>
-      )}
-
-      {chatClient !== undefined && (
-        <ChatPanel
-          taskId={task.id}
-          api={chatClient}
-          references={references}
-          onRemoveReference={removeReference}
-          onSent={() => setReferences([])}
-          collapsed={chatCollapsed}
-          onToggleCollapse={() => setChatCollapsed((value) => !value)}
-        />
       )}
     </section>
   );

@@ -1,6 +1,11 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttackgraphApiClient, type IndexedVulnerability } from "./api/client.js";
+import {
+  type ChatClient as ChatApi,
+  ChatPanel,
+  type ChatReference,
+} from "./components/ChatPanel.js";
 import { PocPanel } from "./components/PocPanel.js";
 import { ConfigPage } from "./ide/ConfigPage.js";
 import { CreateTaskDialog } from "./ide/CreateTaskDialog.js";
@@ -31,7 +36,6 @@ import { TaskDetail } from "./pages/TaskDetail.js";
  * 资产 / 漏洞 / 总结书作为侧边栏视图切换。
  */
 
-type HealthState = "checking" | "ok" | "down";
 
 const TASK_HASH_PREFIX = "#/tasks/";
 const DEFAULT_TITLE = "AttackGraph 工作台";
@@ -54,13 +58,15 @@ function taskHash(taskId: string): string {
 
 export function App() {
   const client = useMemo(() => new AttackgraphApiClient(), []);
-  const [health, setHealth] = useState<HealthState>("checking");
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   /** 当前任务显示哪个视图（推理 / 资产），由标签栏控制。 */
   const [activeView, setActiveView] = useState<TaskView>(DEFAULT_TASK_VIEW);
+  // 常驻对话区：引用与折叠状态放在 App，任务切换时不丢失。
+  const [references, setReferences] = useState<ChatReference[]>([]);
+  const [chatCollapsed, setChatCollapsed] = useState(false);
   const [collapsed, setCollapsed] = useState<SideCollapseState>(DEFAULT_SIDE_COLLAPSE);
   /** 整个左侧栏横向折叠，腾出全部宽度给主工作区。 */
   const [sidebarHidden, setSidebarHidden] = useState(false);
@@ -85,14 +91,6 @@ export function App() {
 
   useEffect(() => {
     activeRef.current = true;
-    void client
-      .health()
-      .then(() => {
-        if (activeRef.current) setHealth("ok");
-      })
-      .catch(() => {
-        if (activeRef.current) setHealth("down");
-      });
     void loadTasks()
       .catch((reason: unknown) => {
         if (activeRef.current) setLinkError(messageOf(reason));
@@ -204,13 +202,6 @@ export function App() {
     window.history.pushState({}, "", taskHash(task.id));
   }, []);
 
-  /** 关闭当前标签：回到首页（Home），不保留空标签。 */
-  const handleCloseTab = useCallback(() => {
-    setTabs([]);
-    setActiveId(null);
-    window.history.pushState({}, "", "#/");
-  }, []);
-
   // 桌面菜单「文件 → 新建任务」「配置 → 打开配置…」通过 preload 桥接过来；
   // 浏览器里没有该桥接，这段自然不生效。
   useEffect(() => {
@@ -309,12 +300,10 @@ export function App() {
               tabs={tabs}
               activeId={activeId}
               activeView={activeView}
-              onActivate={(taskId) => {
-                setActiveId(taskId);
-                window.history.pushState({}, "", taskHash(taskId));
-              }}
               onSelectView={(_taskId, view) => setActiveView(view)}
-              onClose={handleCloseTab}
+              chatVisible={selected !== null}
+              chatCollapsed={chatCollapsed}
+              onToggleChat={() => setChatCollapsed((value) => !value)}
             />
           </div>
           {linkError !== null && (
@@ -335,7 +324,18 @@ export function App() {
               <PocPanel item={pocItem} onClose={() => setPocItem(null)} />
             </div>
           ) : selected !== null ? (
-            <TaskDetail task={selected} client={client} view={activeView} />
+            <TaskDetail
+              task={selected}
+              client={client}
+              view={activeView}
+              onAddReference={(ref) =>
+                setReferences((current) =>
+                  current.some((item) => item.chain === ref.chain && item.nodeId === ref.nodeId)
+                    ? current
+                    : [...current, ref],
+                )
+              }
+            />
           ) : (
             // 还没打开任务时，主区显示首页；新建任务走弹窗，不再占用主区。
             <div className="ide-main-home">
@@ -343,13 +343,26 @@ export function App() {
             </div>
           )}
         </main>
+
+        {/* 对话区与左栏同为 ide-body 的列，顶部自然与活动栏齐平；收起时整列移除。 */}
+        {selected !== null && !chatCollapsed && (
+          <ChatPanel
+            taskId={selected.id}
+            api={client as unknown as ChatApi}
+            references={references}
+            onRemoveReference={(ref) =>
+              setReferences((current) =>
+                current.filter((item) => !(item.chain === ref.chain && item.nodeId === ref.nodeId)),
+              )
+            }
+          />
+        )}
       </div>
 
       <StatusBar
         taskName={selected?.name ?? null}
         taskStatus={selected?.status ?? null}
         streamState={null}
-        health={health}
         tabCount={tabs.length}
       />
 

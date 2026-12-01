@@ -1,34 +1,62 @@
 # AttackGraph
 
-图原生的垂直渗透 Agent。
+图原生的垂直渗透 Agent —— 桌面客户端。
 
 ## 核心功能
 
 把每一步判断、证据与结论写入追加式事件日志，实时投影为可查看、可导出的攻击图；任务在独立 Docker 沙箱中由 root Agent 协调子 Agent 执行，并生成任务总结与漏洞报告。
 
+界面为 IDE 式三栏布局：
+
+- **左栏**：任务列表与漏洞索引，各自可折叠
+- **中栏**：推理画布（攻击图）与资产视图，通过活动栏标签切换
+- **右栏**：常驻对话区，可在活动栏最右侧一键收起
+
+前后端通过 Electron IPC 通信，**不监听任何 TCP 端口**，也不再有 HTTP / SSE 传输层。
+
 ## 环境要求
 
-- Linux x64、macOS，或 Windows（Windows 使用 Docker Desktop 的 Linux 容器）
-- Node.js >= 22.13.0
+- Windows 10+、Linux x64 或 macOS
+- Node.js >= 22.13.0（仅构建时需要）
 - Docker（执行沙箱任务时需要；Windows 会自动连接 `//./pipe/docker_engine`）
 - 可访问模型 API；首次启动会拉取默认工具集镜像
 
-## 安装与启动
+## 安装包
 
-### 发布包
+### 已构建产物路径
 
-从 [GitHub Releases](https://github.com/mandarin-Jam/attackgraphAgent/releases) 下载 `attackgraph-<version>.tgz`，然后全局安装并启动：
+本仓库已构建出 Windows x64 免安装版本，直接运行即可：
 
-```bash
-npm install -g ./attackgraph-<version>.tgz
-attackgraph
+```
+packages/desktop/release/win-unpacked/AttackGraph.exe
 ```
 
-`attackgraph` 默认监听 `127.0.0.1:8787`，启动后自动打开浏览器工作台；如需换端口使用 `attackgraph --port <端口>`。
+- 产物大小：约 355 MB
+- 免安装，拷贝整个 `win-unpacked` 目录后双击 `AttackGraph.exe` 运行
+- 启动时可传入工作区目录：`AttackGraph.exe <工作区路径>`；省略时启动会弹出目录选择框
+
+### 重新构建
+
+```bash
+corepack pnpm install
+corepack pnpm build:desktop          # 编译 TS + 构建 UI + 打包主进程
+corepack pnpm package                # 追加执行 electron-builder
+```
+
+`pnpm package` 会把产物输出到 `packages/desktop/release/`。
+
+> **关于打包目标**：当前 Windows 目标设为 `dir`，产出上述免安装目录，因为生成 NSIS 安装程序需要联网下载 `nsis-3.0.4.1.7z` 等二进制资源。需要 `.exe` 安装程序时，在有网络的环境把 `win.target` 改回 `[nsis]` 并补回 `nsis` 配置段即可。
+>
+> 配置中的 `electronDist` 指向 `node_modules` 内已解压的 Electron 发行目录，用于跳过打包时的 Electron 下载。
 
 ## 首次配置
 
-首次启动会创建 `~/.config/attackgraph/` 与 `skills/`，并提示配置模型与沙箱镜像。所有配置写入 `~/.config/attackgraph/config.yaml`（权限 `600`）：
+首次启动会在配置目录创建 `config.yaml` 并提示配置模型与沙箱镜像：
+
+- Windows：`%APPDATA%\attackgraph\config.yaml`
+- Linux / macOS：`~/.config/attackgraph/config.yaml`
+
+文件权限为 `600`：
 
 ```yaml
 model:
@@ -39,67 +67,45 @@ sandbox:
   image: gammer0/attackgraph-toolset:latest
 ```
 
-- `model.provider` 必须与任务的 `task.model` 前缀一致。
+- `model.provider` 必须与任务的模型前缀一致。
 - 省略 `base_url` 时使用 provider 的默认地址；`openai-compatible` 必须显式填写。
 - 删除 `sandbox.image` 表示不使用沙箱，此时任务没有命令执行能力。
 
-模型连接只从该文件读取，不读取环境变量或 `.env`。技能包（`skills/<name>/SKILL.md`）与工具目录（`tools.json`）不会自动生成，需要时在 `~/.config/attackgraph/` 下自行创建；没有技能包时仍可创建不绑定技能的通用子 Agent。
+模型连接只从该文件读取，不读取环境变量或 `.env`。配置也可通过菜单 **配置 → 配置（Ctrl+,）** 在应用内编辑。
 
-如需更换或清除已保存的 API Key，运行：
-
-```bash
-attackgraph config reset-api-key
-```
-
-该命令只清除 `model.api_key`，保留 `model.provider`、`model.base_url` 与 `sandbox.image`；下次启动 `attackgraph` 时会提示重新输入 API Key。
+技能包（`skills/<name>/SKILL.md`）与工具目录（`tools.json`）不会自动生成，需要时在配置目录下自行创建；没有技能包时仍可创建不绑定技能的通用子 Agent。
 
 ## 创建任务
 
-编写任务配置：
+菜单 **文件 → 新建任务（Ctrl+N）** 打开创建弹窗，填写：
 
-```yaml
-version: 1
-task:
-  name: example-assessment
-  targets:
-    - https://example.com
-  model: deepseek/deepseek-flash
-  description: 凭据、范围或提示等上下文，会提供给 Agent # 可省略
-  sandbox:
-    image: gammer0/attackgraph-toolset:latest # 可省略，沿用全局配置
+| 字段     | 说明                                                                 |
+| -------- | -------------------------------------------------------------------- |
+| 任务名称 | 显示在标签栏与状态栏                                                 |
+| 目标     | 每行一个或逗号分隔，仅用于提示词与报告语义，不作为运行期访问限制     |
+| 模型     | 从模型目录选择，或手动输入 `<provider>/<model>`                      |
+| 描述     | 凭据、范围或提示等上下文，可省略                                     |
+
+任务创建后立即开始执行，可在左栏右键菜单中暂停、恢复、取消或删除。
+
+## 工具集镜像与工具目录
+
+默认镜像 `gammer0/attackgraph-toolset:latest` 会在首次使用沙箱时自动拉取，本地已存在则直接使用。镜像内置 nmap、ffuf、nuclei、sqlmap、curl 等工具，并固化 nuclei 模板与常用字典，运行期扫描不需要访问 GitHub。
+
+- 使用其他镜像：修改 `config.yaml` 的 `sandbox.image`，或为单个任务设置 `task.sandbox.image`。
+- 镜像默认用户为 uid 1000 的 `pentester`；若宿主进程 uid 不同，挂载到容器的 `/workspace` 可能不可写。
+- 自定义工具集可基于 `docker/toolset/Dockerfile` 构建，构建方式见该目录与 `scripts/build-toolset.sh`。
+
+工具目录只用于提示词展示，实际调用仍由 Agent 通过 `run_command` 组合执行。目录从配置目录下的 `tools.json` 读取，格式：
+
+```json
+{
+  "version": 1,
+  "tools": [{ "name": "nmap", "description": "端口与服务扫描；-sV 识别版本，-oX 输出 XML。" }]
+}
 ```
 
-提交任务：
-
-```bash
-attackgraph task create --config ./attackgraph-task.yaml
-```
-
-任务创建后立即开始执行，可在工作台中暂停、恢复、取消或删除。`task.model` 支持 `deepseek/<model>`、`openai/<model>` 与 `openai-compatible/<model>`。`targets` 只用于提示词与报告语义，不作为运行期访问限制。
-
-## 本地演示靶场
-
-仓库内置一个依赖为零的 Web CTF 靶场，覆盖 robots 枚举、SQL 注入登录绕过、后台命令注入和路径穿越：
-
-先启动 AttackGraph 服务：
-
-```bash
-attackgraph
-```
-
-再在另一个终端运行：
-
-```bash
-attackgraph test
-```
-
-命令不接受参数，会复用已启动的服务，只启停内置靶场，并在前台展示演示任务状态；任务结束后停止靶场服务。也可单独启动靶场手工验证：
-
-```bash
-npm run lab:web-ctf        # http://127.0.0.1:8080
-```
-
-详细入口和前置条件见 [`fixtures/web-ctf-lab/README.md`](fixtures/web-ctf-lab/README.md)。
+目录格式非法会导致任务启动失败；删除该文件表示不再向提示词注入工具目录。
 
 ## 攻击图节点类型
 
@@ -126,54 +132,62 @@ npm run lab:web-ctf        # http://127.0.0.1:8080
 
 蓝光跟随所有 `running` 节点，而不是最新节点；`suspended` 节点使用独立的挂起标记。
 
-## 工具集镜像与工具目录
-
-默认镜像 `gammer0/attackgraph-toolset:latest` 会在首次使用沙箱时自动拉取，本地已存在则直接使用。镜像内置 nmap、ffuf、nuclei、sqlmap、curl 等工具，并固化 nuclei 模板与常用字典，运行期扫描不需要访问 GitHub。
-
-- 使用其他镜像：修改 `config.yaml` 的 `sandbox.image`，或为单个任务设置 `task.sandbox.image`。
-- 镜像默认用户为 uid 1000 的 `pentester`；若宿主进程 uid 不同，挂载到容器的 `/workspace` 可能不可写。
-- 自定义工具集可基于 `docker/toolset/Dockerfile` 构建，构建方式见该目录与 `scripts/build-toolset.sh`。
-
-工具目录只用于提示词展示，实际调用仍由 Agent 通过 `run_command` 组合执行。目录只从 `~/.config/attackgraph/tools.json` 读取；推荐从工具集镜像导出：
-
-```bash
-attackgraph tools sync
-```
-
-该命令从 `config.yaml` 的 `sandbox.image`（未配置时使用默认镜像）中读取 `/opt/attackgraph/tools.json` 并写入全局配置；已存在时需加 `--force` 覆盖。也可以手动创建或替换该文件：
-
-```json
-{
-  "version": 1,
-  "tools": [{ "name": "nmap", "description": "端口与服务扫描；-sV 识别版本，-oX 输出 XML。" }]
-}
-```
-
-目录格式非法会导致任务启动失败；删除该文件表示不再向提示词注入工具目录。
-
 ## 数据位置
 
-- 任务快照：`./runs/<task-id>/`，包含事件日志、攻击图、任务总结、漏洞报告与导出文件；删除任务时整目录删除。
+- 任务快照：`<工作区>/tasks/<task-id>/`，包含事件日志、攻击图、任务总结、漏洞报告与导出文件；删除任务时整目录删除。
 - 全局漏洞索引：默认 `~/.local/share/attackgraph/attackgraph.db`；Windows 默认 `%LOCALAPPDATA%\attackgraph\attackgraph.db`。
-- 全局配置、技能包与工具目录：默认 `~/.config/attackgraph/`；Windows 默认 `%APPDATA%\attackgraph\`。工具目录可用 `attackgraph tools sync` 从镜像导出。
-- 用 `attackgraph index scan` 可将已有任务快照导入全局漏洞索引。
+- 全局配置、技能包与工具目录：默认 `~/.config/attackgraph/`；Windows 默认 `%APPDATA%\attackgraph\`。
 
-## 卸载与清理
+Docker 镜像 `gammer0/attackgraph-toolset:latest` 不会被应用删除；需要清理时手动执行 `docker rmi`。
 
-npm 7+ 不会在卸载时执行包的 uninstall 生命周期脚本，因此需要先显式清理数据，再卸载包：
+## 项目结构
 
-```bash
-attackgraph uninstall        # 只列出将删除的路径
-attackgraph uninstall --yes  # 删除配置、数据库与任务快照
-npm uninstall -g attackgraph
+```
+packages/
+  shared/    # 共享类型、本体定义、Zod schema
+  core/      # 事件日志、攻击图投影、资产派生
+  layout/    # 基于 elkjs 的图布局
+  reports/   # 任务总结与漏洞报告渲染
+  sandbox/   # Docker 沙箱驱动
+  agent/     # Agent 循环、工具调用、多 Agent 协调
+  server/    # 任务服务、IPC 桥接、事件总线（EventHub）
+  ipc/       # 主进程 / 渲染进程共享的 IPC 契约
+  ui/        # React 渲染层（Vite 构建）
+  desktop/   # Electron 主进程、preload、打包配置
+docker/toolset/   # 工具集镜像定义
+fixtures/         # 本地演示靶场
+docs/             # 架构与提示词优化说明
+scripts/          # 工具集构建 / 发布 / 冒烟脚本
 ```
 
-`attackgraph uninstall --yes` 会删除：
+## 开发
 
-- 全局配置目录（`config.yaml`、`skills/`、`tools.json`）
-- 全局数据目录（漏洞数据库及安装状态）
-- 已记录的 runs 根目录，以及当前目录下包含任务快照的 `runs/`
+```bash
+corepack pnpm install
+corepack pnpm typecheck        # tsc -b
+corepack pnpm test             # vitest run
+corepack pnpm lint             # biome check .
+corepack pnpm lint:fix         # biome check --write .
+corepack pnpm build:desktop    # 编译 + 构建 UI + 打包主进程
+```
 
-**Docker 镜像 `gammer0/attackgraph-toolset:latest` 不会被删除。**
+`pnpm` 未加入 PATH 时，统一用 `corepack pnpm ...` 调用。
 
-如果曾通过环境变量或命令行参数使用过未记录的自定义路径，需要手动删除对应目录。
+修改前端后需要同时重建两侧才能生效：`packages/ui` 的 `vite build` 产物会被复制到主进程的 `dist/web` 下，由自定义 `app://bundle/` 协议加载。
+
+## 本地演示靶场
+
+仓库内置一个依赖为零的 Web CTF 靶场，覆盖 robots 枚举、SQL 注入登录绕过、后台命令注入和路径穿越：
+
+```bash
+corepack pnpm lab:web-ctf        # http://127.0.0.1:8080
+```
+
+详细入口和前置条件见 [`fixtures/web-ctf-lab/README.md`](fixtures/web-ctf-lab/README.md)。
+
+## 文档
+
+- [`docs/architecture.md`](docs/architecture.md)：整体架构与数据流
+- [`docs/prompt-optimization.md`](docs/prompt-optimization.md)：提示词设计与优化
+- [`IMPLEMENTATION.md`](IMPLEMENTATION.md)：实现细节
+- [`DESIGN.md`](DESIGN.md)：设计说明

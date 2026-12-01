@@ -40,8 +40,6 @@ export interface ChatPanelProps {
   /** 提交后清空待发送引用。 */
   onSent?: () => void;
   /** 宽度由外层 grid 控制；折叠态由 `collapsed` 决定。 */
-  collapsed?: boolean;
-  onToggleCollapse?: () => void;
 }
 
 const KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -54,15 +52,7 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function ChatPanel({
-  taskId,
-  api,
-  references,
-  onRemoveReference,
-  onSent,
-  collapsed = false,
-  onToggleCollapse,
-}: ChatPanelProps) {
+export function ChatPanel({ taskId, api, references, onRemoveReference, onSent }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -128,34 +118,17 @@ export function ChatPanel({
       .finally(() => setSending(false));
   }, [api, draft, load, onSent, references, sending, taskId]);
 
-  if (collapsed) {
-    return (
-      <aside className="chat-panel chat-panel-collapsed">
-        <button
-          type="button"
-          className="button button-small"
-          title="展开对话区"
-          onClick={onToggleCollapse}
-        >
-          ➤ 对话
-        </button>
-      </aside>
-    );
-  }
+  // 标题栏与左侧栏的小节头同款；折叠由活动栏按钮控制，组件自身不再提供收起入口。
+  const header = (
+    <div className="ide-section-header chat-panel-header">
+      <span className="ide-section-title">对话</span>
+      {messages.length > 0 && <span className="ide-section-badge">{messages.length}</span>}
+    </div>
+  );
 
   return (
     <aside className="chat-panel" aria-label="常驻对话区">
-      <header className="chat-panel-header">
-        <span>对话</span>
-        <button
-          type="button"
-          className="button button-small"
-          title="收起对话区"
-          onClick={onToggleCollapse}
-        >
-          ⟨⟨
-        </button>
-      </header>
+      {header}
 
       <div className="chat-messages" ref={listRef}>
         {messages.length === 0 ? (
@@ -207,8 +180,9 @@ export function ChatPanel({
         </p>
       )}
 
+      {/* 输入框与发送按钮合并成一个整体：按钮内嵌在输入框右下角。 */}
       <form
-        className="chat-input"
+        className="chat-composer"
         onSubmit={(event) => {
           event.preventDefault();
           send();
@@ -216,9 +190,11 @@ export function ChatPanel({
       >
         <textarea
           name="chat-draft"
+          className="chat-composer-input"
           value={draft}
           rows={3}
-          placeholder="说明你想让 root 做什么…"
+          placeholder="说明你想让 root 做什么…（Ctrl+Enter 发送）"
+          aria-label="消息内容"
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
@@ -227,8 +203,14 @@ export function ChatPanel({
             }
           }}
         />
-        <button type="submit" className="button" disabled={!canSend}>
-          {sending ? "发送中…" : "发送"}
+        <button
+          type="submit"
+          className="chat-composer-send"
+          disabled={!canSend}
+          aria-label={sending ? "发送中" : "发送"}
+          title={sending ? "发送中…" : "发送（Ctrl+Enter）"}
+        >
+          <span aria-hidden="true">{sending ? "⋯" : "➤"}</span>
         </button>
       </form>
     </aside>

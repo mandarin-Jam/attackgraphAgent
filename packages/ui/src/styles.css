@@ -1078,40 +1078,26 @@ button:disabled {
 /* -------------------------------- task detail ---------------------------- */
 
 .task-detail {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
-/* IDE 主区：画布列 + 对话列并排铺满整个区域。 */
-.ide-main > .task-detail {
-  display: grid;
-  grid-template-columns: minmax(320px, 1fr) clamp(280px, 32%, 420px);
-  grid-template-rows: minmax(0, 1fr);
-  height: 100%;
+/* 画布本体吃掉任务页剩余高度，一直铺到窗口底部。 */
+.task-detail > .canvas-pane,
+.task-detail > .task-tab-panel,
+.task-detail > .placeholder-panel {
+  flex: 1 1 auto;
   min-height: 0;
 }
 
-/* 错误与重连提示横跨两列，占满整个高度以免挤压画布。 */
-.ide-main > .task-detail > .alert,
-.ide-main > .task-detail > .stream-notice {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-
-/* 画布侧元素（标签栏、面板、报告）同处第 1 列第 1 行。 */
-.ide-main > .task-detail > :not(.alert):not(.stream-notice):not(.chat-panel) {
-  grid-column: 1;
-  grid-row: 1;
-  min-height: 0;
-}
-
-/* 对话区固定在右列第 1 行。 */
-.ide-main > .task-detail > .chat-panel {
-  grid-column: 2;
-  grid-row: 1;
-  align-self: stretch;
-  min-height: 0;
-  min-width: 0;
-  max-width: none;
+.task-detail > .chain-tabs-bar,
+.task-detail > .alert,
+.task-detail > .stream-notice,
+.task-detail > .empty-hint {
+  flex: 0 0 auto;
 }
 
 .chain-tabs-bar {
@@ -1204,6 +1190,7 @@ button:disabled {
 .canvas-pane {
   display: flex;
   min-width: 0;
+  min-height: 0;
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--line);
@@ -1224,8 +1211,11 @@ button:disabled {
 }
 
 .canvas-tabpanel {
+  display: flex;
+  flex-direction: column;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
+  min-height: 0;
 }
 
 .report-tab-content {
@@ -1235,7 +1225,9 @@ button:disabled {
 .canvas-pane-canvas {
   position: relative;
   display: flex;
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   flex-direction: column;
 }
 
@@ -1244,10 +1236,10 @@ button:disabled {
 .canvas-toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: 10px;
   border-bottom: 1px solid var(--line);
-  padding: 12px 14px;
+  padding: 6px 12px;
   background: transparent;
 }
 
@@ -1270,13 +1262,8 @@ button:disabled {
 .canvas-control {
   display: flex;
   min-width: 0;
-  flex-direction: column;
-  gap: 4px;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  align-items: center;
+  gap: 6px;
 }
 
 .vuln-search-row {
@@ -1293,10 +1280,10 @@ button:disabled {
 .canvas-control input,
 .canvas-control select {
   min-width: 132px;
-  min-height: 34px;
+  min-height: 26px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
-  padding: 5px 9px;
+  padding: 2px 8px;
   background-color: var(--bg);
   color: var(--text);
   font-size: 12px;
@@ -1344,8 +1331,10 @@ button:disabled {
 }
 
 .canvas-flow {
-  height: 58vh;
-  min-height: 340px;
+  flex: 1 1 auto;
+  /* 画布铺满工具栏以外的全部剩余高度，一直延伸到底部。 */
+  height: auto;
+  min-height: 0;
   background: var(--canvas-bg);
   color-scheme: dark;
 }
@@ -2156,10 +2145,6 @@ button:disabled {
     max-width: 180px;
   }
 
-  .canvas-flow {
-    height: 52vh;
-  }
-
   .task-table th:nth-child(3),
   .task-table td:nth-child(3),
   .task-table th:nth-child(4),
@@ -2203,32 +2188,27 @@ button:disabled {
   }
 }
 
-/* 常驻对话区：挂在任务窗口根布局上，跨标签页不重建。 */
+/* 常驻对话区：外观与左侧任务栏一致（无圆角、surface 底色、竖线分隔）。 */
 .chat-panel {
   display: flex;
   flex-direction: column;
+  grid-column: 3;
+  grid-row: 1;
   border-left: 1px solid var(--line);
   background: var(--surface);
+  width: clamp(280px, 26vw, 420px);
   min-width: 0;
-  max-width: none;
   min-height: 0;
+  overflow: hidden;
 }
 
-.chat-panel-collapsed {
-  width: auto;
-  padding: 8px;
-  align-items: center;
-  justify-content: center;
-}
-
+/* 头部与活动栏同高（34px），保证顶边对齐、底边成一条线。 */
 .chat-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
+  align-self: stretch;
+  height: 34px;
+  padding: 0 10px;
+  white-space: nowrap;
   border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--text-2);
 }
 
 .chat-messages {
@@ -2236,10 +2216,10 @@ button:disabled {
   overflow-y: auto;
   /* flex 子项默认 min-height:auto，不加这条会让消息区撑破容器。 */
   min-height: 0;
-  padding: 12px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .chat-message {
@@ -2269,13 +2249,8 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
-}
-
-.chat-references {
-  padding: 8px 12px;
+  padding: 8px;
   border-top: 1px solid var(--line);
-  margin-top: 0;
 }
 
 .chat-references .ref-chip button {
@@ -2288,24 +2263,71 @@ button:disabled {
 
 .chat-error {
   margin: 0;
-  padding: 6px 12px;
+  padding: 6px 10px;
   color: var(--danger);
   font-size: 12px;
 }
 
-.chat-input {
+/* 输入区：输入框与发送按钮合为一个整体，按钮内嵌右下角。 */
+.chat-composer {
+  position: relative;
   display: flex;
-  gap: 8px;
-  padding: 10px 12px;
+  padding: 8px;
   border-top: 1px solid var(--line);
-  align-items: flex-end;
+  flex: 0 0 auto;
 }
 
-.chat-input textarea {
-  flex: 1;
-  resize: vertical;
+.chat-composer-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 68px;
+  max-height: 200px;
+  /* 右下的发送按钮会占用一块，留出内边距避免文字被压住。 */
+  padding: 8px 40px 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text);
   font: inherit;
   font-size: 13px;
+  line-height: 1.5;
+  resize: none;
+}
+
+.chat-composer-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.chat-composer-send {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    opacity 120ms ease,
+    background 120ms ease;
+}
+
+.chat-composer-send:disabled {
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.chat-composer-send:not(:disabled):hover {
+  background: var(--accent-strong);
 }
 
 /* ===== IDE shell =====
@@ -2361,60 +2383,16 @@ button:disabled {
   border-top-color: var(--accent);
 }
 
-.ide-tab-label {
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-size: 12px;
-  padding: 0 8px 0 12px;
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.ide-tab.is-active .ide-tab-label {
-  color: var(--text);
-}
-
-.ide-tab-close {
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1;
-  padding: 0 8px;
-  cursor: pointer;
-  opacity: 0;
-}
-
-.ide-tab:hover .ide-tab-close,
-.ide-tab.is-active .ide-tab-close {
-  opacity: 1;
-}
-
-.ide-tab-close:hover {
-  color: var(--danger);
-}
-
 /* 当前标签内的视图分页：推理 / 资产。 */
 .ide-tab.is-active {
   max-width: none;
-}
-
-.ide-tab-task {
-  display: flex;
-  align-items: stretch;
 }
 
 .ide-tab-views {
   display: flex;
   align-items: stretch;
   gap: 2px;
-  padding: 0 6px 0 2px;
-  border-left: 1px solid var(--line);
-  margin-left: 4px;
+  padding: 0 6px;
 }
 
 .ide-tab-view {
@@ -2422,8 +2400,8 @@ button:disabled {
   border-bottom: 2px solid transparent;
   background: none;
   color: var(--muted);
-  font-size: 11px;
-  padding: 0 8px;
+  font-size: 12px;
+  padding: 0 10px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -2442,13 +2420,34 @@ button:disabled {
   outline-offset: -2px;
 }
 
+/* 活动栏最右侧的对话区折叠按钮。 */
+.ide-tabstrip-action {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.ide-tabstrip-action:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
 /* --- body --- */
 
 .ide-body {
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: 280px minmax(0, 1fr) auto;
   min-height: 0;
   overflow: hidden;
+  transition: grid-template-columns 160ms ease;
 }
 
 /* 左侧栏：任务与漏洞上下堆叠，各自可折叠。 */
@@ -2540,7 +2539,7 @@ button:disabled {
 
 .ide-main > .task-detail {
   flex: 1 1 auto;
-  /* 让内部 grid 拿到确定高度，否则第 2 行会按内容收缩。 */
+  /* 让内部布局拿到确定高度，否则画布会按内容收缩。 */
   min-height: 0;
 }
 
@@ -2791,12 +2790,11 @@ button:disabled {
 }
 
 .ide-shell .ide-body {
-  grid-template-columns: 280px 1fr;
-  transition: grid-template-columns 160ms ease;
+  grid-template-columns: 280px minmax(0, 1fr) auto;
 }
 
 .ide-shell.is-sidebar-hidden .ide-body {
-  grid-template-columns: 0 1fr;
+  grid-template-columns: 0 minmax(0, 1fr) auto;
 }
 
 .ide-shell.is-sidebar-hidden .ide-sidebar {
