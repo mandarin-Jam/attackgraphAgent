@@ -128,5 +128,3 @@ export const TaskOutcomeSchema = z.enum(TASK_OUTCOMES);
 export const AGENT_ROLES = ["root", "task", "user"] as const;
 
 export type AgentRole = (typeof AGENT_ROLES)[number];
-
-export const AgentRoleSchema = z.enum(AGENT_ROLES);

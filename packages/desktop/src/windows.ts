@@ -1,12 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/**
- * 一个任务一个窗口。
- *
- * 同一个 taskId 只允许一个窗口：再次打开时聚焦已有窗口而不是新建。
- * 关闭窗口只销毁渲染进程，任务在后端继续运行。
- */
+/** 窗口尺寸记忆：主窗口 bounds 落盘到 `.attackgraph/window-state.json`。 */
 
 export interface WindowBounds {
   width: number;
@@ -16,7 +11,7 @@ export interface WindowBounds {
 }
 
 export interface WindowState {
-  /** taskId -> bounds; the main window uses the key `main`. */
+  /** 窗口标识 -> bounds；主窗口使用 `main`。 */
   [key: string]: WindowBounds;
 }
 
@@ -59,48 +54,4 @@ export class WindowStateStore {
     state[key] = bounds;
     await writeFile(this.path, `${JSON.stringify(state, null, 2)}\n`, "utf8");
   }
-}
-
-export interface TaskWindowRegistry {
-  has(taskId: string): boolean;
-  get(taskId: string): { focus: () => void; isDestroyed: () => boolean } | undefined;
-  register(taskId: string, window: { focus: () => void; isDestroyed: () => boolean }): void;
-  unregister(taskId: string): void;
-  keys(): string[];
-}
-
-/** In-memory map plus the rule that one task owns at most one window. */
-export function createTaskWindowRegistry(): TaskWindowRegistry {
-  const windows = new Map<string, { focus: () => void; isDestroyed: () => boolean }>();
-  return {
-    has: (taskId) => windows.has(taskId),
-    get: (taskId) => windows.get(taskId),
-    register: (taskId, window) => {
-      windows.set(taskId, window);
-    },
-    unregister: (taskId) => {
-      windows.delete(taskId);
-    },
-    keys: () => [...windows.keys()],
-  };
-}
-
-export interface OpenTaskWindowDecision {
-  action: "focus" | "create";
-  taskId: string;
-}
-
-/**
- * Decide whether opening a task should focus an existing window or create one.
- * Destroyed windows count as absent so a crashed renderer can be reopened.
- */
-export function decideTaskWindow(
-  registry: TaskWindowRegistry,
-  taskId: string,
-): OpenTaskWindowDecision {
-  const existing = registry.get(taskId);
-  if (existing !== undefined && !existing.isDestroyed()) {
-    return { action: "focus", taskId };
-  }
-  return { action: "create", taskId };
 }

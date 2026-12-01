@@ -43,8 +43,6 @@ export const GlobalSandboxConfigSchema = z.strictObject({
   image: z.string().min(1).max(512).optional(),
 });
 
-export type GlobalSandboxConfig = z.infer<typeof GlobalSandboxConfigSchema>;
-
 export const MODEL_PROVIDERS = ["deepseek", "openai", "openai-compatible"] as const;
 export const ModelProviderNameSchema = z.enum(MODEL_PROVIDERS);
 export type ModelProviderName = z.infer<typeof ModelProviderNameSchema>;

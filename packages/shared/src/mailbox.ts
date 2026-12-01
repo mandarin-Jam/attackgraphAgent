@@ -12,8 +12,6 @@ import { RefSchema } from "./refs.js";
  */
 export const MESSAGE_KINDS = ["result", "request", "reply"] as const;
 
-export type MessageKind = (typeof MESSAGE_KINDS)[number];
-
 export const MessageKindSchema = z.enum(MESSAGE_KINDS);
 
 export const MAX_MESSAGE_BODY = 8000;

@@ -3,54 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  createTaskWindowRegistry,
   DEFAULT_WINDOW_BOUNDS,
-  decideTaskWindow,
   MAIN_WINDOW_KEY,
   WINDOW_STATE_FILE,
   WindowStateStore,
 } from "./windows.js";
-
-function fakeWindow(): { focus: () => void; isDestroyed: () => boolean; focused: () => boolean } {
-  let focused = false;
-  return {
-    focus: () => {
-      focused = true;
-    },
-    isDestroyed: () => false,
-    focused: () => focused,
-  };
-}
-
-describe("decideTaskWindow", () => {
-  it("creates a window the first time a task opens", () => {
-    const registry = createTaskWindowRegistry();
-    expect(decideTaskWindow(registry, "t1")).toEqual({ action: "create", taskId: "t1" });
-  });
-
-  it("focuses an existing window instead of opening a second one", () => {
-    const registry = createTaskWindowRegistry();
-    const window = fakeWindow();
-    registry.register("t1", window);
-
-    expect(decideTaskWindow(registry, "t1").action).toBe("focus");
-    window.focus();
-    expect(window.focused()).toBe(true);
-  });
-
-  it("recreates after the window was closed", () => {
-    const registry = createTaskWindowRegistry();
-    registry.register("t1", fakeWindow());
-    registry.unregister("t1");
-    expect(decideTaskWindow(registry, "t1").action).toBe("create");
-  });
-
-  it("treats a destroyed window as absent", () => {
-    const registry = createTaskWindowRegistry();
-    registry.register("t1", { focus: () => {}, isDestroyed: () => true });
-    expect(decideTaskWindow(registry, "t1").action).toBe("create");
-  });
-});
 
 describe("WindowStateStore", () => {
   let dir: string;

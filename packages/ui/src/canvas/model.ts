@@ -38,13 +38,6 @@ export interface RoutedEdgeData extends Record<string, unknown> {
   dimmed?: boolean;
 }
 
-export interface BindingEdgeData extends Record<string, unknown> {
-  noteId: string;
-  anchorId: string;
-  /** Obstacle-aware leader route computed by the annotation layer. */
-  sections: LayoutEdgeSection[];
-  dimmed?: boolean;
-}
 export interface FlowNode {
   id: string;
   type: "graphNode";

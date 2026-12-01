@@ -19,15 +19,6 @@ export type AssetKind = (typeof ASSET_KINDS)[number];
 
 export const AssetKindSchema = z.enum(ASSET_KINDS);
 
-export const ASSET_KIND_LABELS: Readonly<Record<AssetKind, string>> = Object.freeze({
-  domain: "域名",
-  endpoint: "API 接口",
-  tech_stack: "技术栈",
-  credential: "凭据",
-  service: "端口与服务",
-  host: "主机",
-});
-
 export const ASSET_CONFIDENCES = ["confirmed", "inferred"] as const;
 
 export type AssetConfidence = (typeof ASSET_CONFIDENCES)[number];

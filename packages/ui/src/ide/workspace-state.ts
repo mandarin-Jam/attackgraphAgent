@@ -7,31 +7,7 @@ import type { TaskRecord } from "@attackgraph/shared";
  * 而 URL 只记录"当前激活的是哪一个"，刷新后仍能恢复。
  */
 
-export type ActivityView = "tasks" | "assets" | "vulns" | "reports";
-
-export const ACTIVITY_VIEWS: readonly ActivityView[] = Object.freeze([
-  "tasks",
-  "assets",
-  "vulns",
-  "reports",
-]);
-
-export const ACTIVITY_LABELS: Readonly<Record<ActivityView, string>> = Object.freeze({
-  tasks: "任务",
-  assets: "资产",
-  vulns: "漏洞",
-  reports: "总结书",
-});
-
-/**
- * 左侧栏的两个纵向分区。
- *
- * 取消原先最左侧的图标活动栏后，任务与漏洞改为上下堆叠、各自可折叠，
- * 折起来时只留标题条，把高度让给另一个分区。
- */
 export type SideSection = "tasks" | "vulns";
-
-export const SIDE_SECTIONS: readonly SideSection[] = Object.freeze(["tasks", "vulns"]);
 
 export const SIDE_SECTION_LABELS: Readonly<Record<SideSection, string>> = Object.freeze({
   tasks: "任务",

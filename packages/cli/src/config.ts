@@ -27,11 +27,6 @@ export function defaultConfigDir(home: string = homedir()): string {
   return join(base, "attackgraph");
 }
 
-/** Per-user application config file (sandbox defaults, etc.). */
-export function defaultGlobalConfigPath(home: string = homedir()): string {
-  return join(defaultConfigDir(home), DEFAULT_GLOBAL_CONFIG_FILENAME);
-}
-
 /** Values confirmed interactively in `task create` (highest priority). */
 export interface TaskOverrides {
   name?: string;

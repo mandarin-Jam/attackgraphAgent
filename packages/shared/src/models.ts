@@ -16,8 +16,6 @@ export const ModelCatalogErrorSchema = z.strictObject({
   baseUrl: z.string().optional(),
 });
 
-export type ModelCatalogError = z.infer<typeof ModelCatalogErrorSchema>;
-
 /** `GET /api/models`: models discovered from the configured provider address. */
 export const ModelCatalogSchema = z.strictObject({
   models: z.array(ModelCatalogEntrySchema),

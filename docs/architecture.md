@@ -8,7 +8,7 @@
 
 ## 分层说明
 
-- **接入层**：浏览器工作台与 CLI 共用同一套 HTTP/SSE API；工作台由后端同源托管，首屏不需要单独的 Vite 服务。
+- **接入层**：桌面应用（Electron）主进程直接内嵌任务服务，渲染进程通过 **IPC** 调用，不监听任何网络端口；界面资源由自定义 `app://bundle/` 协议从磁盘读取。CLI 仍通过 loopback HTTP/SSE 访问（`attackgraph serve`），与桌面端共用同一套业务层。
 - **首次启动**：`bootstrap` 创建 `~/.config/attackgraph/` 与空的 `skills/`，交互式把模型 API 配置与默认沙箱镜像写入 `config.yaml` 并拉取镜像；技能包与工具目录只从该目录读取，不随包内置。
 - **任务编排**：`TaskService` / `TaskRegistry` 管理任务生命周期与运行目录，`AgentTaskExecutor` 启动多 Agent 运行时（root 协调 + 子 Agent）并在终态落盘报告。
 - **Agent 运行时**：模型密钥只留在宿主；root agent 通过 `create_agent` 派生 subagent（可选用技能装配），`communicate` 负责跨 Agent 通信，检查点把当前图上下文注入每次模型调用。
@@ -26,9 +26,9 @@ flowchart TB
   BROWSER["浏览器工作台<br/>任务列表 · 创建任务<br/>攻击图画布 · 漏洞检索 · 文档"]
   CLI["CLI<br/>启动 · task create<br/>index scan"]
 
-  subgraph APP["AttackGraph 本地应用 · 单 Node.js 进程 · 仅监听 loopback"]
-    HTTP["接入与配置<br/>HTTP API + SSE（仅 loopback）<br/>任务 CRUD · 暂停 / 恢复 / 取消<br/>图 / 布局 / SVG · 报告 · 漏洞检索<br/>同源托管 React 工作台<br/>Bootstrap：~/.config/attackgraph<br/>skills/ · tools.json（用户维护）· config.yaml"]
-    ORCH["任务编排<br/>TaskService · TaskRegistry<br/>创建即启动 · 暂停 / 恢复 / 取消<br/>AgentTaskExecutor · 终态落盘<br/>SSE Hub 实时推送"]
+  subgraph APP["AttackGraph 本地应用 · Electron 主进程 · 不监听端口"]
+    HTTP["接入与配置<br/>IPC 请求通道（ipcMain.handle）<br/>任务 CRUD · 暂停 / 恢复 / 取消<br/>图 / 布局 / SVG · 报告 · 漏洞检索<br/>app://bundle/ 静态资源<br/>Bootstrap：~/.config/attackgraph<br/>skills/ · tools.json（用户维护）· config.yaml"]
+    ORCH["任务编排<br/>TaskService · TaskRegistry<br/>创建即启动 · 暂停 / 恢复 / 取消<br/>AgentTaskExecutor · 终态落盘<br/>SSE Hub → IPC 事件转发"]
     RUNTIME["Agent 运行时<br/>@openai/agents<br/>Multi Agent · root + subagents<br/>Model Provider（Key 仅宿主）<br/>检查点 · 用量统计 · 注释只读讨论<br/>SkillRegistry 按需装配"]
     TOOLS["工具面<br/>图：graph_add / update / link<br/>graph_observe / status / summary<br/>报告：create / list / get<br/>协作：create_agent / communicate<br/>动作：run_command / read_file / write_file<br/>exec_command / read_output<br/>write_stdin / stop_process<br/>tools.json 仅注入提示词"]
     DATA["图、报告与索引<br/>events.jsonl 追加日志<br/>→ 投影 chains / nodes / edges / refs<br/>→ elkjs 布局缓存 + 拖拽位置<br/>任务总结 · 漏洞报告<br/>Markdown / CSV / JSON / SARIF / coverage<br/>全局 SQLite 漏洞索引<br/>runs/&lt;task-id&gt;：run / spec / workspace"]
@@ -42,8 +42,11 @@ flowchart TB
     SANDBOX["独立非 internal bridge 网络<br/>/workspace 可写 bind mount<br/>nmap · ffuf · nuclei · curl ...<br/>镜像 inspect / pull / 预检"]
   end
 
-  BROWSER -->|"HTTP + SSE"| HTTP
-  CLI -->|"启动 / task create"| HTTP
+  MANAGER["CLI 服务端<br/>attackgraph serve<br/>HTTP + SSE（仅 loopback）"]
+
+  BROWSER -->|"IPC"| HTTP
+  CLI -->|"HTTP（仅 serve 模式）"| MANAGER
+  MANAGER --> ORCH
   CLI -.->|"index scan"| DATA
   HTTP --> ORCH
   ORCH --> RUNTIME
@@ -157,7 +160,9 @@ sandbox:
 | `attackgraph tools sync`           | `--image`、`--file`、`--force`；从镜像导出 `/opt/attackgraph/tools.json` 到全局配置 |
 | `attackgraph uninstall`            | `--yes`；删除配置、数据库与任务快照等数据，保留 Docker 镜像                         |
 
-后端只监听 loopback（默认 `127.0.0.1`，拒绝 `0.0.0.0` 等对外地址）；工作台与 API 同源，SSE 用于任务状态、图 revision 与产物推送。
+桌面应用完全不监听网络端口：渲染进程与主进程之间走 Electron IPC（请求用 `ipcMain.handle`，实时事件用 `webContents.send`）；界面静态资源由 `app://bundle/` 协议提供。
+
+`attackgraph serve`（CLI 模式）仍监听 loopback（默认 `127.0.0.1`，拒绝 `0.0.0.0` 等对外地址），通过 HTTP + SSE 对外提供同一套能力，供 `task create` 与浏览器调试使用。
 
 ### 任务配置
 

@@ -21,20 +21,13 @@ import {
   readUiAsset,
   ServerManager,
 } from "./server-manager.js";
-import {
-  createTaskWindowRegistry,
-  DEFAULT_WINDOW_BOUNDS,
-  decideTaskWindow,
-  MAIN_WINDOW_KEY,
-  WindowStateStore,
-} from "./windows.js";
+import { DEFAULT_WINDOW_BOUNDS, MAIN_WINDOW_KEY, WindowStateStore } from "./windows.js";
 import { ensureWorkspace, type WorkspaceLayout, workspaceLayout } from "./workspace.js";
 
 /**
  * Electron 主进程。
  *
  * - 首次启动让用户选一个工作目录，之后固定；`workspace.json` 是识别标志。
- * - 一个任务一个窗口；重复打开同一任务只聚焦已有窗口。
  * - 后端跑在本进程内，界面通过 IPC 调用，不监听端口。
  * - 界面资源由 `app://bundle/` 协议提供。
  */
@@ -54,7 +47,6 @@ const state: AppState = {
 };
 
 const service = new ServerManager();
-const taskWindows = createTaskWindowRegistry();
 
 /** 主进程里的静态资源需要显式登记为「安全、支持 fetch」的协议。 */
 protocol.registerSchemesAsPrivileged([
@@ -126,34 +118,6 @@ function rememberBounds(window: BrowserWindow, key: string): () => void {
       });
     }, 400);
   };
-}
-
-/** Open (or focus) the window that shows one task. */
-export async function openTaskWindow(taskId: string): Promise<void> {
-  const decision = decideTaskWindow(taskWindows, taskId);
-  if (decision.action === "focus") {
-    taskWindows.get(taskId)?.focus();
-    return;
-  }
-
-  const bounds = state.windowState === null ? undefined : await state.windowState.boundsFor(taskId);
-  const window = new BrowserWindow({
-    ...(bounds ?? { width: 1440, height: 900 }),
-    title: `AttackGraph — ${taskId}`,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      preload: join(__dirname, "preload.cjs"),
-    },
-  });
-
-  taskWindows.register(taskId, window);
-  window.on("resize", rememberBounds(window, taskId));
-  window.on("move", rememberBounds(window, taskId));
-  // Closing a task window only drops the view; the task keeps running.
-  window.on("closed", () => taskWindows.unregister(taskId));
-
-  await window.loadURL(uiUrl(`/#/tasks/${encodeURIComponent(taskId)}`));
 }
 
 /** 把菜单动作发给当前聚焦的窗口；没有窗口时退回主窗口。 */

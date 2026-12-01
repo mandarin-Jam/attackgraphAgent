@@ -17,11 +17,9 @@ import type {
   VulnStats,
 } from "@attackgraph/ipc";
 import type { LayoutResult } from "@attackgraph/layout";
-import type { Vulnerability } from "@attackgraph/reports";
 import type {
   GlobalConfigUpdate,
   GlobalConfigView,
-  GraphNode,
   GraphProjection,
   ModelCatalog,
   TaskConfigFile,
@@ -267,5 +265,3 @@ export function invokeResultError(result: InvokeResult<never>): never {
   if (result.ok) throw new Error("调用成功，不应走到这里");
   failureOf(result.error);
 }
-
-export type { GraphNode, Vulnerability };

@@ -4,7 +4,6 @@ import type { Vulnerability } from "@attackgraph/reports";
 import type {
   GlobalConfigUpdate,
   GlobalConfigView,
-  GraphNode,
   GraphProjection,
   ModelCatalog,
   TaskConfigFile,
@@ -77,12 +76,6 @@ export interface VulnQuery {
   scope?: "current" | "all";
   limit?: number;
   offset?: number;
-}
-
-export interface UserNodeResult {
-  chain: string;
-  revision: number;
-  node: GraphNode;
 }
 
 export interface UserNodePositionResult {
