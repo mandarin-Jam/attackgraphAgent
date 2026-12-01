@@ -17,7 +17,7 @@ export interface AttackgraphBridge {
   /** 打开 `~/.config/attackgraph/config.yaml`。 */
   openConfigFile: () => Promise<{ path: string }>;
   /** 当前工作区根目录。 */
-  workspaceRoot: () => Promise<{ root: string }>;
+  dataRoot: () => Promise<{ root: string }>;
   /** 桌面菜单「文件 → 新建任务」触发的回调，返回取消订阅函数。 */
   onNewTask: (handler: () => void) => () => void;
   /** 桌面菜单「配置」触发的回调。 */
@@ -63,8 +63,7 @@ const bridge: AttackgraphBridge = {
   openConfigFile: () =>
     ipcRenderer.invoke("attackgraph:open-config-file") as Promise<{ path: string }>,
 
-  workspaceRoot: () =>
-    ipcRenderer.invoke("attackgraph:workspace:root") as Promise<{ root: string }>,
+  dataRoot: () => ipcRenderer.invoke("attackgraph:workspace:root") as Promise<{ root: string }>,
 
   onNewTask: (handler) => {
     const listener = (): void => handler();

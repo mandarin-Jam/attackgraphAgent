@@ -36,7 +36,6 @@ import { TaskDetail } from "./pages/TaskDetail.js";
  * 资产 / 漏洞 / 总结书作为侧边栏视图切换。
  */
 
-
 const TASK_HASH_PREFIX = "#/tasks/";
 const DEFAULT_TITLE = "AttackGraph 工作台";
 
@@ -101,7 +100,7 @@ export function App() {
     return () => {
       activeRef.current = false;
     };
-  }, [client, loadTasks]);
+  }, [loadTasks]);
 
   /**
    * 任务状态实时同步：订阅列表里每个任务的事件流。

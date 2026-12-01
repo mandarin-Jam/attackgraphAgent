@@ -10,7 +10,7 @@ export interface DesktopBridge {
   invoke(channel: string, input?: unknown): Promise<unknown>;
   subscribe(taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void): () => void;
   openConfigFile?: () => Promise<{ path: string }>;
-  workspaceRoot?: () => Promise<{ root: string }>;
+  dataRoot?: () => Promise<{ root: string }>;
   onNewTask: (handler: () => void) => () => void;
   onOpenConfig: (handler: () => void) => () => void;
   isDesktop: true;

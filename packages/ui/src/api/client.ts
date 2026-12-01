@@ -72,7 +72,7 @@ export interface IpcTransport {
   invoke(channel: string, input?: unknown): Promise<unknown>;
   subscribe(taskId: string, handler: TaskEventSink): () => void;
   openConfigFile?(): Promise<{ path: string }>;
-  workspaceRoot?(): Promise<{ root: string }>;
+  dataRoot?(): Promise<{ root: string }>;
 }
 
 export interface ApiClientOptions {
@@ -238,13 +238,13 @@ export class AttackgraphApiClient {
     return this.transport.openConfigFile();
   }
 
-  workspaceRoot(): Promise<{ root: string }> {
-    if (this.transport.workspaceRoot === undefined) {
+  dataRoot(): Promise<{ root: string }> {
+    if (this.transport.dataRoot === undefined) {
       return Promise.reject(
         new ApiClientError({ code: "IPC_UNAVAILABLE", message: "桌面端不支持读取工作区" }),
       );
     }
-    return this.transport.workspaceRoot();
+    return this.transport.dataRoot();
   }
 
   private async call<C extends InvokeChannel>(

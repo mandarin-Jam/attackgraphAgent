@@ -169,7 +169,7 @@ export interface AttackgraphInvokeMap {
   "attackgraph:vulns:stats": { input: { scope: "current" | "all" }; output: VulnStats };
 
   "attackgraph:shell:open-config-file": { input: undefined; output: { path: string } };
-  "attackgraph:workspace:root": { input: undefined; output: { root: string } };
+  "attackgraph:data:root": { input: undefined; output: { root: string } };
 }
 
 export type InvokeChannel = keyof AttackgraphInvokeMap;

@@ -1,12 +1,10 @@
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { ATTACKGRAPH_EVENT_CHANNEL, type InvokeChannel, type InvokeResult } from "@attackgraph/ipc";
 import { toInvokeFailure } from "@attackgraph/server";
 import { toModelProviderSettings } from "@attackgraph/shared";
 import {
   app,
   BrowserWindow,
-  dialog,
   ipcMain,
   Menu,
   type MenuItemConstructorOptions,
@@ -15,6 +13,8 @@ import {
   shell,
 } from "electron";
 import { FileConfigStore } from "./config-store.js";
+import type { DataLayout } from "./data-dir.js";
+import { defaultDataDir, ensureDataLayout } from "./data-dir.js";
 import { defaultConfigDir } from "./global-config.js";
 import {
   APP_ORIGIN,
@@ -24,25 +24,24 @@ import {
   ServerManager,
 } from "./server-manager.js";
 import { DEFAULT_WINDOW_BOUNDS, MAIN_WINDOW_KEY, WindowStateStore } from "./windows.js";
-import { ensureWorkspace, type WorkspaceLayout, workspaceLayout } from "./workspace.js";
 
 /**
  * Electron 主进程。
  *
- * - 首次启动让用户选一个工作目录，之后固定；`workspace.json` 是识别标志。
+ * - 数据直接存放在操作系统的标准数据目录，没有工作区选择步骤。
  * - 后端跑在本进程内，界面通过 IPC 调用，不监听端口。
  * - 界面资源由 `app://bundle/` 协议提供。
  */
 
 interface AppState {
-  workspace: WorkspaceLayout | null;
+  data: DataLayout | null;
   uiDir: string;
   mainWindow: BrowserWindow | null;
   windowState: WindowStateStore | null;
 }
 
 const state: AppState = {
-  workspace: null,
+  data: null,
   uiDir: "",
   mainWindow: null,
   windowState: null,
@@ -62,19 +61,10 @@ function uiUrl(path = "/"): string {
   return `${APP_ORIGIN}${path}`;
 }
 
-async function chooseWorkspace(): Promise<string | null> {
-  const result = await dialog.showOpenDialog({
-    title: "选择工作区目录",
-    properties: ["openDirectory", "createDirectory"],
-    buttonLabel: "使用此目录",
-  });
-  return result.canceled ? null : (result.filePaths[0] ?? null);
-}
-
-async function bootWorkspace(root: string): Promise<void> {
-  const { layout } = await ensureWorkspace(root);
-  state.workspace = layout;
-  state.windowState = new WindowStateStore(layout.metaDir);
+async function bootData(): Promise<void> {
+  const layout = await ensureDataLayout(defaultDataDir());
+  state.data = layout;
+  state.windowState = new WindowStateStore(layout.uiStateDir);
 }
 
 async function createMainWindow(): Promise<BrowserWindow> {
@@ -180,7 +170,7 @@ function registerIpcHandlers(): void {
     return { path };
   });
 
-  ipcMain.handle("attackgraph:workspace:root", () => ({ root: state.workspace?.root ?? "" }));
+  ipcMain.handle("attackgraph:data:root", () => ({ root: state.data?.root ?? "" }));
 }
 
 /** `app://bundle/...` → 磁盘上的 dist/web。 */
@@ -237,9 +227,9 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-/** Start the backend for the current workspace. */
+/** Start the backend over the OS data directory. */
 async function startBackend(): Promise<void> {
-  if (state.workspace === null) return;
+  if (state.data === null) return;
   const { AgentTaskExecutor, TaskService, VulnIndex } = await import("@attackgraph/server");
   const configStore = new FileConfigStore();
   const globalConfig = await configStore.providerSettings();
@@ -247,10 +237,10 @@ async function startBackend(): Promise<void> {
   const configDir = defaultConfigDir();
 
   await service.start({
-    workspaceRoot: state.workspace.root,
+    dataRoot: state.data.root,
     uiDir: state.uiDir,
-    createService: (workspace) => {
-      const vulnIndex = new VulnIndex({ dbPath: workspace.dbPath });
+    createService: (layout) => {
+      const vulnIndex = new VulnIndex({ dbPath: layout.dbPath });
       // 没有 executor 时 startTask 只会把状态改成 running 然后什么也不做，
       // 任务会永远停在「运行中」而没有任何事件。
       const executor = new AgentTaskExecutor({
@@ -261,9 +251,9 @@ async function startBackend(): Promise<void> {
         toolsFile: join(configDir, "tools.json"),
         skillsDir: join(configDir, "skills"),
       });
-      return new TaskService({ runsRoot: workspace.tasksDir, vulnIndex, executor });
+      return new TaskService({ runsRoot: layout.tasksDir, vulnIndex, executor });
     },
-    // 让界面能读写真实的 ~/.config/attackgraph/config.yaml。
+    // 让界面能读写真实的 config.yaml。
     configStore,
   });
 }
@@ -278,14 +268,7 @@ async function bootstrap(): Promise<void> {
   protocol.handle(APP_SCHEME, handleAppProtocol);
   registerIpcHandlers();
 
-  const requested = process.argv[2];
-  const root = requested ?? (await chooseWorkspace());
-  if (root === null) {
-    app.quit();
-    return;
-  }
-
-  await bootWorkspace(root);
+  await bootData();
   await startBackend();
   await createMainWindow();
 }
@@ -308,5 +291,6 @@ void app
     app.quit();
   });
 
+export { dataLayout, defaultDataDir } from "./data-dir.js";
 /** Exposed for tests and future IPC wiring. */
-export { pathToFileURL, state as __appState, workspaceLayout };
+export { state as __appState };

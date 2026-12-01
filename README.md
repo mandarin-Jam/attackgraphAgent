@@ -33,7 +33,7 @@ packages/desktop/release/win-unpacked/AttackGraph.exe
 
 - 产物大小：约 355 MB
 - 免安装，拷贝整个 `win-unpacked` 目录后双击 `AttackGraph.exe` 运行
-- 启动时可传入工作区目录：`AttackGraph.exe <工作区路径>`；省略时启动会弹出目录选择框
+- 启动后直接进入界面，数据自动写入系统标准目录，无需选择工作目录
 
 ### 重新构建
 
@@ -79,12 +79,12 @@ sandbox:
 
 菜单 **文件 → 新建任务（Ctrl+N）** 打开创建弹窗，填写：
 
-| 字段     | 说明                                                                 |
-| -------- | -------------------------------------------------------------------- |
-| 任务名称 | 显示在标签栏与状态栏                                                 |
-| 目标     | 每行一个或逗号分隔，仅用于提示词与报告语义，不作为运行期访问限制     |
-| 模型     | 从模型目录选择，或手动输入 `<provider>/<model>`                      |
-| 描述     | 凭据、范围或提示等上下文，可省略                                     |
+| 字段     | 说明                                                             |
+| -------- | ---------------------------------------------------------------- |
+| 任务名称 | 显示在标签栏与状态栏                                             |
+| 目标     | 每行一个或逗号分隔，仅用于提示词与报告语义，不作为运行期访问限制 |
+| 模型     | 从模型目录选择，或手动输入 `<provider>/<model>`                  |
+| 描述     | 凭据、范围或提示等上下文，可省略                                 |
 
 任务创建后立即开始执行，可在左栏右键菜单中暂停、恢复、取消或删除。
 
@@ -134,9 +134,36 @@ sandbox:
 
 ## 数据位置
 
-- 任务快照：`<工作区>/tasks/<task-id>/`，包含事件日志、攻击图、任务总结、漏洞报告与导出文件；删除任务时整目录删除。
-- 全局漏洞索引：默认 `~/.local/share/attackgraph/attackgraph.db`；Windows 默认 `%LOCALAPPDATA%\attackgraph\attackgraph.db`。
-- 全局配置、技能包与工具目录：默认 `~/.config/attackgraph/`；Windows 默认 `%APPDATA%\attackgraph\`。
+数据统一存放在操作系统的标准数据目录，没有「工作区」概念，也不需要手动选择文件夹：
+
+| 平台    | 数据目录                                              |
+| ------- | ----------------------------------------------------- |
+| Windows | `%LOCALAPPDATA%\attackgraph`                          |
+| macOS   | `~/Library/Application Support/attackgraph`           |
+| Linux   | `$XDG_DATA_HOME/attackgraph`（默认 `~/.local/share`） |
+
+目录结构：
+
+```
+attackgraph/
+  tasks/<task-id>/     # 任务快照：事件日志、攻击图、总结、漏洞报告与导出文件
+  ui-state/            # 窗口尺寸等界面状态
+  attackgraph.db       # 全局漏洞索引
+```
+
+删除任务时对应 `tasks/<task-id>/` 整目录删除。
+
+配置文件按平台惯例单独存放（配置 ≠ 数据）：
+
+| 平台    | 配置目录                 |
+| ------- | ------------------------ |
+| Windows | `%APPDATA%\attackgraph\` |
+| macOS   | `~/.config/attackgraph/` |
+| Linux   | `~/.config/attackgraph/` |
+
+配置目录包含 `config.yaml`、`skills/` 与 `tools.json`。
+
+两个目录都可用环境变量覆盖：`ATTACKGRAPH_DATA_DIR`（数据）与 `ATTACKGRAPH_CONFIG_DIR`（配置）。
 
 Docker 镜像 `gammer0/attackgraph-toolset:latest` 不会被应用删除；需要清理时手动执行 `docker rmi`。
 

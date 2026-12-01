@@ -4,7 +4,7 @@ import { join, normalize, relative, resolve, sep } from "node:path";
 import type { ConfigStore } from "@attackgraph/server";
 import { createIpcBridge, type IpcBridge, type TaskService } from "@attackgraph/server";
 import { type GlobalConfig, toModelProviderSettings } from "@attackgraph/shared";
-import { ensureWorkspace, type WorkspaceLayout } from "./workspace.js";
+import { type DataLayout, ensureDataLayout } from "./data-dir.js";
 
 /**
  * 内嵌服务：Electron 主进程在本进程里直接装配 TaskService，
@@ -18,12 +18,12 @@ export const APP_SCHEME = "app";
 export const APP_ORIGIN = `${APP_SCHEME}://bundle`;
 
 export interface ServerManagerOptions {
-  /** Workspace root chosen by the user. */
-  workspaceRoot: string;
+  /** 数据根目录（由 data-dir.ts 按 OS 惯例给出）。 */
+  dataRoot: string;
   /** Built UI directory bundled with the app. */
   uiDir?: string;
-  /** Creates the task service for the given workspace. */
-  createService: (workspace: WorkspaceLayout) => TaskService;
+  /** 用数据目录布局创建任务服务。 */
+  createService: (layout: DataLayout) => TaskService;
   /** 配置存储；由主进程注入，使 config 通道可读写真实 config.yaml。 */
   configStore?: ConfigStore;
 }
@@ -31,7 +31,7 @@ export interface ServerManagerOptions {
 export interface RunningService {
   bridge: IpcBridge;
   service: TaskService;
-  workspace: WorkspaceLayout;
+  data: DataLayout;
 }
 
 export class ServerManager {
@@ -45,11 +45,11 @@ export class ServerManager {
     return this.running?.bridge ?? null;
   }
 
-  /** Start the backend for one workspace; a second call is a no-op. */
+  /** Start the backend; a second call is a no-op. */
   async start(options: ServerManagerOptions): Promise<RunningService> {
     if (this.running !== null) return this.running;
 
-    const { layout } = await ensureWorkspace(options.workspaceRoot);
+    const layout = await ensureDataLayout(options.dataRoot);
     const service = options.createService(layout);
     // init() 负责从 runs/ 载入既有任务并做重启恢复；
     // 漏掉它会让已存在的任务在重启后从列表里消失。
@@ -62,7 +62,7 @@ export class ServerManager {
       ...(modelConfig === undefined ? {} : { modelConfig }),
     });
 
-    this.running = { bridge, service, workspace: layout };
+    this.running = { bridge, service, data: layout };
     return this.running;
   }
 
