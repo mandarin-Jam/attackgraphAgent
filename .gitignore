@@ -35,3 +35,4 @@ Thumbs.db
 
 # local scratch files
 .scratch/
+*.png
