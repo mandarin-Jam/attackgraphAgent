@@ -12,8 +12,8 @@ describe("shared ontology constants", () => {
     expect(EVENT_SCHEMA_VERSION).toBe(1);
   });
 
-  it("exposes all eight node types", () => {
-    expect(NODE_TYPES).toHaveLength(8);
+  it("exposes all seven node types", () => {
+    expect(NODE_TYPES).toHaveLength(7);
     expect(new Set(NODE_TYPES).size).toBe(NODE_TYPES.length);
   });
 
@@ -22,12 +22,8 @@ describe("shared ontology constants", () => {
     expect(new Set(NODE_TYPE_DEFINITIONS.map((definition) => definition.label)).size).toBe(
       NODE_TYPE_DEFINITIONS.length,
     );
-    expect(NODE_TYPE_DEFINITIONS.find((definition) => definition.type === "note")?.author).toBe(
-      "operator",
-    );
-    expect(
-      NODE_TYPE_DEFINITIONS.filter((definition) => definition.author === "agent"),
-    ).toHaveLength(7);
+    // Operator notes are no longer nodes: they live in the chat as references.
+    expect(NODE_TYPES.some((type) => (type as string) === "note")).toBe(false);
   });
 
   it("exposes all seven process statuses including suspended", () => {

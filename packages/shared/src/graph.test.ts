@@ -4,8 +4,6 @@ import {
   GraphProjectionSchema,
   NodeAddSchema,
   NodeUpdateSchema,
-  StoredNodeAddSchema,
-  UserNodeAddSchema,
 } from "./graph.js";
 
 describe("node.add", () => {
@@ -59,58 +57,6 @@ describe("node.update", () => {
   });
 });
 
-describe("operator nodes", () => {
-  it("reserves the note type for stored events, not Agent adds", () => {
-    const input = { type: "note", status: "success", title: "人工备注" };
-    expect(NodeAddSchema.safeParse(input).success).toBe(false);
-    expect(StoredNodeAddSchema.parse(input).type).toBe("note");
-  });
-
-  it("allows bindings only on stored note events", () => {
-    const note = StoredNodeAddSchema.parse({
-      type: "note",
-      status: "ready",
-      title: "人工备注",
-      anchor: "N1",
-    });
-    expect(note).toMatchObject({ anchor: "N1", refs: [] });
-
-    expect(
-      StoredNodeAddSchema.safeParse({
-        type: "note",
-        status: "ready",
-        title: "人工备注",
-        anchor: "N1",
-        refs: ["N2"],
-      }).success,
-    ).toBe(false);
-
-    expect(
-      StoredNodeAddSchema.safeParse({
-        type: "fact",
-        status: "success",
-        title: "普通节点",
-        anchor: "N1",
-      }).success,
-    ).toBe(false);
-  });
-
-  it("accepts an anchor with content", () => {
-    expect(UserNodeAddSchema.parse({ anchor: "N1" })).toEqual({
-      anchor: "N1",
-      lines: [],
-    });
-    expect(UserNodeAddSchema.parse({ anchor: "N1", lines: ["检查 /admin"] })).toEqual({
-      anchor: "N1",
-      lines: ["检查 /admin"],
-    });
-    expect(UserNodeAddSchema.safeParse({ lines: ["无绑定"] }).success).toBe(false);
-    expect(UserNodeAddSchema.safeParse({ anchor: "N1", type: "fact" }).success).toBe(false);
-    expect(UserNodeAddSchema.safeParse({ anchor: "N1", title: "多余标题" }).success).toBe(false);
-    expect(UserNodeAddSchema.safeParse({ anchor: "N1", status: "success" }).success).toBe(false);
-    expect(UserNodeAddSchema.safeParse({ anchor: "N1", refs: ["N2"] }).success).toBe(false);
-  });
-});
 
 describe("edge.add", () => {
   it("defaults kind and style", () => {

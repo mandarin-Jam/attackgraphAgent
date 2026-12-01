@@ -6,7 +6,6 @@ import {
   SIGNIFICANCE_KIND_PATTERN,
 } from "./constants.js";
 import {
-  AgentNodeTypeSchema,
   EdgeStyleSchema,
   NodeStatusSchema,
   NodeTypeSchema,
@@ -26,7 +25,7 @@ export const SignificanceSchema = z.strictObject({
 
 export type Significance = z.infer<typeof SignificanceSchema>;
 
-/** Projected node shape (DESIGN §4.3). */
+/** Projected node shape. */
 export const GraphNodeSchema = z.strictObject({
   id: NodeIdSchema,
   type: NodeTypeSchema,
@@ -34,8 +33,6 @@ export const GraphNodeSchema = z.strictObject({
   title: TitleSchema,
   lines: LinesSchema,
   refs: RefsSchema,
-  /** Operator annotation binding; only meaningful on `note` nodes. */
-  anchor: NodeIdSchema.optional(),
   significance: SignificanceSchema.nullable(),
   archived: z.boolean(),
 });
@@ -72,13 +69,12 @@ function nodeAddShape<T extends z.ZodTypeAny>(type: T) {
     title: TitleSchema,
     lines: LinesSchema.default([]),
     refs: RefsSchema.default([]),
-    anchor: NodeIdSchema.optional(),
     after: NodeIdSchema.optional(),
   };
 }
 
 function refineNodeAdd(
-  value: { refs: string[]; type: string; anchor?: string | undefined },
+  value: { refs: string[]; type: string },
   ctx: z.RefinementCtx,
 ): void {
   if (value.refs.length > 0 && value.type !== "communication") {
@@ -88,35 +84,13 @@ function refineNodeAdd(
       message: "refs are only allowed on communication nodes",
     });
   }
-  if (value.anchor !== undefined && value.type !== "note") {
-    ctx.addIssue({
-      code: "custom",
-      path: ["anchor"],
-      message: "anchor is only allowed on note nodes",
-    });
-  }
 }
 
-/**
- * `node.add` payload accepted from the Agent (DESIGN §6.2). `note` is omitted:
- * operator annotations use a separate endpoint and id space.
- */
-export const NodeAddSchema = z
-  .strictObject(nodeAddShape(AgentNodeTypeSchema))
-  .superRefine(refineNodeAdd);
+/** `node.add` payload accepted from the Agent. */
+export const NodeAddSchema = z.strictObject(nodeAddShape(NodeTypeSchema)).superRefine(refineNodeAdd);
 
-/** Stored `node.add` payload; replay accepts every node type including `note`. */
-export const StoredNodeAddSchema = z
-  .strictObject(nodeAddShape(NodeTypeSchema))
-  .superRefine(refineNodeAdd);
-
-/** Operator annotations always become `note` nodes bound to one existing node. */
-export const UserNodeAddSchema = z.strictObject({
-  anchor: NodeIdSchema,
-  lines: LinesSchema.default([]),
-});
-
-export type UserNodeAddInput = z.input<typeof UserNodeAddSchema>;
+/** Stored `node.add` payload; replay reads the same shape. */
+export const StoredNodeAddSchema = NodeAddSchema;
 
 /**
  * `node.update` payload; at least one mutable field is required (DESIGN §6.2).
