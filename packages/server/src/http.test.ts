@@ -191,32 +191,14 @@ describe("HTTP graph endpoints", () => {
     expect((await call(`/api/tasks/${taskId}/chains/nope/graph`)).status).toBe(404);
   });
 
-  it("creates and updates operator nodes over HTTP", async () => {
+  it("persists operator drag positions over HTTP", async () => {
     const taskId = await createTask();
-    const base = `/api/tasks/${taskId}/chains/root/nodes`;
+    const base = `/api/tasks/${taskId}/chains/root`;
     await (await service.eventStore(taskId)).append("root", [
       { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "扫描" } },
     ]);
 
-    const created = await call(base, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ anchor: "N1", lines: ["待验证"] }),
-    });
-    expect(created.status).toBe(201);
-    expect(created.body).toMatchObject({
-      chain: "root",
-      revision: 2,
-      node: {
-        id: "U1",
-        type: "note",
-        status: "ready",
-        title: "待验证",
-        anchor: "N1",
-      },
-    });
-
-    const moved = await call(`${base}/U1/position`, {
+    const moved = await call(`${base}/nodes/N1/position`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ x: 120, y: 80 }),
@@ -224,41 +206,16 @@ describe("HTTP graph endpoints", () => {
     expect(moved.status).toBe(200);
     expect(moved.body).toEqual({
       chain: "root",
-      node: "U1",
+      node: "N1",
       position: { x: 120, y: 80 },
     });
-    const layout = await call(`/api/tasks/${taskId}/chains/root/layout`);
-    const layoutNote = (
-      layout.body as {
-        nodes: Array<{ id: string; x: number; y: number; width: number }>;
-      }
-    ).nodes.find((node) => node.id === "U1");
-    // Automatic placement owns notes; a stored drag position must not win.
-    expect(layoutNote).toBeDefined();
-    expect(layoutNote).not.toMatchObject({ x: 120, y: 80 });
 
-    const badPosition = await call(`${base}/U1/position`, {
+    const badPosition = await call(`${base}/nodes/N1/position`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ x: 1 }),
     });
     expect(badPosition.status).toBe(400);
-
-    const bad = await call(base, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ anchor: "N1", type: "fact" }),
-    });
-    expect(bad.status).toBe(400);
-    expect(
-      (
-        await call(`/api/tasks/${taskId}/chains/nope/nodes`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ anchor: "N1" }),
-        })
-      ).status,
-    ).toBe(404);
   });
 
   it("serves artifacts and reports", async () => {

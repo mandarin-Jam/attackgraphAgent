@@ -1,6 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type ChainSummary, nextUserNodeId, summarizeChains } from "@attackgraph/core";
+import { type ChainSummary, summarizeChains } from "@attackgraph/core";
 import {
   applyPositionOverrides,
   FileLayoutCache,
@@ -18,20 +18,14 @@ import {
   formatZodError,
   type GraphNode,
   type GraphProjection,
-  NoteDiscussionMessageInputSchema,
-  type NoteDiscussionReplyResult,
-  NoteDiscussionStartInputSchema,
-  type NoteDiscussionStartResult,
   type TaskConfigFile,
   TaskConfigFileSchema,
   type TaskRecord,
   type TaskSpec,
   TaskSpecSchema,
   type TaskState,
-  UserNodeAddSchema,
 } from "@attackgraph/shared";
 import { TaskEventStore } from "./event-store.js";
-import { type NoteDiscussantFactory, NoteDiscussionService } from "./note-discussion.js";
 import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
 import { SseHub } from "./sse.js";
 import {
@@ -51,13 +45,8 @@ import type {
 
 const TASK_SPEC_FILE = "task-spec.json";
 
-const NOTE_FALLBACK_TITLE = "用户注释";
 
 /** Notes have no user-visible title; derive one for layout/search/SVG only. */
-function deriveNoteTitle(lines: readonly string[]): string {
-  const first = lines.find((line) => line.trim().length > 0)?.trim();
-  return first === undefined ? NOTE_FALLBACK_TITLE : first;
-}
 
 /** "current" = tasks under this backend's runs root; "all" = global index. */
 export type VulnScope = "current" | "all";
@@ -72,7 +61,6 @@ export interface TaskServiceOptions {
   /** Global cross-task vulnerability index; optional in focused unit tests. */
   vulnIndex?: VulnIndex;
   /** User-proxy communication agent for operator annotations. */
-  noteDiscussantFactory?: NoteDiscussantFactory;
 }
 
 interface TaskRuntime {
@@ -141,7 +129,6 @@ export class TaskService {
   private readonly executions = new Map<string, ActiveExecution>();
   private readonly specs = new Map<string, TaskSpec>();
   private readonly executor: TaskExecutor | undefined;
-  private readonly noteDiscussions: NoteDiscussionService | undefined;
   private initialized = false;
   private shuttingDown = false;
 
@@ -155,14 +142,6 @@ export class TaskService {
     });
     this.hub = options.hub ?? new SseHub();
     this.executor = options.executor;
-    this.noteDiscussions =
-      options.noteDiscussantFactory === undefined
-        ? undefined
-        : new NoteDiscussionService({
-            discussantFactory: options.noteDiscussantFactory,
-            taskFor: (taskId) => this.getTask(taskId),
-            projectionFor: (taskId, chain) => this.projectionFor(taskId, chain),
-          });
   }
 
   /**
@@ -204,7 +183,6 @@ export class TaskService {
     this.executions.clear();
 
     for (const record of this.registry.list()) {
-      this.noteDiscussions?.clearTask(record.id);
       if (record.status !== "running") continue;
       await this.registry.transition(record.id, "paused", { pauseReason: "restart" });
     }
@@ -299,7 +277,6 @@ export class TaskService {
       execution.control.cancel("delete");
       await execution.settled;
     }
-    this.noteDiscussions?.clearTask(id);
     const record = await this.registry.delete(id);
     this.vulnIndex?.deleteRunDir(record.runDir);
     this.runtimes.delete(id);
@@ -475,122 +452,11 @@ export class TaskService {
     return (await this.runtimeFor(this.getTask(id))).events.projectionOf(chain);
   }
 
-  /** Start a read-only discussion for one operator annotation (`U*`). */
-  async startNoteDiscussion(
-    id: string,
-    chain: string,
-    input: unknown,
-    signal: AbortSignal,
-  ): Promise<NoteDiscussionStartResult> {
-    const parsed = NoteDiscussionStartInputSchema.safeParse(input);
-    if (!parsed.success) {
-      throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error), {
-        issues: parsed.error.issues,
-      });
-    }
-    return this.requireNoteDiscussions().start(id, chain, parsed.data, signal);
-  }
-
-  /** Continue an existing note discussion; the session owns its frozen context. */
-  async replyNoteDiscussion(
-    id: string,
-    chain: string,
-    sessionId: string,
-    input: unknown,
-    signal: AbortSignal,
-  ): Promise<NoteDiscussionReplyResult> {
-    const parsed = NoteDiscussionMessageInputSchema.safeParse(input);
-    if (!parsed.success) {
-      throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error), {
-        issues: parsed.error.issues,
-      });
-    }
-    return this.requireNoteDiscussions().reply(id, chain, sessionId, parsed.data, signal);
-  }
-
-  /** Close a discussion session; called when the popup closes. */
-  endNoteDiscussion(id: string, chain: string, sessionId: string): void {
-    this.noteDiscussions?.delete(id, chain, sessionId);
-  }
-
-  private requireNoteDiscussions(): NoteDiscussionService {
-    if (this.noteDiscussions === undefined) {
-      throw new AttackgraphError("AGENT_ERROR", "未配置模型，无法生成注释讨论");
-    }
-    return this.noteDiscussions;
-  }
-
-  /** Create an operator annotation node (`U*`); the Agent never authors these. */
-  async createUserNode(id: string, chain: string, input: unknown): Promise<UserNodeResult> {
-    const parsed = UserNodeAddSchema.safeParse(input);
-    if (!parsed.success) {
-      throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error), {
-        issues: parsed.error.issues,
-      });
-    }
-    await this.assertChain(id, chain);
-    const runtime = await this.runtimeFor(this.getTask(id));
-    const { result, value } = await runtime.events.appendWithProjection(chain, (projection) => {
-      const nodeId = nextUserNodeId(new Set(projection.nodes.map((node) => node.id)));
-      this.assertNoteTargets(chain, projection, parsed.data.anchor);
-      return {
-        inputs: [
-          {
-            op: "node.add" as const,
-            data: {
-              id: nodeId,
-              type: "note" as const,
-              status: "ready" as const,
-              title: deriveNoteTitle(parsed.data.lines),
-              lines: parsed.data.lines,
-              refs: [],
-              anchor: parsed.data.anchor,
-            },
-            agent: "user",
-          },
-        ],
-        value: nodeId,
-      };
-    });
-    return this.userNodeResult(runtime, chain, result.revision, value);
-  }
-
-  /** Operator notes may bind only to a visible node in their own chain. */
-  private assertNoteTargets(chain: string, projection: GraphProjection, anchor: string): void {
-    const visible = projection.nodes.some((node) => node.id === anchor && !node.archived);
-    if (!visible) {
-      throw new AttackgraphError("VALIDATION_ERROR", "绑定节点不存在或已归档", {
-        chain,
-        anchor,
-      });
-    }
-  }
-
-  private userNodeResult(
-    runtime: TaskRuntime,
-    chain: string,
-    revision: number,
-    nodeId: string,
-  ): UserNodeResult {
-    const node = runtime.events.projectionOf(chain).nodes.find((item) => item.id === nodeId);
-    if (node === undefined) {
-      throw new AttackgraphError("INTERNAL_ERROR", "用户节点写入后不可见", { node: nodeId });
-    }
-    return { chain, revision, node };
-  }
-
   async layout(id: string, chain: string): Promise<LayoutResult> {
     const projection = await this.graph(id, chain);
     const runtime = await this.runtimeFor(this.getTask(id));
     const previous = await runtime.cache.read(chain);
-    // Layout owns note positions: they are placed deterministically around
-    // their anchors, so stored drag overrides must not pull them elsewhere.
-    const noteIds = new Set(
-      projection.nodes.filter((node) => node.type === "note").map((node) => node.id),
-    );
-    const positions = Object.fromEntries(
-      Object.entries(await runtime.positions.read(chain)).filter(([id]) => !noteIds.has(id)),
-    );
+    const positions = await runtime.positions.read(chain);
 
     if (
       previous !== null &&
@@ -623,11 +489,6 @@ export class TaskService {
     const node = runtime.events.projectionOf(chain).nodes.find((item) => item.id === nodeId);
     if (node === undefined) {
       throw new AttackgraphError("NOT_FOUND", "node not found in chain", { chain, node: nodeId });
-    }
-    if (node.type !== "note") {
-      throw new AttackgraphError("VALIDATION_ERROR", "只能移动用户创建的注释节点", {
-        node: nodeId,
-      });
     }
     if (node.archived) {
       throw new AttackgraphError("CONFLICT", "node is archived", { node: nodeId });
