@@ -148,37 +148,7 @@ describe("node projection", () => {
   });
 });
 
-describe("operator node projection", () => {
-  it("keeps operator notes as a dedicated type across updates", () => {
-    const projection = project([
-      {
-        op: "node.add",
-        data: {
-          id: "U1",
-          type: "note",
-          status: "ready",
-          title: "待验证假设",
-          anchor: "N1",
-        },
-      },
-      { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "扫描" } },
-      {
-        op: "node.update",
-        data: { id: "U1", status: "success", lines: ["已验证"] },
-      },
-    ]);
 
-    expect(projection.nodes[0]).toMatchObject({
-      id: "U1",
-      type: "note",
-      status: "success",
-      lines: ["已验证"],
-      refs: [],
-      anchor: "N1",
-    });
-    expect(projection.nodes[1]).not.toHaveProperty("type", "note");
-  });
-});
 
 describe("edge projection", () => {
   it("adds edges and ignores duplicate endpoint pairs", () => {

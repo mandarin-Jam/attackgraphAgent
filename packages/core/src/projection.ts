@@ -80,7 +80,6 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
         title: event.data.title,
         lines: [...event.data.lines],
         refs: [...event.data.refs],
-        ...(event.data.anchor === undefined ? {} : { anchor: event.data.anchor }),
         significance: null,
         archived: false,
       };
