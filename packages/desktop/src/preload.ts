@@ -10,6 +10,8 @@ import { contextBridge, ipcRenderer } from "electron";
 export interface AttackgraphBridge {
   /** 桌面菜单「文件 → 新建任务」触发的回调，返回取消订阅函数。 */
   onNewTask: (handler: () => void) => () => void;
+  /** 桌面菜单「配置 → 打开配置…」触发的回调。 */
+  onOpenConfig: (handler: () => void) => () => void;
   /** 标记当前运行在桌面壳里，页面可据此隐藏/显示桌面专属 UI。 */
   isDesktop: true;
 }
@@ -19,6 +21,11 @@ const bridge: AttackgraphBridge = {
     const listener = (): void => handler();
     ipcRenderer.on("attackgraph:new-task", listener);
     return () => ipcRenderer.removeListener("attackgraph:new-task", listener);
+  },
+  onOpenConfig: (handler) => {
+    const listener = (): void => handler();
+    ipcRenderer.on("attackgraph:open-config", listener);
+    return () => ipcRenderer.removeListener("attackgraph:open-config", listener);
   },
   isDesktop: true,
 };

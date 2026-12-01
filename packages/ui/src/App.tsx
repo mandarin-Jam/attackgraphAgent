@@ -178,7 +178,7 @@ export function App() {
     [activeId, tabs],
   );
 
-  // 桌面菜单「文件 → 新建任务」通过 preload 桥接过来；
+  // 桌面菜单「文件 → 新建任务」「配置 → 打开配置…」通过 preload 桥接过来；
   // 浏览器里没有该桥接，这段自然不生效。
   useEffect(() => {
     const bridge = desktopBridge();
@@ -186,7 +186,13 @@ export function App() {
     const offNew = bridge.onNewTask(() => {
       setCreating(true);
     });
-    return offNew;
+    const offConfig = bridge.onOpenConfig(() => {
+      setConfigOpen(true);
+    });
+    return () => {
+      offNew();
+      offConfig();
+    };
   }, []);
 
   /** 任务列表右键菜单触发的生命周期操作。 */
@@ -225,8 +231,6 @@ export function App() {
             state={collapsed}
             onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
             badge={tasks.length}
-            onConfigure={() => setConfigOpen(true)}
-            configureLabel="打开配置"
           >
             <TaskListPane
               tasks={tasks}
@@ -242,8 +246,6 @@ export function App() {
             collapsed={collapsed.vulns}
             state={collapsed}
             onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
-            onConfigure={() => setConfigOpen(true)}
-            configureLabel="打开配置"
           >
             <VulnPane
               client={client}

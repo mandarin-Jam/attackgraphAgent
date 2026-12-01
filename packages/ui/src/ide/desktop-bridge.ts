@@ -6,6 +6,7 @@
  */
 export interface DesktopBridge {
   onNewTask: (handler: () => void) => () => void;
+  onOpenConfig: (handler: () => void) => () => void;
   isDesktop: true;
 }
 

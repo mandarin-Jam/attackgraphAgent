@@ -3423,36 +3423,6 @@ button:disabled {
   color: var(--warn);
 }
 
-/* ===== 侧栏分区标题行：标题 + 配置齿轮 ===== */
-
-.ide-section-headrow {
-  display: flex;
-  align-items: stretch;
-  flex: 0 0 auto;
-  background: var(--surface-2);
-}
-
-.ide-section-headrow .ide-section-header {
-  flex: 1 1 auto;
-  background: none;
-}
-
-.ide-section-config {
-  flex: 0 0 auto;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: none;
-  color: var(--muted);
-  font-size: 12px;
-  padding: 0 8px;
-  cursor: pointer;
-}
-
-.ide-section-config:hover {
-  color: var(--accent-strong);
-  background: var(--surface-hover);
-}
-
 /* ===== 配置对话框 ===== */
 
 .config-dialog {
