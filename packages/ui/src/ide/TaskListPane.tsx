@@ -1,6 +1,5 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { useState } from "react";
-import { StatusBadge } from "../components/StatusBadge.js";
 import { menuItemsFor, type TaskAction, TaskContextMenu } from "./TaskContextMenu.js";
 
 export interface TaskListPaneProps {
@@ -50,10 +49,6 @@ export function TaskListPane({
                 title={`${task.name}\n${task.id}`}
               >
                 <span className="ide-task-name">{task.name}</span>
-                <StatusBadge
-                  status={task.status}
-                  {...(task.pauseReason === undefined ? {} : { pauseReason: task.pauseReason })}
-                />
               </button>
             </li>
           ))}

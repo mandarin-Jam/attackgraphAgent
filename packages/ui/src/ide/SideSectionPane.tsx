@@ -13,6 +13,9 @@ export interface SideSectionProps {
   onToggle: (section: SideSection) => void;
   /** 折叠时也要显示的摘要，例如任务数量。 */
   badge?: string | number | undefined;
+  /** 标题行右侧的配置入口；不传则不渲染齿轮按钮。 */
+  onConfigure?: (() => void) | undefined;
+  configureLabel?: string | undefined;
   children: ReactNode;
   footer?: ReactNode;
 }
@@ -29,6 +32,8 @@ export function SideSectionPane({
   state,
   onToggle,
   badge,
+  onConfigure,
+  configureLabel,
   children,
   footer,
 }: SideSectionProps) {
@@ -39,19 +44,34 @@ export function SideSectionPane({
       style={collapsed ? undefined : { flex: `${sectionFlex(state, section)} 1 0` }}
       aria-label={label}
     >
-      <button
-        type="button"
-        className="ide-section-header"
-        aria-expanded={!collapsed}
-        onClick={() => onToggle(section)}
-        title={collapsed ? `展开${label}` : `收起${label}`}
-      >
-        <span className="ide-section-caret" aria-hidden="true">
-          {collapsed ? "▸" : "▾"}
-        </span>
-        <span className="ide-section-title">{label}</span>
-        {badge !== undefined && badge !== "" && <span className="ide-section-badge">{badge}</span>}
-      </button>
+      <div className="ide-section-headrow">
+        <button
+          type="button"
+          className="ide-section-header"
+          aria-expanded={!collapsed}
+          onClick={() => onToggle(section)}
+          title={collapsed ? `展开${label}` : `收起${label}`}
+        >
+          <span className="ide-section-caret" aria-hidden="true">
+            {collapsed ? "▸" : "▾"}
+          </span>
+          <span className="ide-section-title">{label}</span>
+          {badge !== undefined && badge !== "" && (
+            <span className="ide-section-badge">{badge}</span>
+          )}
+        </button>
+        {onConfigure !== undefined && (
+          <button
+            type="button"
+            className="ide-section-config"
+            title={configureLabel ?? `配置${label}`}
+            aria-label={configureLabel ?? `配置${label}`}
+            onClick={onConfigure}
+          >
+            ⚙
+          </button>
+        )}
+      </div>
       {!collapsed && <div className="ide-section-body">{children}</div>}
       {!collapsed && footer !== undefined && (
         <footer className="ide-section-footer">{footer}</footer>

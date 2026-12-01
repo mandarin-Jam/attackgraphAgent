@@ -1,6 +1,7 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttackgraphApiClient } from "./api/client.js";
+import { ConfigDialog } from "./ide/ConfigDialog.js";
 import { desktopBridge } from "./ide/desktop-bridge.js";
 import { SideSectionPane } from "./ide/SideSectionPane.js";
 import { StatusBar } from "./ide/StatusBar.js";
@@ -60,6 +61,7 @@ export function App() {
   const [collapsed, setCollapsed] = useState<SideCollapseState>(DEFAULT_SIDE_COLLAPSE);
   /** 整个左侧栏横向折叠，腾出全部宽度给主工作区。 */
   const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   /**
@@ -223,6 +225,8 @@ export function App() {
             state={collapsed}
             onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
             badge={tasks.length}
+            onConfigure={() => setConfigOpen(true)}
+            configureLabel="打开配置"
           >
             <TaskListPane
               tasks={tasks}
@@ -238,6 +242,8 @@ export function App() {
             collapsed={collapsed.vulns}
             state={collapsed}
             onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
+            onConfigure={() => setConfigOpen(true)}
+            configureLabel="打开配置"
           >
             <VulnPane
               client={client}
@@ -315,6 +321,14 @@ export function App() {
         health={health}
         tabCount={tabs.length}
       />
+
+      {configOpen && (
+        <ConfigDialog
+          api={client}
+          serverUrl={window.location.origin}
+          onClose={() => setConfigOpen(false)}
+        />
+      )}
     </div>
   );
 }

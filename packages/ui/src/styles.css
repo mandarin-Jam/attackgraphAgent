@@ -3422,3 +3422,136 @@ button:disabled {
   font-size: 12px;
   color: var(--warn);
 }
+
+/* ===== 侧栏分区标题行：标题 + 配置齿轮 ===== */
+
+.ide-section-headrow {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  background: var(--surface-2);
+}
+
+.ide-section-headrow .ide-section-header {
+  flex: 1 1 auto;
+  background: none;
+}
+
+.ide-section-config {
+  flex: 0 0 auto;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.ide-section-config:hover {
+  color: var(--accent-strong);
+  background: var(--surface-hover);
+}
+
+/* ===== 配置对话框 ===== */
+
+.config-dialog {
+  width: min(560px, 92vw);
+}
+
+.config-dialog .floating-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.config-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 14px 16px 18px;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.config-section h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.config-kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.config-kv dt {
+  color: var(--muted);
+}
+
+.config-kv dd {
+  margin: 0;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-ok {
+  color: var(--ok);
+}
+
+.config-bad {
+  color: var(--danger);
+}
+
+.config-model-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.config-model-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.config-model-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-model-owner {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.config-error-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 11px;
+  color: var(--danger);
+}
