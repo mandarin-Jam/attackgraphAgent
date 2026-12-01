@@ -49,6 +49,14 @@ describe("roleDefinitionFor", () => {
     expect(roleDefinitionFor("root")).toContain("不监督");
   });
 
+  it("describes both root canvases without fixing a schedule", () => {
+    const root = roleDefinitionFor("root");
+    expect(root).toContain("编排图");
+    expect(root).toContain("反馈图");
+    // How to build the canvases is root's call, so no hard-coded timing rule.
+    expect(root).toContain("自行决定");
+  });
+
   it("tells task agents to decide on their own", () => {
     expect(roleDefinitionFor("task")).toContain("全权代理");
   });
