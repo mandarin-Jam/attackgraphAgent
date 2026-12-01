@@ -136,48 +136,12 @@ describe("buildFlowGraph", () => {
   it("dims all nodes and edges when no node has the selected type", () => {
     const flow = buildFlowGraph(projection, layout, {
       ...EMPTY_FILTERS,
-      type: "note",
+      type: "communication",
     });
     expect(flow.nodes).toHaveLength(3);
     expect(flow.nodes.every((item) => item.data.dimmed === true)).toBe(true);
     expect(flow.edges.every((edge) => edge.data.dimmed === true)).toBe(true);
     expect(flow.matchedNodes).toBe(0);
-  });
-
-  it("keeps layout ownership of every position, including operator notes", () => {
-    const userProjection: GraphProjection = {
-      ...projection,
-      nodes: [node({ id: "U1", type: "note", title: "人工备注" })],
-      edges: [],
-    };
-    const userLayout: LayoutResult = {
-      ...layout,
-      nodes: [{ id: "U1", x: 1, y: 2, width: 100, height: 50 }],
-      edges: [],
-    };
-
-    const flow = buildFlowGraph(userProjection, userLayout);
-    expect(flow.nodes[0]).toMatchObject({ id: "U1", position: { x: 1, y: 2 }, draggable: false });
-  });
-
-  it("can hide operator notes while keeping the main graph intact", () => {
-    const annotated: GraphProjection = {
-      ...projection,
-      nodes: [...projection.nodes, node({ id: "U1", type: "note", title: "人工备注" })],
-    };
-    const annotatedLayout: LayoutResult = {
-      ...layout,
-      nodes: [...layout.nodes, { id: "U1", x: 500, y: 40, width: 220, height: 96 }],
-    };
-
-    const shown = buildFlowGraph(annotated, annotatedLayout);
-    const hidden = buildFlowGraph(annotated, annotatedLayout, EMPTY_FILTERS, {
-      includeNotes: false,
-    });
-
-    expect(shown.nodes.map((item) => item.id)).toContain("U1");
-    expect(hidden.nodes.map((item) => item.id)).toEqual(["N1", "N2", "N3"]);
-    expect(hidden.edges).toEqual(shown.edges);
   });
 
   it("leaves in-progress highlighting to node status, not node order", () => {
@@ -187,7 +151,7 @@ describe("buildFlowGraph", () => {
   });
 
   it("labels every node type in Chinese for display only", () => {
-    for (const type of [...NODE_TYPES, "note" as const]) {
+    for (const type of NODE_TYPES) {
       expect(NODE_TYPE_LABELS[type]).toMatch(/[一-鿿]/);
     }
     expect(NODE_TYPE_LABELS.intent).toBe("意图");

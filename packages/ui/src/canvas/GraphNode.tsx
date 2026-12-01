@@ -10,7 +10,6 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
   const { node } = data;
   const color = STATUS_COLORS[node.status];
   const [copied, setCopied] = useState(false);
-  const isNote = node.type === "note";
 
   const copy = async (): Promise<void> => {
     try {
@@ -30,14 +29,13 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
   const dimmedClass = data.dimmed === true && data.highlighted !== true ? " graph-node-dimmed" : "";
   // Every running node is a current semantic focus; suspended nodes stay marked
   // but do not compete for the breathing light.
-  const liveRunning = node.status === "running" && !isNote;
-  const suspended = node.status === "suspended" && !isNote;
-  const noteTitle = isNote ? (node.lines[0] ?? node.title) : node.title;
-  const bodyLines = isNote ? node.lines.slice(1) : node.lines;
+  const liveRunning = node.status === "running";
+  const suspended = node.status === "suspended";
+  const bodyLines = node.lines;
 
   return (
     <div
-      className={`graph-node graph-node-${node.status}${isNote ? " graph-node-note" : ""}${
+      className={`graph-node graph-node-${node.status}${
         selected ? " graph-node-selected" : ""
       }${highlightClass}${dimmedClass}${liveRunning ? " graph-node-live-host" : ""}${
         suspended ? " graph-node-suspended-host" : ""
@@ -50,22 +48,21 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
           {TYPE_ICONS[node.type]}
         </span>
         <span className="graph-node-type">{NODE_TYPE_LABELS[node.type]}</span>
-        {isNote && <span className="graph-node-origin">用户</span>}
-        {!isNote && !liveRunning && (
+        {!liveRunning && (
           <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>
         )}
-        {data.onAnnotate !== undefined && (
+        {data.onReference !== undefined && (
           <button
             type="button"
             className="graph-node-copy nodrag"
-            aria-label={`为节点 ${node.id} 新增用户注释`}
-            title="新增用户注释"
+            aria-label={`将节点 ${node.id} 引用到对话`}
+            title="引用到对话"
             onClick={(event) => {
               stop(event);
-              data.onAnnotate?.(node.id);
+              data.onReference?.();
             }}
           >
-            <span aria-hidden="true">✎</span>
+            <span aria-hidden="true">➤</span>
           </button>
         )}
         <button
@@ -83,9 +80,9 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
       </header>
 
       <div className="graph-node-body">
-        {noteTitle !== "" && (
-          <h4 className="graph-node-title" style={{ color: isNote ? undefined : color }}>
-            {noteTitle}
+        {node.title !== "" && (
+          <h4 className="graph-node-title" style={{ color }}>
+            {node.title}
           </h4>
         )}
         {bodyLines.length > 0 && (
@@ -95,21 +92,6 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
               return <li key={`${node.id}-line-${index}`}>{line}</li>;
             })}
           </ul>
-        )}
-        {isNote && node.anchor !== undefined && (
-          <div className="graph-node-refs">
-            <button
-              type="button"
-              className="ref-chip nodrag nopan"
-              title={`定位绑定节点 ${node.anchor}`}
-              onClick={(event) => {
-                stop(event);
-                data.onFocusNode?.(node.anchor ?? "");
-              }}
-            >
-              ⌖ 绑定 {node.anchor}
-            </button>
-          </div>
         )}
         {node.refs.length > 0 && (
           <div className="graph-node-refs">

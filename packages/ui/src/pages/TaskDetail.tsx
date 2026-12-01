@@ -1,18 +1,17 @@
 import type { ChainSummary } from "@attackgraph/core";
-import type { GraphNode, TaskRecord, UserNodeAddInput } from "@attackgraph/shared";
+import type { TaskRecord } from "@attackgraph/shared";
 import {
   type KeyboardEvent,
   lazy,
   Suspense,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
-import type { NoteDiscussionApi } from "../api/client.js";
 import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
-import type { CanvasApi, CanvasNodeApi } from "../canvas/CanvasPane.js";
+import type { CanvasApi } from "../canvas/CanvasPane.js";
+import { ChatPanel, type ChatClient, type ChatReference } from "../components/ChatPanel.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
 import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 import { StatusBadge } from "../components/StatusBadge.js";
@@ -24,17 +23,12 @@ const CanvasPane = lazy(() =>
   import("../canvas/CanvasPane.js").then((module) => ({ default: module.CanvasPane })),
 );
 
-export interface TaskDetailApi extends CanvasApi, ReportPanelApi, Partial<NoteDiscussionApi> {
+export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
   chains(taskId: string): Promise<ChainSummary[]>;
   taskStreamUrl?(taskId: string): string;
   pauseTask?(taskId: string): Promise<TaskRecord>;
   resumeTask?(taskId: string): Promise<TaskRecord>;
   cancelTask?(taskId: string): Promise<TaskRecord>;
-  createUserNode?(
-    taskId: string,
-    chain: string,
-    input: UserNodeAddInput,
-  ): Promise<{ revision: number; node: GraphNode }>;
   setUserNodePosition?(
     taskId: string,
     chain: string,
@@ -129,6 +123,8 @@ export function TaskDetail({
   initialView = "canvases",
   initialVulnerabilityId,
 }: TaskDetailProps) {
+  const [references, setReferences] = useState<ChatReference[]>([]);
+  const [chatCollapsed, setChatCollapsed] = useState(false);
   const [chains, setChains] = useState<ChainSummary[]>([]);
   const [activeChain, setActiveChain] = useState<string | null>(() =>
     readActiveChain(browserStorage(), task.id),
@@ -317,28 +313,21 @@ export function TaskDetail({
     tabs?.[nextIndex]?.focus();
   };
 
-  const nodeApiFor = useCallback(
-    (chain: string): CanvasNodeApi | undefined => {
-      const create = client.createUserNode;
-      if (create === undefined) return undefined;
-      return {
-        create: (input) => create.call(client, task.id, chain, input),
-      };
-    },
-    [client, task.id],
-  );
+  const chatClient = client as unknown as ChatClient;
 
-  const discussionApi = useMemo<NoteDiscussionApi | undefined>(() => {
-    const start = client.startNoteDiscussion;
-    const reply = client.replyNoteDiscussion;
-    const end = client.endNoteDiscussion;
-    if (start === undefined || reply === undefined || end === undefined) return undefined;
-    return {
-      startNoteDiscussion: start.bind(client),
-      replyNoteDiscussion: reply.bind(client),
-      endNoteDiscussion: end.bind(client),
-    };
-  }, [client]);
+  const addReference = useCallback((ref: ChatReference) => {
+    setReferences((current) =>
+      current.some((item) => item.chain === ref.chain && item.nodeId === ref.nodeId)
+        ? current
+        : [...current, ref],
+    );
+  }, []);
+
+  const removeReference = useCallback((ref: ChatReference) => {
+    setReferences((current) =>
+      current.filter((item) => !(item.chain === ref.chain && item.nodeId === ref.nodeId)),
+    );
+  }, []);
 
   const activeSummary = chains.find((chain) => chain.chain === activeChain) ?? null;
   const streamLabel = STREAM_LABELS[streamState];
@@ -510,8 +499,7 @@ export function TaskDetail({
                   title={activeSummary.title || activeSummary.chain}
                   revision={activeSummary.revision}
                   client={client}
-                  nodeApi={nodeApiFor(activeSummary.chain)}
-                  discussionApi={discussionApi}
+                  onReferenceNode={addReference}
                   onOpenRef={openRef}
                   highlightNodeId={highlight[activeSummary.chain]}
                 />
@@ -519,6 +507,18 @@ export function TaskDetail({
             </article>
           )}
         </>
+      )}
+
+      {chatClient !== undefined && (
+        <ChatPanel
+          taskId={task.id}
+          api={chatClient}
+          references={references}
+          onRemoveReference={removeReference}
+          onSent={() => setReferences([])}
+          collapsed={chatCollapsed}
+          onToggleCollapse={() => setChatCollapsed((value) => !value)}
+        />
       )}
     </section>
   );

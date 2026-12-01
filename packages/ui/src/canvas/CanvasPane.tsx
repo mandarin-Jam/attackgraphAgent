@@ -1,12 +1,10 @@
 import type { LayoutResult } from "@attackgraph/layout";
 import { STATUS_COLORS, TYPE_ICONS } from "@attackgraph/layout/theme";
 import {
-  type GraphNode,
   type GraphProjection,
   NODE_TYPES,
   type NodeStatus,
   type NodeType,
-  type UserNodeAddInput,
 } from "@attackgraph/shared";
 import {
   Background,
@@ -25,26 +23,21 @@ import {
   useRef,
   useState,
 } from "react";
-import type { NoteDiscussionApi } from "../api/client.js";
-import { BindingEdge } from "./BindingEdge.js";
 import { GraphNodeView } from "./GraphNode.js";
 import {
   buildFlowGraph,
   type CanvasFilters,
   EMPTY_FILTERS,
-  type FlowBindingEdge,
   type FlowEdge,
   type FlowGraph,
   type FlowNode,
   filtersActive,
   NODE_TYPE_LABELS,
 } from "./model.js";
-import { NoteDiscussionModal } from "./NoteDiscussionModal.js";
-import { NoteModal } from "./NoteModal.js";
 import { RoutedEdge } from "./RoutedEdge.js";
 import type { RefSource } from "./refs.js";
 
-/** UI-4: read-only canvas with filters and modal-driven operator annotations. */
+/** UI-4: read-only canvas with filters and node references into the chat. */
 
 export interface CanvasApi {
   graph(taskId: string, chain: string): Promise<GraphProjection>;
@@ -52,12 +45,7 @@ export interface CanvasApi {
 }
 
 export const NODE_TYPES_MAP = { graphNode: GraphNodeView };
-export const EDGE_TYPES_MAP = { routedEdge: RoutedEdge, bindingEdge: BindingEdge };
-
-/** Optional operator-node mutations; omitted for read-only panes. */
-export interface CanvasNodeApi {
-  create(input: UserNodeAddInput): Promise<{ revision: number; node: GraphNode }>;
-}
+export const EDGE_TYPES_MAP = { routedEdge: RoutedEdge };
 
 export interface CanvasPaneProps {
   taskId: string;
@@ -66,9 +54,11 @@ export interface CanvasPaneProps {
   title?: string;
   revision: number;
   client: CanvasApi;
-  nodeApi?: CanvasNodeApi;
-  /** Auto-opened after a note is saved; omitting it keeps the canvas read-only. */
-  discussionApi?: NoteDiscussionApi;
+  /**
+   * 右键「引用到对话」：把节点推给常驻对话区。
+   * 引用携带节点标识与上下文，而不是复制文本。
+   */
+  onReferenceNode?: (ref: { chain: string; nodeId: string; title: string }) => void;
   onOpenRef?: (ref: string, source: RefSource) => void;
   highlightNodeId?: string;
 }
@@ -78,11 +68,6 @@ interface CanvasData {
   layout: LayoutResult;
 }
 
-interface AnnotationTarget {
-  anchorId: string;
-  anchorTitle: string;
-}
-
 interface ContextMenuState {
   nodeId: string;
   x: number;
@@ -90,28 +75,11 @@ interface ContextMenuState {
 }
 
 const MENU_WIDTH = 200;
-const MENU_HEIGHT = 190;
+const MENU_HEIGHT = 150;
 const MENU_MARGIN = 8;
-const NOTES_VISIBLE_KEY = "attackgraph.canvas.notesVisible";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function readNotesVisible(): boolean {
-  try {
-    return globalThis.localStorage?.getItem(NOTES_VISIBLE_KEY) !== "0";
-  } catch {
-    return true;
-  }
-}
-
-function writeNotesVisible(visible: boolean): void {
-  try {
-    globalThis.localStorage?.setItem(NOTES_VISIBLE_KEY, visible ? "1" : "0");
-  } catch {
-    // Private mode or disabled storage: the toggle still works for this session.
-  }
 }
 
 function clampMenu(x: number, y: number): { x: number; y: number } {
@@ -127,8 +95,7 @@ export function CanvasPane({
   title,
   revision,
   client,
-  nodeApi,
-  discussionApi,
+  onReferenceNode,
   onOpenRef,
   highlightNodeId,
 }: CanvasPaneProps) {
@@ -136,14 +103,6 @@ export function CanvasPane({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<CanvasFilters>(EMPTY_FILTERS);
-  const [showNotes, setShowNotes] = useState(readNotesVisible);
-  const [annotation, setAnnotation] = useState<AnnotationTarget | null>(null);
-  const [annotationError, setAnnotationError] = useState<string | null>(null);
-  const [annotationSaving, setAnnotationSaving] = useState(false);
-  const [discussion, setDiscussion] = useState<{
-    noteId: string;
-    noteLines: string[];
-  } | null>(null);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [liveMessage, setLiveMessage] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -233,58 +192,21 @@ export function CanvasPane({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleFullscreen]);
 
-  const updateNotesVisible = useCallback((visible: boolean) => {
-    setShowNotes(visible);
-    writeNotesVisible(visible);
-  }, []);
-
-  const closeAnnotation = useCallback(() => {
-    if (annotationSaving) return;
-    setAnnotation(null);
-    setAnnotationError(null);
-  }, [annotationSaving]);
-
-  const saveAnnotation = useCallback(
-    (lines: string[]) => {
-      if (nodeApi === undefined || annotation === null || annotationSaving) return;
-      setAnnotationSaving(true);
-      setAnnotationError(null);
-      // The server stores the note; the next fetch re-runs layout, which
-      // places the note in a deterministic slot around its anchor.
-      void nodeApi
-        .create({ anchor: annotation.anchorId, lines })
-        .then(({ node }) => {
-          setAnnotation(null);
-          updateNotesVisible(true);
-          setLiveMessage("用户注释已保存，已加入自动布局。");
-          setReloadKey((value) => value + 1);
-          // The popup is read-only: it never writes back to the canvas.
-          if (discussionApi !== undefined) {
-            setDiscussion({ noteId: node.id, noteLines: [...node.lines] });
-          }
-        })
-        .catch((reason: unknown) => setAnnotationError(messageOf(reason)))
-        .finally(() => setAnnotationSaving(false));
-    },
-    [annotation, annotationSaving, discussionApi, nodeApi, updateNotesVisible],
-  );
-
-  const openCreate = useCallback(
-    (anchorId: string) => {
-      if (nodeApi === undefined || annotation !== null) return;
-      const node = data?.projection.nodes.find((item) => item.id === anchorId);
-      setAnnotation({ anchorId, anchorTitle: node?.title ?? "" });
-      setAnnotationError(null);
+  const referenceNode = useCallback(
+    (nodeId: string) => {
+      if (onReferenceNode === undefined) return;
+      const node = latestFlowRef.current?.nodes.find((item) => item.id === nodeId)?.data.node;
+      if (node === undefined) return;
+      onReferenceNode({ chain, nodeId, title: node.title });
       setMenu(null);
+      setLiveMessage(`已将节点 ${nodeId} 引用到对话。`);
     },
-    [annotation, data, nodeApi],
+    [chain, onReferenceNode],
   );
 
   const flow = useMemo(() => {
     if (data === null) return null;
-    const base = buildFlowGraph(data.projection, data.layout, filters, {
-      includeNotes: showNotes,
-    });
+    const base = buildFlowGraph(data.projection, data.layout, filters);
 
     const nodes: FlowNode[] = base.nodes.map((flowNode) => {
       const highlighted = flowNode.id === highlightNodeId;
@@ -297,40 +219,15 @@ export function CanvasPane({
             : {
                 onOpenRef: (ref: string) => onOpenRef(ref, { chain, nodeId: flowNode.id }),
               }),
-          ...(nodeApi === undefined ? {} : { onAnnotate: openCreate }),
+          ...(onReferenceNode === undefined
+            ? {}
+            : { onReference: () => referenceNode(flowNode.id) }),
           onFocusNode: focusNode,
           highlighted,
           dimmed: flowNode.data.dimmed === true && !highlighted,
         },
       };
     });
-
-    const visibleIds = new Set(nodes.map((item) => item.id));
-    const dimmedById = new Map(nodes.map((item) => [item.id, item.data.dimmed === true]));
-    const sectionsByEdge = new Map(
-      data.layout.edges.map((route) => [`${route.from}\u0000${route.to}`, route.sections]),
-    );
-    const bindingEdges: FlowBindingEdge[] = [];
-
-    for (const flowNode of nodes) {
-      const graphNode = flowNode.data.node;
-      if (graphNode.type !== "note" || graphNode.anchor === undefined) continue;
-      if (!visibleIds.has(graphNode.anchor)) continue;
-      bindingEdges.push({
-        id: `binding:${graphNode.anchor}->${graphNode.id}`,
-        type: "bindingEdge",
-        source: graphNode.anchor,
-        target: graphNode.id,
-        selectable: false,
-        data: {
-          noteId: graphNode.id,
-          anchorId: graphNode.anchor,
-          sections: sectionsByEdge.get(`${graphNode.anchor}\u0000${graphNode.id}`) ?? [],
-          dimmed:
-            dimmedById.get(graphNode.anchor) === true || dimmedById.get(graphNode.id) === true,
-        },
-      });
-    }
 
     // Edges convey direction only: an arrowhead, never a text label.
     const routedEdges = base.edges.map((edge) =>
@@ -344,11 +241,11 @@ export function CanvasPane({
     const next: FlowGraph = {
       ...base,
       nodes,
-      edges: [...routedEdges, ...bindingEdges],
+      edges: routedEdges,
     };
     latestFlowRef.current = next;
     return next;
-  }, [data, filters, onOpenRef, highlightNodeId, focusNode, nodeApi, openCreate, chain, showNotes]);
+  }, [data, filters, onOpenRef, highlightNodeId, focusNode, onReferenceNode, referenceNode, chain]);
 
   useEffect(() => {
     if (highlightNodeId === undefined || data === null) return;
@@ -419,11 +316,11 @@ export function CanvasPane({
   const handleNodeContextMenu = useCallback(
     (event: ReactMouseEvent, node: XYNode) => {
       event.preventDefault();
-      if (nodeApi === undefined || annotation !== null) return;
+      if (onReferenceNode === undefined) return;
       const point = clampMenu(event.clientX, event.clientY);
       setMenu({ nodeId: node.id, ...point });
     },
-    [annotation, nodeApi],
+    [onReferenceNode],
   );
 
   const menuNode =
@@ -466,20 +363,7 @@ export function CanvasPane({
           </button>
         )}
         <div className="canvas-toolbar-actions">
-          <button
-            type="button"
-            className="button button-small"
-            aria-pressed={!showNotes}
-            title={showNotes ? "隐藏全部注释节点" : "显示全部注释节点"}
-            onClick={() => {
-              updateNotesVisible(!showNotes);
-              setLiveMessage(showNotes ? "已隐藏注释节点。" : "已显示注释节点。");
-            }}
-          >
-            <span aria-hidden="true">{showNotes ? "◉" : "○"}</span>{" "}
-            {showNotes ? "隐藏注释" : "显示注释"}
-          </button>
-          <button
+<button
             type="button"
             className="button button-small canvas-fullscreen-toggle"
             aria-keyshortcuts="Alt+F"
@@ -560,8 +444,8 @@ export function CanvasPane({
               />
             </ReactFlow>
           </div>
-          {nodeApi !== undefined && (
-            <p className="canvas-hint">注:右键节点或使用节点上的 ✎ 按钮新增注释</p>
+          {onReferenceNode !== undefined && (
+            <p className="canvas-hint">右键节点可将其引用到对话区</p>
           )}
         </>
       )}
@@ -574,8 +458,8 @@ export function CanvasPane({
           role="menu"
           aria-label="节点操作"
         >
-          <button type="button" role="menuitem" onClick={() => openCreate(menu.nodeId)}>
-            <span aria-hidden="true">✎</span> 新增用户注释
+          <button type="button" role="menuitem" onClick={() => referenceNode(menu.nodeId)}>
+            <span aria-hidden="true">➤</span> 引用到对话
           </button>
           <button
             type="button"
@@ -600,44 +484,18 @@ export function CanvasPane({
           >
             <span aria-hidden="true">⧉</span> 复制节点 ID
           </button>
-          {menuNode.type !== "note" && (
-            <>
-              <hr className="context-menu-separator" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setFilters((current) => ({ ...current, type: menuNode.type }));
-                  setMenu(null);
-                }}
-              >
-                <span aria-hidden="true">▽</span> 按此类型筛选
-              </button>
-            </>
-          )}
+          <hr className="context-menu-separator" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setFilters((current) => ({ ...current, type: menuNode.type }));
+              setMenu(null);
+            }}
+          >
+            <span aria-hidden="true">▽</span> 按此类型筛选
+          </button>
         </div>
-      )}
-
-      {annotation !== null && (
-        <NoteModal
-          anchorId={annotation.anchorId}
-          anchorTitle={annotation.anchorTitle}
-          saving={annotationSaving}
-          error={annotationError}
-          onSave={saveAnnotation}
-          onCancel={closeAnnotation}
-        />
-      )}
-
-      {discussion !== null && discussionApi !== undefined && (
-        <NoteDiscussionModal
-          taskId={taskId}
-          chain={chain}
-          noteId={discussion.noteId}
-          noteLines={discussion.noteLines}
-          api={discussionApi}
-          onClose={() => setDiscussion(null)}
-        />
       )}
     </div>
   );

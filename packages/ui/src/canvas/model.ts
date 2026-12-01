@@ -13,7 +13,6 @@ export const NODE_TYPE_LABELS: Readonly<Record<NodeType, string>> = Object.freez
   fact: "事实",
   milestone: "里程碑",
   communication: "通信",
-  note: "注释",
 });
 
 export interface CanvasFilters {
@@ -26,8 +25,8 @@ export interface GraphNodeData extends Record<string, unknown> {
   node: GraphNode;
   onOpenRef?: (ref: string) => void;
   onFocusNode?: (nodeId: string) => void;
-  /** Opens the annotation editor for this node; keyboard-accessible alternative to right-click. */
-  onAnnotate?: (nodeId: string) => void;
+  /** Pushes this node into the chat as a reference. */
+  onReference?: () => void;
   highlighted?: boolean;
   /** Filters highlight matches instead of hiding non-matches. */
   dimmed?: boolean;
@@ -46,7 +45,6 @@ export interface BindingEdgeData extends Record<string, unknown> {
   sections: LayoutEdgeSection[];
   dimmed?: boolean;
 }
-
 export interface FlowNode {
   id: string;
   type: "graphNode";
@@ -70,17 +68,7 @@ export interface FlowRoutedEdge {
   markerEnd?: EdgeMarker;
 }
 
-/** Solid line linking a note to its immutable anchor. */
-export interface FlowBindingEdge {
-  id: string;
-  type: "bindingEdge";
-  source: string;
-  target: string;
-  selectable: false;
-  data: BindingEdgeData;
-}
-
-export type FlowEdge = FlowRoutedEdge | FlowBindingEdge;
+export type FlowEdge = FlowRoutedEdge;
 
 export interface FlowGraph {
   nodes: FlowNode[];
@@ -100,21 +88,17 @@ export function matchesFilters(node: GraphNode, filters: CanvasFilters): boolean
   return filters.type === "all" || node.type === filters.type;
 }
 
-export interface FlowGraphOptions {
-  /** Operator annotations can be hidden without touching the main graph. */
-  includeNotes?: boolean;
-}
+export interface FlowGraphOptions {}
 
 export function buildFlowGraph(
   projection: GraphProjection,
   layout: LayoutResult,
   filters: CanvasFilters = EMPTY_FILTERS,
-  options: FlowGraphOptions = {},
+  _options: FlowGraphOptions = {},
 ): FlowGraph {
   const boxes = new Map(layout.nodes.map((box) => [box.id, box]));
-  const includeNotes = options.includeNotes !== false;
   const candidates = projection.nodes.filter(
-    (node) => !node.archived && boxes.has(node.id) && (includeNotes || node.type !== "note"),
+    (node) => !node.archived && boxes.has(node.id),
   );
   const candidateIds = new Set(candidates.map((node) => node.id));
   const active = filtersActive(filters);

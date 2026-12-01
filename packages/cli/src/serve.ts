@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AgentTaskExecutor,
-  createModelNoteDiscussantFactory,
   defaultVulnDbPath,
   type StartedHttpServer,
   startHttpServer,
@@ -112,7 +111,6 @@ export async function startServe(options: ServeOptions): Promise<RunningServe> {
       ? {}
       : {
           executor,
-          noteDiscussantFactory: createModelNoteDiscussantFactory(options.modelConfig),
         }),
   });
   try {

@@ -5,11 +5,8 @@ import type {
   GraphNode,
   GraphProjection,
   ModelCatalog,
-  NoteDiscussionReplyResult,
-  NoteDiscussionStartResult,
   TaskConfigFile,
   TaskRecord,
-  UserNodeAddInput,
 } from "@attackgraph/shared";
 
 /** UI-1: typed HTTP client for the local task service. */
@@ -102,24 +99,6 @@ export interface UserNodePositionResult {
   chain: string;
   node: string;
   position: { x: number; y: number };
-}
-
-/** Read-only, ephemeral annotation discussion (never writes the graph). */
-export interface NoteDiscussionApi {
-  startNoteDiscussion(
-    taskId: string,
-    chain: string,
-    noteId: string,
-    signal: AbortSignal,
-  ): Promise<NoteDiscussionStartResult>;
-  replyNoteDiscussion(
-    taskId: string,
-    chain: string,
-    sessionId: string,
-    content: string,
-    signal: AbortSignal,
-  ): Promise<NoteDiscussionReplyResult>;
-  endNoteDiscussion(taskId: string, chain: string, sessionId: string): Promise<void>;
 }
 
 export interface ApiClientOptions {
@@ -240,13 +219,6 @@ export class AttackgraphApiClient {
     );
   }
 
-  createUserNode(taskId: string, chain: string, input: UserNodeAddInput): Promise<UserNodeResult> {
-    return this.request(
-      `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/nodes`,
-      { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(input) },
-    );
-  }
-
   setUserNodePosition(
     taskId: string,
     chain: string,
@@ -259,47 +231,28 @@ export class AttackgraphApiClient {
     );
   }
 
-  startNoteDiscussion(
+
+  /** Derived asset view for the task asset page. */
+  assets(taskId: string): Promise<unknown> {
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/assets`);
+  }
+
+  /** Inter-agent mailbox history for the persistent chat panel. */
+  messages(taskId: string, agent?: string): Promise<{ taskId: string; messages: unknown[] }> {
+    const query = agent === undefined ? "" : `?agent=${encodeURIComponent(agent)}`;
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/messages${query}`);
+  }
+
+  /** Post a message from the user agent. */
+  postMessage(
     taskId: string,
-    chain: string,
-    noteId: string,
-    signal: AbortSignal,
-  ): Promise<NoteDiscussionStartResult> {
-    return this.request(this.noteDiscussionPath(taskId, chain), {
+    input: { from: string; to: string; kind: string; body: string; refs?: string[] },
+  ): Promise<unknown> {
+    return this.request(`/api/tasks/${encodeURIComponent(taskId)}/messages`, {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ noteId }),
-      signal,
+      body: JSON.stringify(input),
     });
-  }
-
-  replyNoteDiscussion(
-    taskId: string,
-    chain: string,
-    sessionId: string,
-    content: string,
-    signal: AbortSignal,
-  ): Promise<NoteDiscussionReplyResult> {
-    return this.request(
-      `${this.noteDiscussionPath(taskId, chain)}/${encodeURIComponent(sessionId)}/messages`,
-      {
-        method: "POST",
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ content }),
-        signal,
-      },
-    );
-  }
-
-  endNoteDiscussion(taskId: string, chain: string, sessionId: string): Promise<void> {
-    return this.request(
-      `${this.noteDiscussionPath(taskId, chain)}/${encodeURIComponent(sessionId)}`,
-      { method: "DELETE" },
-    );
-  }
-
-  private noteDiscussionPath(taskId: string, chain: string): string {
-    return `/api/tasks/${encodeURIComponent(taskId)}/chains/${encodeURIComponent(chain)}/note-discussions`;
   }
 
   /** `<img>`-friendly SVG revision URL; the service rejects stale revisions. */
