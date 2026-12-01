@@ -1316,6 +1316,38 @@ button:disabled {
   min-width: 0;
 }
 
+/* IDE 主区里画布与对话区并排：画布吃满剩余宽度，对话区固定右侧。 */
+.ide-main > .task-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-auto-rows: auto;
+  height: 100%;
+  min-height: 0;
+}
+
+.ide-main > .task-detail > .section-heading,
+.ide-main > .task-detail > .alert {
+  grid-column: 1 / -1;
+}
+
+/* 画布区（标签栏 + 面板 + 报告）占第一列，纵向排布。 */
+.ide-main > .task-detail > :not(.section-heading):not(.alert):not(.chat-panel) {
+  grid-column: 1;
+  min-height: 0;
+}
+
+/* 对话区从第一行跨到网格末尾，需覆盖隐式行，故用 span 兜住。 */
+.ide-main > .task-detail > .chat-panel {
+  grid-column: 2;
+  grid-row: 1 / span 99;
+  align-self: stretch;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  max-width: none;
+}
+
 .chain-tabs-bar {
   display: flex;
   min-width: 0;
@@ -2709,8 +2741,8 @@ button:disabled {
   flex-direction: column;
   border-left: 1px solid var(--line);
   background: var(--surface);
-  min-width: 240px;
-  max-width: 50vw;
+  min-width: 0;
+  max-width: none;
   height: 100%;
 }
 
@@ -2814,4 +2846,421 @@ button:disabled {
   resize: vertical;
   font: inherit;
   font-size: 13px;
+}
+
+/* ===== IDE shell =====
+ * 三行两列网格：标题栏 / 主体 / 状态栏，主体内分活动栏、侧边栏、主区。
+ * 用 100dvh + min-height:0 保证内部滚动而不是整页滚动。
+ */
+
+.ide-shell {
+  display: grid;
+  grid-template-rows: 36px 1fr 24px;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.ide-titlebar {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding-left: 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.ide-brand {
+  display: flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  flex: 0 0 auto;
+  padding-right: 12px;
+}
+
+.ide-docs-button {
+  margin: 6px 10px 6px 0;
+  width: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.ide-docs-button.is-active {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+/* --- tabs --- */
+
+.ide-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ide-tab {
+  display: flex;
+  align-items: stretch;
+  background: var(--surface-2);
+  border-top: 2px solid transparent;
+  max-width: 240px;
+  flex: 0 0 auto;
+}
+
+.ide-tab.is-active {
+  background: var(--bg);
+  border-top-color: var(--accent);
+}
+
+.ide-tab-label {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 8px 0 12px;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ide-tab.is-active .ide-tab-label {
+  color: var(--text);
+}
+
+.ide-tab-close {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 8px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.ide-tab:hover .ide-tab-close,
+.ide-tab.is-active .ide-tab-close {
+  opacity: 1;
+}
+
+.ide-tab-close:hover {
+  color: var(--danger);
+}
+
+/* --- body --- */
+
+.ide-body {
+  display: grid;
+  grid-template-columns: 48px 260px 1fr;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ide-activity {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  padding-top: 6px;
+}
+
+.ide-activity-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 0;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ide-activity-item.is-active {
+  border-left-color: var(--accent);
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.ide-activity-icon {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.ide-activity-text {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.ide-health {
+  margin-top: auto;
+  padding: 10px 0;
+  text-align: center;
+  font-size: 10px;
+}
+
+.ide-health-ok {
+  color: var(--ok);
+}
+.ide-health-down {
+  color: var(--danger);
+}
+.ide-health-checking {
+  color: var(--warn);
+}
+
+.ide-sidebar {
+  display: grid;
+  grid-template-rows: 30px 1fr auto;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ide-sidebar-header {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.ide-sidebar-body {
+  overflow: auto;
+  min-height: 0;
+}
+
+.ide-sidebar-footer {
+  border-top: 1px solid var(--line);
+  padding: 6px 8px;
+}
+
+.ide-sidebar-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.ide-main {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.ide-main > .task-detail {
+  flex: 1 1 auto;
+}
+
+/* --- panes --- */
+
+.ide-pane {
+  padding: 8px;
+}
+
+.ide-pane-embed {
+  padding: 0;
+}
+
+.ide-pane-hint {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 8px 4px;
+}
+
+.ide-pane-error {
+  color: var(--danger);
+}
+
+.ide-task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ide-task-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.ide-task-item:hover {
+  background: var(--surface-hover);
+}
+
+.ide-task-item.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.ide-task-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-asset-group {
+  margin-bottom: 10px;
+}
+
+.ide-asset-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 2px 8px;
+}
+
+.ide-asset-count {
+  font-family: var(--font-mono);
+  color: var(--accent-strong);
+}
+
+.ide-asset-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ide-asset-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  padding: 4px 8px 4px 16px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.ide-asset-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.ide-asset-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-asset-confirmed {
+  color: var(--ok);
+  font-family: var(--font-sans);
+}
+
+/* --- status bar --- */
+
+.ide-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ide-statusbar-left,
+.ide-statusbar-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.ide-status-item {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ide-status-ok {
+  color: var(--ok);
+}
+.ide-status-down {
+  color: var(--danger);
+}
+.ide-status-checking {
+  color: var(--warn);
+}
+
+.ide-create {
+  padding: 0;
+}
+
+/*
+ * 桌面端（Electron）固定暗色。
+ * Chromium 里 nativeTheme 会翻转 prefers-color-scheme，但 web 端仍保留双主题，
+ * 所以这里只对 IDE 外壳所在的根节点强制暗色变量。
+ */
+.ide-shell {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --bg-glow: rgba(243, 86, 8, 0.09);
+  --surface: #101010;
+  --surface-2: #141414;
+  --surface-3: #1b1b1b;
+  --surface-hover: #1f1f1f;
+  --line: #262626;
+  --line-strong: #4a4a4a;
+  --text: #f7f7f7;
+  --text-2: #c7c7c7;
+  --muted: #9d9d9d;
+  --accent: #f35608;
+  --accent-strong: #ff7a3d;
+  --accent-soft: rgba(243, 86, 8, 0.14);
+  --focus: #ff9a66;
+  --ok: #4ade80;
+  --warn: #f5c451;
+  --danger: #ff6b6b;
+  --danger-soft: rgba(255, 107, 107, 0.1);
+  --ok-soft: rgba(74, 222, 128, 0.1);
 }

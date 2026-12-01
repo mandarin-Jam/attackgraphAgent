@@ -1,34 +1,37 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttackgraphApiClient } from "./api/client.js";
+import { ActivityBar, SideBar } from "./ide/ActivityBar.js";
+import { AssetPane } from "./ide/AssetPane.js";
+import { StatusBar } from "./ide/StatusBar.js";
+import { TabBar } from "./ide/TabBar.js";
+import { TaskListPane } from "./ide/TaskListPane.js";
+import {
+  ACTIVITY_LABELS,
+  type ActivityView,
+  closeTab,
+  type OpenTab,
+  openTab,
+  syncTabTitles,
+  tabOf,
+} from "./ide/workspace-state.js";
 import { DocumentsPage } from "./pages/DocumentsPage.js";
-import { HomePage, type TaskOpenOptions } from "./pages/HomePage.js";
-import { LandingPage } from "./pages/LandingPage.js";
+import { HomePage } from "./pages/HomePage.js";
 import { TaskDetail } from "./pages/TaskDetail.js";
 
-/** Viewer shell: status rail, landing page, workbench sections, task detail. */
+/**
+ * IDE 外壳：左侧活动栏 + 侧边栏，顶部标签页，主区为任务工作台。
+ *
+ * 主工作区就是 canvas + 常驻对话区（由 TaskDetail 提供），
+ * 资产 / 漏洞 / 总结书作为侧边栏视图切换。
+ */
 
 type HealthState = "checking" | "ok" | "down";
-
-export type Section = "home" | "tasks" | "vulns" | "docs";
 
 const TASK_HASH_PREFIX = "#/tasks/";
 const DEFAULT_TITLE = "AttackGraph 工作台";
 
-const SECTION_HASH: Readonly<Record<Section, string>> = Object.freeze({
-  home: "#/",
-  tasks: "#/tasks",
-  vulns: "#/vulns",
-  docs: "#/docs",
-});
-
-const NAV_ITEMS: readonly { section: Section; label: string }[] = Object.freeze([
-  { section: "tasks", label: "任务" },
-  { section: "vulns", label: "漏洞" },
-  { section: "docs", label: "文档" },
-]);
-
-/** Read a task id from `#/tasks/<id>`, tolerating malformed or encoded input. */
+/** 读 `#/tasks/<id>` 里的任务 id，容忍编码与非法的输入。 */
 export function parseTaskHash(hash: string): string | null {
   if (!hash.startsWith(TASK_HASH_PREFIX)) return null;
   const raw = hash.slice(TASK_HASH_PREFIX.length).trim();
@@ -40,15 +43,6 @@ export function parseTaskHash(hash: string): string | null {
   }
 }
 
-/** Map a non-detail hash to a top-level section; unknown hashes fall back home. */
-export function parseSection(hash: string): Section {
-  const normalized = hash.replace(/\/+$/, "");
-  if (normalized === "#/tasks") return "tasks";
-  if (normalized === "#/vulns") return "vulns";
-  if (normalized === "#/docs") return "docs";
-  return "home";
-}
-
 function taskHash(taskId: string): string {
   return `${TASK_HASH_PREFIX}${encodeURIComponent(taskId)}`;
 }
@@ -56,64 +50,88 @@ function taskHash(taskId: string): string {
 export function App() {
   const client = useMemo(() => new AttackgraphApiClient(), []);
   const [health, setHealth] = useState<HealthState>("checking");
-  const [selected, setSelected] = useState<TaskRecord | null>(null);
-  const [detailOptions, setDetailOptions] = useState<TaskOpenOptions>({});
+  const [tasks, setTasks] = useState<TaskRecord[]>([]);
+  const [tasksLoading, setTasksLoading] = useState(true);
+  const [tabs, setTabs] = useState<OpenTab[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<ActivityView>("tasks");
   const [linkError, setLinkError] = useState<string | null>(null);
-  const [section, setSection] = useState<Section>(() => parseSection(window.location.hash));
-  const progressRef = useRef<HTMLSpanElement>(null);
+  const [showDocs, setShowDocs] = useState(false);
+  const [assets, setAssets] = useState<unknown>(null);
+  const [assetsLoading, setAssetsLoading] = useState(false);
+  const [assetsError, setAssetsError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const activeRef = useRef(true);
 
-  useEffect(() => {
-    let active = true;
-    client
-      .health()
-      .then(() => {
-        if (active) setHealth("ok");
-      })
-      .catch(() => {
-        if (active) setHealth("down");
-      });
-    return () => {
-      active = false;
-    };
+  const loadTasks = useCallback(async (): Promise<TaskRecord[]> => {
+    const list = await client.listTasks();
+    if (activeRef.current) {
+      setTasks(list);
+      setTabs((current) => syncTabTitles(current, list));
+    }
+    return list;
   }, [client]);
 
-  // Keep the visible section and selected task in sync with the URL hash.
+  useEffect(() => {
+    activeRef.current = true;
+    void client
+      .health()
+      .then(() => {
+        if (activeRef.current) setHealth("ok");
+      })
+      .catch(() => {
+        if (activeRef.current) setHealth("down");
+      });
+    void loadTasks()
+      .catch((reason: unknown) => {
+        if (activeRef.current) setLinkError(messageOf(reason));
+      })
+      .finally(() => {
+        if (activeRef.current) setTasksLoading(false);
+      });
+    return () => {
+      activeRef.current = false;
+    };
+  }, [client, loadTasks]);
+
+  // URL 只记录当前激活的任务，刷新后据此恢复标签。
   useEffect(() => {
     let active = true;
     const syncFromHash = (): void => {
       const taskId = parseTaskHash(window.location.hash);
-      if (taskId === null) {
-        setSelected(null);
-        setDetailOptions({});
-        setLinkError(null);
-        setSection(parseSection(window.location.hash));
-        return;
-      }
+      if (taskId === null) return;
       void client
         .getTask(taskId)
         .then((task) => {
-          if (active) {
-            setSelected(task);
-            setDetailOptions({});
-            setLinkError(null);
-          }
+          if (!active) return;
+          // 深链或新建的任务可能不在列表里，先并入再激活，
+          // 否则 selected 会一直为 null、主区停在占位页。
+          setTasks((current) =>
+            current.some((item) => item.id === task.id)
+              ? current.map((item) => (item.id === task.id ? task : item))
+              : [...current, task],
+          );
+          setTabs((current) => openTab(current, tabOf(task), taskId).tabs);
+          setActiveId(taskId);
+          setLinkError(null);
         })
         .catch((reason: unknown) => {
-          if (!active) return;
-          setSelected(null);
-          setLinkError(reason instanceof Error ? reason.message : String(reason));
+          if (active) setLinkError(messageOf(reason));
         });
     };
 
     syncFromHash();
     window.addEventListener("hashchange", syncFromHash);
-    window.addEventListener("popstate", syncFromHash);
     return () => {
       active = false;
       window.removeEventListener("hashchange", syncFromHash);
-      window.removeEventListener("popstate", syncFromHash);
     };
   }, [client]);
+
+  const selected = useMemo(
+    () => tasks.find((task) => task.id === activeId) ?? null,
+    [tasks, activeId],
+  );
 
   useEffect(() => {
     document.title = selected === null ? DEFAULT_TITLE : `${selected.name} · AttackGraph`;
@@ -122,130 +140,183 @@ export function App() {
     };
   }, [selected]);
 
-  // D-style status rail: the thin orange bar tracks page scroll progress.
-  useEffect(() => {
-    const update = (): void => {
-      const max = document.documentElement.scrollHeight - window.innerHeight;
-      const ratio = max > 0 ? window.scrollY / max : 0;
-      if (progressRef.current !== null) {
-        progressRef.current.style.width = `${Math.min(100, Math.max(0, ratio * 100))}%`;
-      }
-    };
-    update();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
-    observer?.observe(document.body);
-    window.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-    };
-  }, []);
-
-  const selectTask = useCallback((task: TaskRecord, options: TaskOpenOptions = {}) => {
-    setSelected(task);
-    setDetailOptions(options);
+  const activateTask = useCallback((task: TaskRecord) => {
+    setTabs((current) => openTab(current, tabOf(task), task.id).tabs);
+    setTasks((current) =>
+      current.some((item) => item.id === task.id)
+        ? current.map((item) => (item.id === task.id ? task : item))
+        : [...current, task],
+    );
+    setActiveId(task.id);
+    setShowDocs(false);
+    setCreating(false);
     setLinkError(null);
     window.history.pushState({}, "", taskHash(task.id));
   }, []);
 
-  const goToSection = useCallback((next: Section) => {
-    setSelected(null);
-    setDetailOptions({});
-    setLinkError(null);
-    setSection(next);
-    window.history.pushState({}, "", SECTION_HASH[next]);
-  }, []);
+  const handleCloseTab = useCallback(
+    (taskId: string) => {
+      const result = closeTab(tabs, taskId, activeId);
+      setTabs(result.tabs);
+      setActiveId(result.activeId);
+      window.history.pushState({}, "", result.activeId === null ? "#/" : taskHash(result.activeId));
+    },
+    [activeId, tabs],
+  );
 
-  // Alt+Left and the back affordance return to the task list.
-  const backToTasks = useCallback(() => {
-    goToSection("tasks");
-  }, [goToSection]);
-
+  // 资产面板按激活任务拉取，切任务即刷新。
   useEffect(() => {
-    if (selected === null) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.key !== "ArrowLeft") return;
-      event.preventDefault();
-      backToTasks();
+    if (selected === null || activeView !== "assets") {
+      setAssets(null);
+      setAssetsError(null);
+      return;
+    }
+    let active = true;
+    setAssetsLoading(true);
+    void client
+      .assets(selected.id)
+      .then((payload) => {
+        if (active) {
+          setAssets(payload);
+          setAssetsError(null);
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) setAssetsError(messageOf(reason));
+      })
+      .finally(() => {
+        if (active) setAssetsLoading(false);
+      });
+    return () => {
+      active = false;
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [backToTasks, selected]);
-
-  const activeSection: Section = selected === null ? section : "tasks";
+  }, [activeView, client, selected]);
 
   return (
-    <div className="app-shell">
+    <div className="ide-shell">
       <a className="skip-link" href="#main">
         跳到主要内容
       </a>
 
-      <div className="app-ambient" aria-hidden="true">
-        <span className="ambient-blob ambient-blob-a" />
-        <span className="ambient-blob ambient-blob-b" />
-        <span className="ambient-blob ambient-blob-c" />
-      </div>
-
-      <header className="app-header">
-        <div className="app-header-inner">
-          <a className="app-mark" href="#/" aria-label="返回首页" translate="no">
-            AG
-          </a>
-          <span className="app-divider" aria-hidden="true" />
-          <nav className="app-nav" aria-label="主导航">
-            {NAV_ITEMS.map((item) => (
-              <a
-                key={item.section}
-                className={`app-nav-link${activeSection === item.section ? " is-active" : ""}`}
-                href={SECTION_HASH[item.section]}
-                aria-current={activeSection === item.section ? "page" : undefined}
-              >
-                {item.label}
-              </a>
-            ))}
-          </nav>
-          <div className="app-header-meta">
-            <span className={`health health-${health}`} role="status">
-              {health === "checking" ? "连接中…" : health === "ok" ? "后端在线" : "后端不可达"}
-            </span>
-          </div>
-        </div>
-        <span className="progress-rail" ref={progressRef} aria-hidden="true" />
+      <header className="ide-titlebar">
+        <span className="ide-brand" translate="no">
+          AttackGraph
+        </span>
+        <TabBar
+          tabs={tabs}
+          activeId={activeId}
+          onActivate={(taskId) => {
+            setActiveId(taskId);
+            setShowDocs(false);
+            window.history.pushState({}, "", taskHash(taskId));
+          }}
+          onClose={handleCloseTab}
+        />
+        <button
+          type="button"
+          className={`ide-docs-button${showDocs ? " is-active" : ""}`}
+          onClick={() => setShowDocs((value) => !value)}
+          title="文档"
+        >
+          ?
+        </button>
       </header>
 
-      <main className="app-main" id="main" tabIndex={-1}>
-        {linkError !== null && (
-          <div className="alert alert-error" role="alert">
-            {linkError}
-          </div>
-        )}
-        {selected !== null ? (
-          <TaskDetail
-            key={selected.id}
-            task={selected}
-            client={client}
-            {...(detailOptions.view === undefined ? {} : { initialView: detailOptions.view })}
-            {...(detailOptions.vulnerabilityId === undefined
-              ? {}
-              : { initialVulnerabilityId: detailOptions.vulnerabilityId })}
-          />
-        ) : section === "home" ? (
-          <LandingPage client={client} onSelectTask={selectTask} />
-        ) : section === "docs" ? (
-          <DocumentsPage />
+      <div className="ide-body">
+        <ActivityBar
+          active={activeView}
+          onSelect={(view) => {
+            setActiveView(view);
+            setShowDocs(false);
+          }}
+          health={health}
+        />
+
+        {activeView === "tasks" ? (
+          <SideBar
+            title={ACTIVITY_LABELS.tasks}
+            footer={
+              <div className="ide-sidebar-actions">
+                <button
+                  type="button"
+                  className="button button-small"
+                  onClick={() => setCreating(true)}
+                >
+                  ＋ 新建
+                </button>
+                <button
+                  type="button"
+                  className="button button-small"
+                  onClick={() => void loadTasks()}
+                >
+                  刷新
+                </button>
+              </div>
+            }
+          >
+            <TaskListPane
+              tasks={tasks}
+              activeTaskId={activeId}
+              loading={tasksLoading}
+              onOpen={activateTask}
+            />
+          </SideBar>
+        ) : activeView === "assets" ? (
+          <SideBar title={ACTIVITY_LABELS.assets}>
+            <AssetPane assets={assets} loading={assetsLoading} error={assetsError} />
+          </SideBar>
         ) : (
-          <HomePage
-            key={section}
-            client={client}
-            onSelectTask={selectTask}
-            initialView={section === "vulns" ? "vulnerabilities" : "tasks"}
-            showViewTabs={false}
-          />
+          <SideBar title={ACTIVITY_LABELS[activeView]}>
+            <div className="ide-pane ide-pane-embed">
+              <HomePage
+                client={client}
+                onSelectTask={activateTask}
+                initialView={activeView === "vulns" ? "vulnerabilities" : "tasks"}
+                showViewTabs={false}
+              />
+            </div>
+          </SideBar>
         )}
-      </main>
+
+        <main className="ide-main" id="main" tabIndex={-1}>
+          {linkError !== null && (
+            <div className="alert alert-error" role="alert">
+              {linkError}
+            </div>
+          )}
+          {showDocs ? (
+            <DocumentsPage />
+          ) : selected !== null ? (
+            <TaskDetail key={selected.id} task={selected} client={client} />
+          ) : creating ? (
+            <div className="ide-create">
+              <HomePage
+                client={client}
+                onSelectTask={activateTask}
+                initialView="tasks"
+                showViewTabs={false}
+              />
+            </div>
+          ) : (
+            <div className="placeholder-panel">
+              <h2>没有打开的任务</h2>
+              <p>从左侧任务列表选择一个任务，即可进入画布与对话区。</p>
+            </div>
+          )}
+        </main>
+      </div>
+
+      <StatusBar
+        taskName={selected?.name ?? null}
+        taskStatus={selected?.status ?? null}
+        streamState={null}
+        health={health}
+        tabCount={tabs.length}
+      />
     </div>
   );
+}
+
+function messageOf(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason);
 }

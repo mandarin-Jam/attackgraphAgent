@@ -52,6 +52,9 @@ export class ServerManager {
 
     const { layout } = await ensureWorkspace(options.workspaceRoot);
     const service = options.createService(layout);
+    // init() 负责从 runs/ 载入既有任务并做重启恢复；
+    // 漏掉它会让已存在的任务在重启后从列表里消失。
+    await service.init();
     const server = await options.startServer(service, {
       host: "127.0.0.1",
       port: 0,

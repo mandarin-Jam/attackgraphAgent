@@ -16,6 +16,7 @@
   "scripts": {
     "build": "tsc -b && pnpm --filter @attackgraph/ui build",
     "build:release": "pnpm build && pnpm --filter @attackgraph/release build",
+    "build:desktop": "tsc -b && npm run build --workspace @attackgraph/ui && npm run build --workspace @attackgraph/desktop",
     "package": "pnpm build:release",
     "test:package": "bash scripts/package-e2e.sh",
     "clean": "tsc -b --clean && rm -rf packages/*/dist",

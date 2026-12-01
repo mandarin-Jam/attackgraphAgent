@@ -77,6 +77,14 @@ declare module "electron" {
     openExternal(url: string): Promise<void>;
   };
 
+  /**
+   * 桌面端固定暗色：UI 的画布配色是为暗色调过的，
+   * 跟随系统浅色会让界面变成"纸面"样式，与 IDE 定位不符。
+   */
+  export const nativeTheme: {
+    themeSource: "system" | "light" | "dark";
+  };
+
   export const app: {
     whenReady(): Promise<void>;
     on(event: string, listener: (...args: unknown[]) => void): void;

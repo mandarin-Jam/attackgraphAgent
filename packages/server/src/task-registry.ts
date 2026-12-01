@@ -112,6 +112,8 @@ export class TaskRegistry {
     for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
       if (!entry.isDirectory()) continue;
       try {
+        // load() 会把记录写进索引，这样 list() 在重启后能拿到全部任务，
+        // 而不只是状态发生变化的那些。
         records.push(await this.load(entry.name));
       } catch (error) {
         if (error instanceof AttackgraphError && error.code === "NOT_FOUND") continue;

@@ -39,7 +39,7 @@ export interface ChatPanelProps {
   onRemoveReference: (ref: ChatReference) => void;
   /** 提交后清空待发送引用。 */
   onSent?: () => void;
-  width?: number;
+  /** 宽度由外层 grid 控制；折叠态由 `collapsed` 决定。 */
   collapsed?: boolean;
   onToggleCollapse?: () => void;
 }
@@ -60,7 +60,6 @@ export function ChatPanel({
   references,
   onRemoveReference,
   onSent,
-  width = 360,
   collapsed = false,
   onToggleCollapse,
 }: ChatPanelProps) {
@@ -145,7 +144,7 @@ export function ChatPanel({
   }
 
   return (
-    <aside className="chat-panel" style={{ width: `${width}px` }} aria-label="常驻对话区">
+    <aside className="chat-panel" aria-label="常驻对话区">
       <header className="chat-panel-header">
         <span>对话</span>
         <button

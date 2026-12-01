@@ -1,5 +1,13 @@
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, Menu, type MenuItemConstructorOptions, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  Menu,
+  type MenuItemConstructorOptions,
+  nativeTheme,
+  shell,
+} from "electron";
 import { ServerManager } from "./server-manager.js";
 import {
   createTaskWindowRegistry,
@@ -187,6 +195,8 @@ async function startBackend(): Promise<void> {
 }
 
 async function bootstrap(): Promise<void> {
+  // 画布配色为暗色调校，桌面端固定暗色而不是跟随系统。
+  nativeTheme.themeSource = "dark";
   // main.cjs 与打包后的 web/ 同级，都在 dist/ 下。
   state.uiDir = join(__dirname, "web");
   buildMenu();
