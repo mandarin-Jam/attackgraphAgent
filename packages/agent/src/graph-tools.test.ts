@@ -38,14 +38,14 @@ describe("graph_add", () => {
         { type: "action", status: "success", title: "扫描端口" },
         { type: "fact", status: "success", title: "发现 443" },
       ],
-      edges: [{ from: "N1", to: "N2", }],
+      edges: [{ from: "N1", to: "N2" }],
     });
 
     expect(result.ids).toEqual(["N1", "N2"]);
     expect(result.revision).toBe(3);
     const projection = store.projection();
     expect(projection.nodes.map((node) => node.title)).toEqual(["扫描端口", "发现 443"]);
-    expect(projection.edges[0]).toMatchObject({ from: "N1", to: "N2", });
+    expect(projection.edges[0]).toMatchObject({ from: "N1", to: "N2" });
   });
 
   it("honors explicit ids and skips ids already in use", async () => {

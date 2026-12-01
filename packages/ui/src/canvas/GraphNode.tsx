@@ -48,9 +48,7 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
           {TYPE_ICONS[node.type]}
         </span>
         <span className="graph-node-type">{NODE_TYPE_LABELS[node.type]}</span>
-        {!liveRunning && (
-          <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>
-        )}
+        {!liveRunning && <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>}
         {data.onReference !== undefined && (
           <button
             type="button"

@@ -226,7 +226,9 @@ const CommunicationInputSchema = z.strictObject({
     .min(1)
     .max(64)
     .optional()
-    .describe("目标 agent 的 id、名称或 chain；回复用户代理用 user-proxy；用户代理自身会忽略此字段"),
+    .describe(
+      "目标 agent 的 id、名称或 chain；回复用户代理用 user-proxy；用户代理自身会忽略此字段",
+    ),
   intent: z.enum(["inform", "delegate"]).default("inform"),
   message: z.string().trim().min(1).max(8000).describe("要传递的信息或委托内容"),
   refs: RefsSchema.max(8).optional().describe("可选：附加来源引用（chain 或 chain/node）"),
@@ -274,7 +276,9 @@ export function createCommunicationTool(
         8,
       );
       const id = options.idFactory?.() ?? randomUUID();
-      const targetRefs = [...new Set(resolved.chain.length === 0 ? refs : [resolved.chain, ...refs])];
+      const targetRefs = [
+        ...new Set(resolved.chain.length === 0 ? refs : [resolved.chain, ...refs]),
+      ];
       let senderNode: string | undefined;
       if (options.store !== undefined && targetRefs.length > 0) {
         const linked = await new GraphToolService(options.store).link({
@@ -360,11 +364,7 @@ export function createMessageDeliveryFilter(
     }
   };
 
-  const filter = (async ({
-    modelData,
-  }: {
-    modelData: ModelInputData;
-  }): Promise<ModelInputData> => {
+  const filter = (async ({ modelData }: { modelData: ModelInputData }): Promise<ModelInputData> => {
     await settle(true);
     const messages = await options.bus.pendingFor(
       { id: options.agentId, chain: options.chain },

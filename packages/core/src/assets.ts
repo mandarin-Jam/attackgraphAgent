@@ -129,10 +129,7 @@ export function extractAssetDrafts(node: GraphNode): AssetDraft[] {
 }
 
 /** Derive the whole asset set for one canvas. */
-export function deriveCanvasAssets(
-  projection: GraphProjection,
-  options: { at: string },
-): Asset[] {
+export function deriveCanvasAssets(projection: GraphProjection, options: { at: string }): Asset[] {
   const map = new Map<string, Asset>();
   // `timeline` is the projection order, so first/last seen stay meaningful.
   const order = new Map<string, number>();

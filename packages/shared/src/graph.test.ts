@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  EdgeAddSchema,
-  GraphProjectionSchema,
-  NodeAddSchema,
-  NodeUpdateSchema,
-} from "./graph.js";
+import { EdgeAddSchema, GraphProjectionSchema, NodeAddSchema, NodeUpdateSchema } from "./graph.js";
 
 describe("node.add", () => {
   it("defaults lines and refs", () => {
@@ -56,7 +51,6 @@ describe("node.update", () => {
     expect(NodeUpdateSchema.safeParse({ id: "N1", type: "fact" }).success).toBe(false);
   });
 });
-
 
 describe("edge.add", () => {
   it("defaults kind and style", () => {

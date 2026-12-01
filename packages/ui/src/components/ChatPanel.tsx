@@ -82,11 +82,22 @@ export function ChatPanel({
   }, [api, taskId]);
 
   useEffect(() => {
-    load();
-    const timer = window.setInterval(load, 5000);
+    const fetchMessages = (): void => {
+      if (api === undefined || typeof api.messages !== "function") return;
+      void api
+        .messages(taskId)
+        .then((payload) => {
+          setMessages(Array.isArray(payload?.messages) ? payload.messages : []);
+          setError(null);
+        })
+        .catch((reason: unknown) => setError(messageOf(reason)));
+    };
+    fetchMessages();
+    const timer = window.setInterval(fetchMessages, 5000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [api, taskId]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ref identity is stable
   useEffect(() => {
     const list = listRef.current;
     if (list !== null) list.scrollTop = list.scrollHeight;
@@ -155,7 +166,9 @@ export function ChatPanel({
             <article className={`chat-message chat-message-${message.kind}`} key={message.id}>
               <header>
                 <span className="chat-message-from">{message.from}</span>
-                <span className="chat-message-kind">{KIND_LABELS[message.kind] ?? message.kind}</span>
+                <span className="chat-message-kind">
+                  {KIND_LABELS[message.kind] ?? message.kind}
+                </span>
               </header>
               <p>{message.body}</p>
               {(message.refs ?? []).length > 0 && (
@@ -173,7 +186,7 @@ export function ChatPanel({
       </div>
 
       {references.length > 0 && (
-        <div className="chat-references" aria-label="待发送引用">
+        <div className="chat-references">
           {references.map((ref) => (
             <span className="ref-chip" key={`${ref.chain}/${ref.nodeId}`}>
               {ref.nodeId} {ref.title === "" ? "" : `· ${ref.title}`}

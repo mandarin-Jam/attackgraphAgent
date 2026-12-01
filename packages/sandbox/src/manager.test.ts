@@ -196,16 +196,14 @@ describe("assertMounts", () => {
   it.skipIf(process.platform !== "win32")(
     "accepts Windows drive sources and normalizes to forward slashes",
     () => {
-      expect(
-        assertMounts([{ source: "C:\\runs\\task\\workspace", target: "/workspace" }]),
-      ).toEqual(["C:/runs/task/workspace:/workspace:rw"]);
+      expect(assertMounts([{ source: "C:\\runs\\task\\workspace", target: "/workspace" }])).toEqual(
+        ["C:/runs/task/workspace:/workspace:rw"],
+      );
     },
   );
 
   it.skipIf(process.platform !== "win32")("rejects a colon inside a Windows source", () => {
-    expect(() =>
-      assertMounts([{ source: "C:\\runs:bad", target: "/workspace" }]),
-    ).toThrow();
+    expect(() => assertMounts([{ source: "C:\\runs:bad", target: "/workspace" }])).toThrow();
   });
 });
 

@@ -2,11 +2,7 @@ import type Dockerode from "dockerode";
 import { describe, expect, it } from "vitest";
 import type { DockerNetworkHandle, DockerPort } from "./docker.js";
 import { MANAGED_LABEL, TASK_LABEL } from "./manager.js";
-import {
-  cleanupManagedNetworks,
-  cleanupTaskNetworks,
-  createTaskNetwork,
-} from "./task-network.js";
+import { cleanupManagedNetworks, cleanupTaskNetworks, createTaskNetwork } from "./task-network.js";
 
 type NetworkOptions = Dockerode.NetworkCreateOptions;
 

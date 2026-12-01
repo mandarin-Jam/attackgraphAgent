@@ -93,12 +93,12 @@ flowchart TB
 
 ### 配置来源与优先级
 
-| 配置层       | 位置                                   | 说明                                                                 |
-| ------------ | -------------------------------------- | -------------------------------------------------------------------- |
-| 进程环境变量 | 启动 `attackgraph` 的环境              | 仅用于运行路径、端口等；模型 API 与密钥不读环境变量                  |
-| 全局配置     | `~/.config/attackgraph/config.yaml`    | `model.*` 保存模型连接，`sandbox.image` 是默认镜像；首次启动自动生成 |
+| 配置层       | 位置                                    | 说明                                                                 |
+| ------------ | --------------------------------------- | -------------------------------------------------------------------- |
+| 进程环境变量 | 启动 `attackgraph` 的环境               | 仅用于运行路径、端口等；模型 API 与密钥不读环境变量                  |
+| 全局配置     | `~/.config/attackgraph/config.yaml`     | `model.*` 保存模型连接，`sandbox.image` 是默认镜像；首次启动自动生成 |
 | CLI 参数     | 默认启动 / `task create` / `index scan` | 覆盖路径、端口等运行参数                                             |
-| 任务配置     | `attackgraph-task.yaml`                | 任务模型、说明与沙箱；交互式确认值 > 任务 YAML > 默认值              |
+| 任务配置     | `attackgraph-task.yaml`                 | 任务模型、说明与沙箱；交互式确认值 > 任务 YAML > 默认值              |
 
 配置目录默认是 `~/.config/attackgraph`（其次 `$XDG_CONFIG_HOME/attackgraph`），可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖。
 
@@ -136,26 +136,26 @@ sandbox:
 
 ### 环境变量
 
-| 变量                                            | 默认值 / 行为                                                                            |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `ATTACKGRAPH_CONFIG_DIR`                        | 配置目录，默认 `~/.config/attackgraph`；模型 API 与默认镜像只从其中的 `config.yaml` 读取 |
-| `ATTACKGRAPH_RUNS_DIR`                          | 任务快照根目录，默认 `./runs`                                                            |
-| `ATTACKGRAPH_DB_PATH`                           | 全局漏洞索引 SQLite 路径                                                                 |
-| `ATTACKGRAPH_DATA_DIR`                          | 全局数据目录，默认 XDG data 下的 `attackgraph/`；Windows 为 `%LOCALAPPDATA%\attackgraph` |
-| `ATTACKGRAPH_UI_DIR`                            | 覆盖前端静态资源目录                                                                     |
-| `ATTACKGRAPH_SERVER_URL`                        | `task create` 提交目标，默认 `http://127.0.0.1:8787`                                     |
-| `ATTACKGRAPH_API_URL`                           | 仅开发：Vite 代理目标，默认 `http://127.0.0.1:8787`                                      |
+| 变量                     | 默认值 / 行为                                                                            |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| `ATTACKGRAPH_CONFIG_DIR` | 配置目录，默认 `~/.config/attackgraph`；模型 API 与默认镜像只从其中的 `config.yaml` 读取 |
+| `ATTACKGRAPH_RUNS_DIR`   | 任务快照根目录，默认 `./runs`                                                            |
+| `ATTACKGRAPH_DB_PATH`    | 全局漏洞索引 SQLite 路径                                                                 |
+| `ATTACKGRAPH_DATA_DIR`   | 全局数据目录，默认 XDG data 下的 `attackgraph/`；Windows 为 `%LOCALAPPDATA%\attackgraph` |
+| `ATTACKGRAPH_UI_DIR`     | 覆盖前端静态资源目录                                                                     |
+| `ATTACKGRAPH_SERVER_URL` | `task create` 提交目标，默认 `http://127.0.0.1:8787`                                     |
+| `ATTACKGRAPH_API_URL`    | 仅开发：Vite 代理目标，默认 `http://127.0.0.1:8787`                                      |
 
 ### CLI 参数
 
-| 命令                      | 参数                                                                                                   |
-| ------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `attackgraph`                    | `--port`（默认 `8787`）、`--runs-dir`、`--db`、`--ui-dir`、`--no-open`                                 |
-| `attackgraph task create`        | `--config`（默认 `./attackgraph-task.yaml`）、`--server`、`--yes`                                      |
-| `attackgraph index scan`         | `--runs-dir`、`--db`                                                                                   |
-| `attackgraph config reset-api-key` | 清除 `config.yaml` 的 `model.api_key`，保留 provider/base_url 与沙箱配置                               |
-| `attackgraph tools sync`           | `--image`、`--file`、`--force`；从镜像导出 `/opt/attackgraph/tools.json` 到全局配置                    |
-| `attackgraph uninstall`            | `--yes`；删除配置、数据库与任务快照等数据，保留 Docker 镜像                                            |
+| 命令                               | 参数                                                                                |
+| ---------------------------------- | ----------------------------------------------------------------------------------- |
+| `attackgraph`                      | `--port`（默认 `8787`）、`--runs-dir`、`--db`、`--ui-dir`、`--no-open`              |
+| `attackgraph task create`          | `--config`（默认 `./attackgraph-task.yaml`）、`--server`、`--yes`                   |
+| `attackgraph index scan`           | `--runs-dir`、`--db`                                                                |
+| `attackgraph config reset-api-key` | 清除 `config.yaml` 的 `model.api_key`，保留 provider/base_url 与沙箱配置            |
+| `attackgraph tools sync`           | `--image`、`--file`、`--force`；从镜像导出 `/opt/attackgraph/tools.json` 到全局配置 |
+| `attackgraph uninstall`            | `--yes`；删除配置、数据库与任务快照等数据，保留 Docker 镜像                         |
 
 后端只监听 loopback（默认 `127.0.0.1`，拒绝 `0.0.0.0` 等对外地址）；工作台与 API 同源，SSE 用于任务状态、图 revision 与产物推送。
 

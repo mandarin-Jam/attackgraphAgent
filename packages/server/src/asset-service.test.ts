@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { AssetService } from "./asset-service.js";
-import type { GraphProjection } from "@attackgraph/shared";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TASK_RUN_FILES } from "@attackgraph/reports";
+import type { GraphProjection } from "@attackgraph/shared";
+import { describe, expect, it } from "vitest";
+import { AssetService } from "./asset-service.js";
 
 const AT = new Date("2026-12-01T00:00:00.000Z");
 
@@ -43,9 +43,9 @@ describe("AssetService", () => {
       expect(payload.revision).toBe(3);
       expect(payload.assets.some((asset) => asset.kind === "domain")).toBe(true);
 
-      const onDisk = JSON.parse(
-        await readFile(join(dir, TASK_RUN_FILES.assetsJson), "utf8"),
-      ) as { assets: unknown[] };
+      const onDisk = JSON.parse(await readFile(join(dir, TASK_RUN_FILES.assetsJson), "utf8")) as {
+        assets: unknown[];
+      };
       expect(onDisk.assets.length).toBe(payload.assets.length);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -73,9 +73,7 @@ describe("AssetService", () => {
     const dir = await mkdtemp(join(tmpdir(), "attackgraph-assets-"));
     try {
       const service = new AssetService({ now: () => AT });
-      const snapshot = await service.read(dir, "t1", [
-        projection("t1.root.plan", ["example.com"]),
-      ]);
+      const snapshot = await service.read(dir, "t1", [projection("t1.root.plan", ["example.com"])]);
       expect(snapshot.assets).toHaveLength(1);
     } finally {
       await rm(dir, { recursive: true, force: true });

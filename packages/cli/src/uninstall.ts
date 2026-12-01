@@ -84,10 +84,7 @@ export async function buildCleanupPlan(
     options.dataDir ?? defaultDataDir(),
     ...state.dataDirs,
   ]);
-  const files = unique([
-    options.dbPath ?? defaultVulnDbPath(),
-    ...state.dbPaths,
-  ]);
+  const files = unique([options.dbPath ?? defaultVulnDbPath(), ...state.dbPaths]);
 
   const skipped: CleanupPlan["skipped"] = [];
   const safeDirectories: string[] = [];

@@ -105,9 +105,9 @@ describe("bootstrap", () => {
 
     const result = await run();
 
-    await expect(
-      readFile(join(result.skillsDir, "web-recon", "SKILL.md"), "utf8"),
-    ).resolves.toBe("# edited\n");
+    await expect(readFile(join(result.skillsDir, "web-recon", "SKILL.md"), "utf8")).resolves.toBe(
+      "# edited\n",
+    );
   });
 
   it("configures the model and image in config.yaml interactively", async () => {
@@ -168,9 +168,7 @@ describe("bootstrap", () => {
 
   it("treats a model block without api_key as unconfigured", async () => {
     await writeConfig(
-      ["model:", "  provider: deepseek", "  base_url: https://api.deepseek.com/v1", ""].join(
-        "\n",
-      ),
+      ["model:", "  provider: deepseek", "  base_url: https://api.deepseek.com/v1", ""].join("\n"),
     );
 
     const result = await run();

@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatPanel, type ChatClient, type ChatReference } from "./ChatPanel.js";
+import { type ChatClient, ChatPanel, type ChatReference } from "./ChatPanel.js";
 
 afterEach(() => {
   cleanup();
@@ -87,7 +87,12 @@ describe("ChatPanel", () => {
   it("omits refs when nothing is referenced", async () => {
     const postMessage = vi.fn(async () => ({}));
     render(
-      <ChatPanel taskId="t1" api={client({ postMessage })} references={[]} onRemoveReference={vi.fn()} />,
+      <ChatPanel
+        taskId="t1"
+        api={client({ postMessage })}
+        references={[]}
+        onRemoveReference={vi.fn()}
+      />,
     );
 
     fireEvent.change(screen.getByPlaceholderText(/说明你想让 root 做什么/), {

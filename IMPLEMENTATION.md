@@ -351,7 +351,7 @@ attackgraph index scan [--runs-dir ./runs] [--db <path>]
 | **M0 基础设施**             | INF-1..4                            | workspace 可构建、类型检查、测试可跑                                  |
 | **M1 Core**                 | CORE-1..7                           | 事件回放、投影、规则、summary 单测/黄金测试通过                       |
 | **M2 Layout**               | LAY-1..6                            | 200 节点布局可缓存；SVG 逐字节稳定；交叉明显减少                      |
-| **M3 Service + Task + CLI** | SVC-1..4, RPT-1, CLI-1..4           | CLI 启动/task create；任务状态机；SSE；重启语义                      |
+| **M3 Service + Task + CLI** | SVC-1..4, RPT-1, CLI-1..4           | CLI 启动/task create；任务状态机；SSE；重启语义                       |
 | **M4 单 Agent**             | AGT-1..5, SBX-1..2                  | 假模型下完成一次任务并实时写图；沙箱 shell                            |
 | **M5 多 Agent**             | AGT-6                               | root + 2 subagents、独立画布、refs 交接                               |
 | **M6 报告**                 | RPT-2..7, AGT-7..8                  | 全字段漏洞报告 + 总结 + CSV/JSON/SARIF + coverage；Agent 报告工具可用 |

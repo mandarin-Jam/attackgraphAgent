@@ -148,19 +148,17 @@ describe("node projection", () => {
   });
 });
 
-
-
 describe("edge projection", () => {
   it("adds edges and ignores duplicate endpoint pairs", () => {
     const projection = project([
       { op: "node.add", data: { id: "A", type: "action", status: "success", title: "a" } },
       { op: "node.add", data: { id: "B", type: "fact", status: "success", title: "b" } },
-      { op: "edge.add", data: { from: "A", to: "B", } },
-      { op: "edge.add", data: { from: "A", to: "B", } },
+      { op: "edge.add", data: { from: "A", to: "B" } },
+      { op: "edge.add", data: { from: "A", to: "B" } },
     ]);
 
     expect(projection.edges).toHaveLength(1);
-    expect(projection.edges[0]).toMatchObject({ from: "A", to: "B", });
+    expect(projection.edges[0]).toMatchObject({ from: "A", to: "B" });
   });
 
   it("rejects edges whose endpoints do not exist", () => {

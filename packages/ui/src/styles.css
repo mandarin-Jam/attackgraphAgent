@@ -2762,9 +2762,15 @@ button:disabled {
   word-break: break-word;
 }
 
-.chat-message-result { border-left: 2px solid var(--ok); }
-.chat-message-request { border-left: 2px solid var(--accent); }
-.chat-message-reply { border-left: 2px solid var(--warn); }
+.chat-message-result {
+  border-left: 2px solid var(--ok);
+}
+.chat-message-request {
+  border-left: 2px solid var(--accent);
+}
+.chat-message-reply {
+  border-left: 2px solid var(--warn);
+}
 
 .chat-message-refs,
 .chat-references {

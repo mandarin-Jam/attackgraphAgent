@@ -19,7 +19,12 @@ afterEach(async () => {
 describe("Mailbox", () => {
   it("assigns monotonic seq numbers", async () => {
     const first = await mailbox.append({ from: "sub-1", to: "root", kind: "result", body: "完成" });
-    const second = await mailbox.append({ from: "sub-2", to: "root", kind: "result", body: "完成" });
+    const second = await mailbox.append({
+      from: "sub-2",
+      to: "root",
+      kind: "result",
+      body: "完成",
+    });
     expect(first.seq).toBe(1);
     expect(second.seq).toBe(2);
   });

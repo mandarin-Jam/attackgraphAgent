@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
 import type { GraphNode, GraphProjection } from "@attackgraph/shared";
+import { describe, expect, it } from "vitest";
 import {
   canonicalizeAssetName,
   deriveCanvasAssets,

@@ -210,10 +210,12 @@ describe("fake-model integration (AGT-8)", () => {
     const result = await loop.start();
 
     expect(result.status).toBe("completed");
-    expect(stores.get("root.recon")?.projection().nodes.map((node) => node.type)).toEqual([
-      "fact",
-      "communication",
-    ]);
+    expect(
+      stores
+        .get("root.recon")
+        ?.projection()
+        .nodes.map((node) => node.type),
+    ).toEqual(["fact", "communication"]);
     expect(stores.get("root.recon")?.projection().nodes[1]).toMatchObject({
       refs: ["root"],
       status: "success",

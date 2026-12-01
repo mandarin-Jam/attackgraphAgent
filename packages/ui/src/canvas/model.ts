@@ -88,7 +88,7 @@ export function matchesFilters(node: GraphNode, filters: CanvasFilters): boolean
   return filters.type === "all" || node.type === filters.type;
 }
 
-export interface FlowGraphOptions {}
+export type FlowGraphOptions = Record<string, never>;
 
 export function buildFlowGraph(
   projection: GraphProjection,
@@ -97,9 +97,7 @@ export function buildFlowGraph(
   _options: FlowGraphOptions = {},
 ): FlowGraph {
   const boxes = new Map(layout.nodes.map((box) => [box.id, box]));
-  const candidates = projection.nodes.filter(
-    (node) => !node.archived && boxes.has(node.id),
-  );
+  const candidates = projection.nodes.filter((node) => !node.archived && boxes.has(node.id));
   const candidateIds = new Set(candidates.map((node) => node.id));
   const active = filtersActive(filters);
   const matchedIds = new Set(

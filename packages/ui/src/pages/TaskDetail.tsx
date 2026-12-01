@@ -11,8 +11,8 @@ import {
 } from "react";
 import { type EventSourceFactory, TaskStatusStream, type TaskStreamState } from "../api/sse.js";
 import type { CanvasApi } from "../canvas/CanvasPane.js";
-import { ChatPanel, type ChatClient, type ChatReference } from "../components/ChatPanel.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
+import { type ChatClient, ChatPanel, type ChatReference } from "../components/ChatPanel.js";
 import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 

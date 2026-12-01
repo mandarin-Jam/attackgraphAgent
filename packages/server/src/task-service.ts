@@ -1,5 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Mailbox } from "@attackgraph/agent";
 import { type ChainSummary, summarizeChains } from "@attackgraph/core";
 import {
   applyPositionOverrides,
@@ -13,7 +14,6 @@ import {
   renderSvg,
 } from "@attackgraph/layout";
 import { listTaskArtifacts, writeJsonAtomic } from "@attackgraph/reports";
-import { Mailbox } from "@attackgraph/agent";
 import {
   AttackgraphError,
   formatZodError,
@@ -25,8 +25,8 @@ import {
   TaskSpecSchema,
   type TaskState,
 } from "@attackgraph/shared";
-import { TaskEventStore } from "./event-store.js";
 import { AssetService } from "./asset-service.js";
+import { TaskEventStore } from "./event-store.js";
 import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
 import { SseHub } from "./sse.js";
 import {
@@ -45,7 +45,6 @@ import type {
 } from "./vuln-index.js";
 
 const TASK_SPEC_FILE = "task-spec.json";
-
 
 /** Notes have no user-visible title; derive one for layout/search/SVG only. */
 

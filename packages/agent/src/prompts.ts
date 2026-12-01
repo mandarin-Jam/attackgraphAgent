@@ -157,8 +157,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
   const targets = input.targets.map((target) => `- ${target}`).join("\n");
   const language = input.language ?? "跟随用户当前使用的语言";
   const multi = input.parentChain === undefined ? `\n${MULTI_AGENT_RULES}` : "";
-  const skills =
-    input.parentChain === undefined ? skillCatalogSection(input.skillCatalog) : "";
+  const skills = input.parentChain === undefined ? skillCatalogSection(input.skillCatalog) : "";
   const subagent =
     input.parentChain === undefined
       ? ""

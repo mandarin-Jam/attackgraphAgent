@@ -8,7 +8,10 @@
     "node": ">=22.13.0"
   },
   "pnpm": {
-    "neverBuiltDependencies": ["ssh2", "cpu-features"]
+    "neverBuiltDependencies": [
+      "ssh2",
+      "cpu-features"
+    ]
   },
   "scripts": {
     "build": "tsc -b && pnpm --filter @attackgraph/ui build",

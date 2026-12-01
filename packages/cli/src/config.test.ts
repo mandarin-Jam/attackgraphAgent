@@ -226,9 +226,7 @@ describe("loadTaskConfigFile", () => {
 
 describe("finalizeTaskConfig", () => {
   it("rejects an empty name and target list with readable paths", () => {
-    expect(() => finalizeTaskConfig({ name: "", targets: [], model: "" })).toThrow(
-      /任务配置无效/,
-    );
+    expect(() => finalizeTaskConfig({ name: "", targets: [], model: "" })).toThrow(/任务配置无效/);
   });
 
   it("validates a complete config", () => {
@@ -243,9 +241,7 @@ describe("finalizeTaskConfig", () => {
 
 describe("resolveConfigPath", () => {
   it("defaults to the working-directory task file", () => {
-    expect(resolveConfigPath("/tmp/work")).toBe(
-      resolve("/tmp/work", "attackgraph-task.yaml"),
-    );
+    expect(resolveConfigPath("/tmp/work")).toBe(resolve("/tmp/work", "attackgraph-task.yaml"));
   });
 
   it("resolves explicit relative paths", () => {

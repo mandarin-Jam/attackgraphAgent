@@ -1,0 +1,23 @@
+appId: com.attackgraph.desktop
+productName: AttackGraph
+directories:
+  output: release
+  buildResources: build
+files:
+  - main.cjs
+  - web/**/*
+  - package.json
+# node:sqlite and dockerode ship native/binary assets that cannot live in asar.
+asarUnpack:
+  - "**/*.node"
+linux:
+  target: [AppImage]
+  category: Development
+mac:
+  target: [dmg]
+  category: public.app-category.developer-tools
+win:
+  target: [nsis]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

@@ -1,28 +1,15 @@
 import { join, resolve } from "node:path";
-import {
-  defaultDataDir,
-  defaultVulnDbPath,
-  readTaskRecord,
-  VulnIndex,
-} from "@attackgraph/server";
+import { defaultDataDir, defaultVulnDbPath, readTaskRecord, VulnIndex } from "@attackgraph/server";
 import { bootstrap } from "./bootstrap.js";
 import { DEFAULT_SERVER_URL } from "./client.js";
-import {
-  DEFAULT_GLOBAL_CONFIG_FILENAME,
-  defaultConfigDir,
-  resetGlobalApiKey,
-} from "./config.js";
-import {
-  emptyInstallState,
-  readInstallState,
-  recordInstallPaths,
-} from "./install-state.js";
-import { syncToolCatalog } from "./tool-catalog-sync.js";
-import { buildCleanupPlan, executeCleanup } from "./uninstall.js";
+import { DEFAULT_GLOBAL_CONFIG_FILENAME, defaultConfigDir, resetGlobalApiKey } from "./config.js";
+import { emptyInstallState, readInstallState, recordInstallPaths } from "./install-state.js";
 import { type Prompter, ReadlinePrompter } from "./prompt.js";
 import { defaultServeIo, resolveRunsDir, runServe, type ServeIo } from "./serve.js";
 import { runTaskCreate, type TaskCreateIo } from "./task-create.js";
 import { runTestCommand } from "./test-command.js";
+import { syncToolCatalog } from "./tool-catalog-sync.js";
+import { buildCleanupPlan, executeCleanup } from "./uninstall.js";
 
 export const HELP = `AttackGraph CLI
 
@@ -273,9 +260,7 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
           ? {}
           : { readImageCatalog: deps.readImageToolCatalog }),
       });
-      out(
-        `已写入工具目录: ${result.toolsFile}（${result.tools} 个工具，镜像 ${result.image}）`,
-      );
+      out(`已写入工具目录: ${result.toolsFile}（${result.tools} 个工具，镜像 ${result.image}）`);
       return 0;
     }
 
@@ -300,9 +285,7 @@ export async function runCli(argv: string[], deps: CliDependencies = {}): Promis
       try {
         state = await readInstallState();
       } catch (error) {
-        err(
-          `警告: ${error instanceof Error ? error.message : String(error)}；将只清理默认路径。`,
-        );
+        err(`警告: ${error instanceof Error ? error.message : String(error)}；将只清理默认路径。`);
       }
       const plan = await buildCleanupPlan(state, {
         cwd,

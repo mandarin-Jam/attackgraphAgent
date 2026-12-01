@@ -105,16 +105,16 @@ npm run lab:web-ctf        # http://127.0.0.1:8080
 
 节点类型定义在 [`packages/shared/src/ontology.ts`](packages/shared/src/ontology.ts)，Agent 可写 7 类，`note` 仅由操作者创建：
 
-| type | 含义 | 创建方式 |
-| --- | --- | --- |
-| `intent` | 意图：根据已有事实和其他 agent 信息，下一步想尝试什么 | `graph_add` |
-| `suspicion` | 疑点：怀疑可能存在漏洞的接口、功能或配置 | `graph_add` |
-| `action` | 行动：由 intent/suspicion 驱动的执行指令或尝试 | `graph_add` |
-| `verification` | 验证：动作执行后对疑点/意图的验证结果 | `graph_add` / `graph_update` |
-| `fact` | 事实：已经获得或已经证实的信息 | `graph_add`，通常由 verification 成功产生 |
-| `milestone` | 里程碑：阶段性成果或任务总结 | 人工规则 / `graph_summary` |
-| `communication` | 通信：跨 chain / agent 的引用与回执 | `graph_link` / `communicate` |
-| `note` | 注释：操作者批注，绑定到已有节点 | 仅操作者，Agent 不得创建 |
+| type            | 含义                                                  | 创建方式                                  |
+| --------------- | ----------------------------------------------------- | ----------------------------------------- |
+| `intent`        | 意图：根据已有事实和其他 agent 信息，下一步想尝试什么 | `graph_add`                               |
+| `suspicion`     | 疑点：怀疑可能存在漏洞的接口、功能或配置              | `graph_add`                               |
+| `action`        | 行动：由 intent/suspicion 驱动的执行指令或尝试        | `graph_add`                               |
+| `verification`  | 验证：动作执行后对疑点/意图的验证结果                 | `graph_add` / `graph_update`              |
+| `fact`          | 事实：已经获得或已经证实的信息                        | `graph_add`，通常由 verification 成功产生 |
+| `milestone`     | 里程碑：阶段性成果或任务总结                          | 人工规则 / `graph_summary`                |
+| `communication` | 通信：跨 chain / agent 的引用与回执                   | `graph_link` / `communicate`              |
+| `note`          | 注释：操作者批注，绑定到已有节点                      | 仅操作者，Agent 不得创建                  |
 
 节点类型创建后不可修改。状态表示语义进度：
 
@@ -145,9 +145,7 @@ attackgraph tools sync
 ```json
 {
   "version": 1,
-  "tools": [
-    { "name": "nmap", "description": "端口与服务扫描；-sV 识别版本，-oX 输出 XML。" }
-  ]
+  "tools": [{ "name": "nmap", "description": "端口与服务扫描；-sV 识别版本，-oX 输出 XML。" }]
 }
 ```
 

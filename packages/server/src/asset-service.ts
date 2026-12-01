@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deriveTaskAssets, groupAssetsByKind } from "@attackgraph/core";
-import { writeJsonAtomic, TASK_RUN_FILES } from "@attackgraph/reports";
+import { TASK_RUN_FILES, writeJsonAtomic } from "@attackgraph/reports";
 import type { Asset, AssetKind, GraphProjection, TaskAssets } from "@attackgraph/shared";
 
 /**
@@ -29,12 +29,13 @@ export class AssetService {
   }
 
   /** Recompute and persist `assets.json` for one task. */
-  async refresh(runDir: string, taskId: string, projections: readonly GraphProjection[]): Promise<TaskAssets> {
+  async refresh(
+    runDir: string,
+    taskId: string,
+    projections: readonly GraphProjection[],
+  ): Promise<TaskAssets> {
     const assets = deriveTaskAssets(projections, { at: this.now().toISOString() });
-    const revision = projections.reduce(
-      (max, projection) => Math.max(max, projection.revision),
-      0,
-    );
+    const revision = projections.reduce((max, projection) => Math.max(max, projection.revision), 0);
     const payload: TaskAssets = { taskId, revision, assets };
     await writeJsonAtomic(join(runDir, TASK_RUN_FILES.assetsJson), payload);
     return payload;

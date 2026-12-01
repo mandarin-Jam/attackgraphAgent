@@ -43,7 +43,7 @@ describe("runCli", () => {
   });
 
   it("documents attackgraph test and rejects its parameters", async () => {
-    expect((await runCli(["--help"], { ...io, cwd: dir }))).toBe(0);
+    expect(await runCli(["--help"], { ...io, cwd: dir })).toBe(0);
     expect(out.join("\n")).toContain("attackgraph test");
 
     out.length = 0;
@@ -116,17 +116,15 @@ describe("runCli", () => {
   });
 
   it("syncs tools.json from the configured image", async () => {
-    const code = await runCli(
-      ["tools", "sync", "--image", "example/toolset:1"],
-      {
-        ...io,
-        cwd: dir,
-        readImageToolCatalog: async () => JSON.stringify({
+    const code = await runCli(["tools", "sync", "--image", "example/toolset:1"], {
+      ...io,
+      cwd: dir,
+      readImageToolCatalog: async () =>
+        JSON.stringify({
           version: 1,
           tools: [{ name: "nmap", description: "端口扫描" }],
         }),
-      },
-    );
+    });
 
     expect(code).toBe(0);
     expect(out.join("\n")).toContain("已写入工具目录");

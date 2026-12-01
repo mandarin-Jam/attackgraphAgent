@@ -31,11 +31,7 @@ export const FULL_RELAYOUT_RATIO = 0.4;
 export const FULL_RELAYOUT_MIN_CHANGES = 5;
 
 function visibleNodeIds(projection: GraphProjection): Set<string> {
-  return new Set(
-    projection.nodes
-      .filter((node) => !node.archived)
-      .map((node) => node.id),
-  );
+  return new Set(projection.nodes.filter((node) => !node.archived).map((node) => node.id));
 }
 
 function edgeKeys(projection: GraphProjection, visible: ReadonlySet<string>): Set<string> {

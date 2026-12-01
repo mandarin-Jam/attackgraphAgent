@@ -2,7 +2,7 @@ import { AttackgraphError, ChainNameSchema } from "@attackgraph/shared";
 import { type FunctionTool, type ToolInputParameters, tool } from "@openai/agents";
 import { z } from "zod";
 import { GraphToolService, type GraphToolStore, type LinkResult } from "./graph-tools.js";
-import { EMPTY_SKILL_CATALOG, type AgentSkill, type SkillCatalog } from "./skills.js";
+import { type AgentSkill, EMPTY_SKILL_CATALOG, type SkillCatalog } from "./skills.js";
 
 export const CREATE_AGENT_TOOL = "create_agent";
 const MAX_CHAIN_LENGTH = 64;

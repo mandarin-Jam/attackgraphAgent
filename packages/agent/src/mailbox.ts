@@ -3,9 +3,9 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   type MailboxAppend,
+  MailboxAppendSchema,
   type MailboxCursor,
   type MailboxMessage,
-  MailboxAppendSchema,
   MailboxMessageSchema,
 } from "@attackgraph/shared";
 

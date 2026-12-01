@@ -46,7 +46,7 @@ describe("golden: full task lifecycle", () => {
       },
       {
         op: "edge.add",
-        data: { from: "N1", to: "N2", kind: "ready", },
+        data: { from: "N1", to: "N2", kind: "ready" },
       },
     ]);
 

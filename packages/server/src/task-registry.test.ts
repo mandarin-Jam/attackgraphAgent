@@ -99,9 +99,7 @@ describe("TaskRegistry.create", () => {
 
   it("rejects invalid task input", async () => {
     const tasks = registry();
-    await expect(
-      tasks.create({ name: "", targets: [], model: "m" }),
-    ).rejects.toBeInstanceOf(Error);
+    await expect(tasks.create({ name: "", targets: [], model: "m" })).rejects.toBeInstanceOf(Error);
   });
 });
 

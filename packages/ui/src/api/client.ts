@@ -231,7 +231,6 @@ export class AttackgraphApiClient {
     );
   }
 
-
   /** Derived asset view for the task asset page. */
   assets(taskId: string): Promise<unknown> {
     return this.request(`/api/tasks/${encodeURIComponent(taskId)}/assets`);

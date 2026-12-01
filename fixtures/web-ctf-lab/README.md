@@ -6,13 +6,13 @@
 
 ## 靶场入口
 
-| 路径 | 说明 |
-| --- | --- |
-| `GET /robots.txt` | 暴露 `/admin` 和 `/download` |
-| `POST /login` | 模拟 SQL 注入绕过，成功后写入 `lab_session` Cookie 并跳转后台 |
-| `GET /admin` | 需要会话；展示后台和诊断入口 |
-| `POST /admin/ping` | 模拟命令注入；`host=127.0.0.1; cat flag.txt` 返回 flag |
-| `GET /download?name=../flag.txt` | 模拟路径穿越，返回 flag |
+| 路径                             | 说明                                                          |
+| -------------------------------- | ------------------------------------------------------------- |
+| `GET /robots.txt`                | 暴露 `/admin` 和 `/download`                                  |
+| `POST /login`                    | 模拟 SQL 注入绕过，成功后写入 `lab_session` Cookie 并跳转后台 |
+| `GET /admin`                     | 需要会话；展示后台和诊断入口                                  |
+| `POST /admin/ping`               | 模拟命令注入；`host=127.0.0.1; cat flag.txt` 返回 flag        |
+| `GET /download?name=../flag.txt` | 模拟路径穿越，返回 flag                                       |
 
 默认 flag：`POCTF{l4b_acceptance}`，可通过 `CTF_FLAG` 覆盖。
 

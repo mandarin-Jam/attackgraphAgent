@@ -11,7 +11,7 @@ import {
   createCommunicationTool,
   createMessageDeliveryFilter,
 } from "./communication.js";
-import { type GraphAppendOutcome, type GraphToolStore, GraphToolService } from "./graph-tools.js";
+import { type GraphAppendOutcome, GraphToolService, type GraphToolStore } from "./graph-tools.js";
 
 class MemoryStore implements GraphToolStore {
   readonly chain: string;

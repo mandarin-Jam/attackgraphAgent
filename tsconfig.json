@@ -10,6 +10,7 @@
     { "path": "./packages/server" },
     { "path": "./packages/ui" },
     { "path": "./packages/cli" },
+    { "path": "./packages/desktop" },
     { "path": "./packages/release" }
   ]
 }

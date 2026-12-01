@@ -363,7 +363,7 @@ export function CanvasPane({
           </button>
         )}
         <div className="canvas-toolbar-actions">
-<button
+          <button
             type="button"
             className="button button-small canvas-fullscreen-toggle"
             aria-keyshortcuts="Alt+F"

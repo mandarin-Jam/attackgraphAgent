@@ -47,7 +47,7 @@ describe("renderSvg", () => {
   it("emits a deterministic SVG document", async () => {
     const graph = projection(
       [node("N1"), node("N2", { status: "fail" })],
-      [edge("N1", "N2", { kind: "fail", })],
+      [edge("N1", "N2", { kind: "fail" })],
     );
 
     const first = await render(graph);

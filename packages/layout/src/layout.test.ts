@@ -62,7 +62,6 @@ describe("buildElkGraph", () => {
     expect(graph.layoutOptions).toEqual(DEFAULT_LAYOUT_OPTIONS);
     expect(ELK_VERSION).toBe("0.12.1");
   });
-
 });
 
 describe("layoutGraph", () => {

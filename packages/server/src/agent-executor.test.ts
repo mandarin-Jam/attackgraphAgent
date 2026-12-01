@@ -328,9 +328,7 @@ describe("SVC-3 Agent runtime wiring", () => {
       toolsFile,
       JSON.stringify({
         version: 1,
-        tools: [
-          { name: "image_echo", description: "Echo input from the image-declared toolset." },
-        ],
+        tools: [{ name: "image_echo", description: "Echo input from the image-declared toolset." }],
       }),
     );
     const executor = new AgentTaskExecutor({

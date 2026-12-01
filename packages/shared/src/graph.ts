@@ -5,11 +5,7 @@ import {
   MAX_TITLE_LENGTH,
   SIGNIFICANCE_KIND_PATTERN,
 } from "./constants.js";
-import {
-  EdgeStyleSchema,
-  NodeStatusSchema,
-  NodeTypeSchema,
-} from "./ontology.js";
+import { EdgeStyleSchema, NodeStatusSchema, NodeTypeSchema } from "./ontology.js";
 import { ChainNameSchema, NodeIdSchema, RefsSchema } from "./refs.js";
 
 export const LinesSchema = z.array(z.string().max(MAX_LINE_LENGTH)).max(MAX_LINES);
@@ -73,10 +69,7 @@ function nodeAddShape<T extends z.ZodTypeAny>(type: T) {
   };
 }
 
-function refineNodeAdd(
-  value: { refs: string[]; type: string },
-  ctx: z.RefinementCtx,
-): void {
+function refineNodeAdd(value: { refs: string[]; type: string }, ctx: z.RefinementCtx): void {
   if (value.refs.length > 0 && value.type !== "communication") {
     ctx.addIssue({
       code: "custom",
@@ -87,7 +80,9 @@ function refineNodeAdd(
 }
 
 /** `node.add` payload accepted from the Agent. */
-export const NodeAddSchema = z.strictObject(nodeAddShape(NodeTypeSchema)).superRefine(refineNodeAdd);
+export const NodeAddSchema = z
+  .strictObject(nodeAddShape(NodeTypeSchema))
+  .superRefine(refineNodeAdd);
 
 /** Stored `node.add` payload; replay reads the same shape. */
 export const StoredNodeAddSchema = NodeAddSchema;

@@ -254,12 +254,7 @@ export class GraphToolService {
     agent: string,
   ): NewEventInput[] {
     return projection.nodes
-      .filter(
-        (node) =>
-          node.archived !== true &&
-          node.status === "running" &&
-          !keep.has(node.id),
-      )
+      .filter((node) => node.archived !== true && node.status === "running" && !keep.has(node.id))
       .map((node) => ({
         op: "node.update" as const,
         data: { id: node.id, status: "suspended" as const },
@@ -321,11 +316,7 @@ export class GraphToolService {
     const events: NewEventInput[] =
       input.status === "running"
         ? [
-            ...this.suspendOtherRunning(
-              this.store.projection(),
-              new Set([input.id]),
-              agent,
-            ),
+            ...this.suspendOtherRunning(this.store.projection(), new Set([input.id]), agent),
             { op: "node.update", data, agent },
           ]
         : [{ op: "node.update", data, agent }];
@@ -366,9 +357,7 @@ export class GraphToolService {
     const status = input.status ?? "success";
     const agent = input.agent ?? this.store.agent;
     const events: NewEventInput[] = [
-      ...(status === "running"
-        ? this.suspendOtherRunning(projection, new Set([id]), agent)
-        : []),
+      ...(status === "running" ? this.suspendOtherRunning(projection, new Set([id]), agent) : []),
       {
         op: "node.add",
         data: {

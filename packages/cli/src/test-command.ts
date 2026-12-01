@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,7 +28,9 @@ function findLabScript(): string {
   }
   // Source tree / compiled CLI package; import.meta.url is absent in the CJS bundle.
   try {
-    candidates.push(fileURLToPath(new URL("../../../fixtures/web-ctf-lab/server.mjs", import.meta.url)));
+    candidates.push(
+      fileURLToPath(new URL("../../../fixtures/web-ctf-lab/server.mjs", import.meta.url)),
+    );
   } catch {
     // Ignore; the release launcher supplies an absolute path.
   }
@@ -104,7 +106,9 @@ async function chooseModel(serverUrl: string, provider: string): Promise<string>
   const candidates = preferred[provider] ?? [];
 
   try {
-    const response = await fetch(`${serverUrl}/api/models`, { signal: AbortSignal.timeout(10_000) });
+    const response = await fetch(`${serverUrl}/api/models`, {
+      signal: AbortSignal.timeout(10_000),
+    });
     if (response.ok) {
       const catalog = (await response.json()) as {
         models?: Array<{ value?: unknown; provider?: unknown }>;
@@ -123,9 +127,7 @@ async function chooseModel(serverUrl: string, provider: string): Promise<string>
 
   const fallback = candidates[0];
   if (fallback !== undefined) return fallback;
-  throw new Error(
-    `无法为 provider ${provider} 自动选择模型；请在全局配置中提供可用模型后重试`,
-  );
+  throw new Error(`无法为 provider ${provider} 自动选择模型；请在全局配置中提供可用模型后重试`);
 }
 
 async function waitForTask(
