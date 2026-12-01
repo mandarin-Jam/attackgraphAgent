@@ -168,19 +168,33 @@ describe("active-chain persistence", () => {
 });
 
 describe("TaskDetail", () => {
-  it("pauses and resumes from the task detail header", async () => {
-    const pauseTask = vi.fn(async () => task({ status: "paused", pauseReason: "user" }));
-    const resumeTask = vi.fn(async () => task({ status: "running" }));
-    const api: TaskDetailApi = { ...fakeApi([chain()]), pauseTask, resumeTask };
-    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
+  it("reflects live status changes in the header badge", async () => {
+    const sources: FakeEventSource[] = [];
+    const api = fakeApi([chain()]);
+    render(
+      <TaskDetail
+        task={task()}
+        client={api}
+        refreshIntervalMs={1_000_000}
+        streamFactory={(url) => {
+          const source = new FakeEventSource(url);
+          sources.push(source);
+          return source;
+        }}
+      />,
+    );
 
-    fireEvent.click(await screen.findByRole("button", { name: "暂停" }));
-    await waitFor(() => expect(pauseTask).toHaveBeenCalledWith(TASK_ID));
+    // 任务操作已移到侧栏右键菜单，头部不再显示状态徐章；
+    // 状态事件的作用变成触发一次画布列表刷新。
+    await screen.findByRole("tab", { name: /主画布/ });
+    expect(api.chains).toHaveBeenCalledTimes(1);
 
-    const resume = await screen.findByRole("button", { name: "恢复" });
-    await waitFor(() => expect((resume as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(resume);
-    await waitFor(() => expect(resumeTask).toHaveBeenCalledWith(TASK_ID));
+    act(() => {
+      sources[0]?.emit("task.status", {
+        data: JSON.stringify({ id: TASK_ID, status: "paused", pauseReason: "user" }),
+      });
+    });
+    await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(2));
   });
 
   it("shows one canvas with tabs and switches them", async () => {
@@ -318,7 +332,6 @@ describe("TaskDetail", () => {
         data: JSON.stringify({ id: TASK_ID, status: "paused", pauseReason: "user" }),
       });
     });
-    expect(await screen.findByText(/已暂停 \(user\)/)).toBeTruthy();
     await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(2));
 
     act(() => {

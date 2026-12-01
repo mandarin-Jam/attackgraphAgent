@@ -1293,39 +1293,33 @@ button:disabled {
   min-width: 0;
 }
 
-/* IDE 主区里画布与对话区并排：画布吃满剩余宽度，对话区固定右侧。
- * 第一行放任务标题，第二行同时容纳"画布列"和"对话列"。 */
+/* IDE 主区：画布列 + 对话列并排铺满整个区域。 */
 .ide-main > .task-detail {
   display: grid;
   grid-template-columns: minmax(320px, 1fr) clamp(280px, 32%, 420px);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
 
-.ide-main > .task-detail > .section-heading,
-.ide-main > .task-detail > .alert {
+/* 错误与重连提示横跨两列，占满整个高度以免挤压画布。 */
+.ide-main > .task-detail > .alert,
+.ide-main > .task-detail > .stream-notice {
   grid-column: 1 / -1;
   grid-row: 1;
 }
 
-/*
- * 画布侧元素（标签栏、面板、报告）共用第 2 行第 1 列。
- * 只写 grid-column 让它们自动落到同一行，显式写 grid-row:2 会互相覆盖。
- */
-.ide-main > .task-detail > :not(.section-heading):not(.alert):not(.chat-panel) {
+/* 画布侧元素（标签栏、面板、报告）同处第 1 列第 1 行。 */
+.ide-main > .task-detail > :not(.alert):not(.stream-notice):not(.chat-panel) {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 1;
   min-height: 0;
 }
 
-/*
- * 对话区固定在右列第 2 行。
- * 不能写 `2 / -1`：那会跨到画布元素的隐式行，把第一列挤成 0 宽。
- */
+/* 对话区固定在右列第 1 行。 */
 .ide-main > .task-detail > .chat-panel {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 1;
   align-self: stretch;
   min-height: 0;
   min-width: 0;
@@ -3008,12 +3002,6 @@ button:disabled {
   padding: 6px 8px;
 }
 
-.ide-assets-inline {
-  border-top: 1px solid var(--line);
-  margin-top: 6px;
-  padding-top: 6px;
-}
-
 .ide-sidebar-actions {
   display: flex;
   gap: 6px;
@@ -3383,4 +3371,54 @@ button:disabled {
   align-items: center;
   gap: 8px;
   padding-bottom: 8px;
+}
+
+/* ===== 任务右键菜单 ===== */
+
+.ide-context-menu {
+  position: fixed;
+  z-index: 200;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ide-context-menu-item {
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.ide-context-menu-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.ide-context-menu-item:disabled {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ide-context-menu-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* 重连提示：无头部后单独占一行，不挤压画布。 */
+.stream-notice {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--warn);
 }

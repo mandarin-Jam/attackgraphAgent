@@ -14,7 +14,6 @@ import type { CanvasApi } from "../canvas/CanvasPane.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
 import { type ChatClient, ChatPanel, type ChatReference } from "../components/ChatPanel.js";
 import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
-import { StatusBadge } from "../components/StatusBadge.js";
 
 /** UI-3/UI-5/UI-6/UI-7: tabbed canvases, refs, reports, and live updates. */
 
@@ -97,11 +96,6 @@ export interface TaskDetailProps {
   initialVulnerabilityId?: string;
 }
 
-interface LiveTaskState {
-  status: TaskRecord["status"];
-  pauseReason?: string;
-}
-
 function tabId(chain: string): string {
   return `canvas-tab-${encodeURIComponent(chain)}`;
 }
@@ -128,13 +122,8 @@ export function TaskDetail({
   const [highlight, setHighlight] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [liveTask, setLiveTask] = useState<LiveTaskState>({
-    status: task.status,
-    ...(task.pauseReason === undefined ? {} : { pauseReason: task.pauseReason }),
-  });
   const [streamState, setStreamState] = useState<TaskStreamState>("connecting");
   const [reportRefreshKey, setReportRefreshKey] = useState(0);
-  const [actionBusy, setActionBusy] = useState(false);
   const activeRef = useRef(true);
   const refRequestRef = useRef(0);
 
@@ -176,11 +165,7 @@ export function TaskDetail({
     const stream = new TaskStatusStream(task.id, {
       ...(client.taskStreamUrl === undefined ? {} : { streamUrl: client.taskStreamUrl(task.id) }),
       ...(streamFactory === undefined ? {} : { eventSourceFactory: streamFactory }),
-      onStatus: (event) => {
-        setLiveTask({
-          status: event.status,
-          ...(event.pauseReason === undefined ? {} : { pauseReason: event.pauseReason }),
-        });
+      onStatus: () => {
         void refresh();
       },
       onGraphRevision: () => {
@@ -198,32 +183,6 @@ export function TaskDetail({
   useEffect(() => {
     writeActiveChain(browserStorage(), task.id, activeChain);
   }, [activeChain, task.id]);
-
-  const runTaskAction = useCallback(
-    (action: "pause" | "resume" | "cancel") => {
-      const method =
-        action === "pause"
-          ? client.pauseTask
-          : action === "resume"
-            ? client.resumeTask
-            : client.cancelTask;
-      if (method === undefined || actionBusy) return;
-      setActionBusy(true);
-      void method
-        .call(client, task.id)
-        .then((next) => {
-          setLiveTask({
-            status: next.status,
-            ...(next.pauseReason === undefined ? {} : { pauseReason: next.pauseReason }),
-          });
-          setError(null);
-          void refresh();
-        })
-        .catch((reason: unknown) => setError(messageOf(reason)))
-        .finally(() => setActionBusy(false));
-    },
-    [actionBusy, client, refresh, task.id],
-  );
 
   // Alt+1…9 mirrors the numbered canvas tabs (VSCode-style page switching).
   useEffect(() => {
@@ -329,63 +288,11 @@ export function TaskDetail({
 
   return (
     <section className="task-detail" aria-label={task.name} aria-busy={loading}>
-      <div className="section-heading">
-        <div className="heading-meta">
-          {streamLabel !== "" && (
-            <span className={`stream-state stream-${streamState}`} role="status">
-              {streamLabel}
-            </span>
-          )}
-          {(client.pauseTask !== undefined ||
-            client.resumeTask !== undefined ||
-            client.cancelTask !== undefined) && (
-            <fieldset className="row-actions task-actions" aria-label="任务控制">
-              {client.pauseTask !== undefined && (
-                <button
-                  type="button"
-                  className="button button-small"
-                  disabled={actionBusy || liveTask.status !== "running"}
-                  onClick={() => runTaskAction("pause")}
-                >
-                  暂停
-                </button>
-              )}
-              {client.resumeTask !== undefined && (
-                <button
-                  type="button"
-                  className="button button-small"
-                  disabled={
-                    actionBusy || (liveTask.status !== "pending" && liveTask.status !== "paused")
-                  }
-                  onClick={() => runTaskAction("resume")}
-                >
-                  恢复
-                </button>
-              )}
-              {client.cancelTask !== undefined && (
-                <button
-                  type="button"
-                  className="button button-small"
-                  disabled={
-                    actionBusy ||
-                    (liveTask.status !== "pending" &&
-                      liveTask.status !== "running" &&
-                      liveTask.status !== "paused")
-                  }
-                  onClick={() => runTaskAction("cancel")}
-                >
-                  取消
-                </button>
-              )}
-            </fieldset>
-          )}
-          <StatusBadge
-            key={`${liveTask.status}:${liveTask.pauseReason ?? ""}`}
-            status={liveTask.status}
-            pauseReason={liveTask.pauseReason}
-          />
-        </div>
-      </div>
+      {streamLabel !== "" && (
+        <p className="stream-state stream-notice" role="status">
+          {streamLabel}
+        </p>
+      )}
 
       {error !== null && (
         <div className="alert alert-error" role="alert">

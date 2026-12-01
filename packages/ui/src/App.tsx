@@ -1,11 +1,11 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttackgraphApiClient } from "./api/client.js";
-import { AssetPane } from "./ide/AssetPane.js";
 import { desktopBridge } from "./ide/desktop-bridge.js";
 import { SideSectionPane } from "./ide/SideSectionPane.js";
 import { StatusBar } from "./ide/StatusBar.js";
 import { TabBar } from "./ide/TabBar.js";
+import type { TaskAction } from "./ide/TaskContextMenu.js";
 import { TaskListPane } from "./ide/TaskListPane.js";
 import { VulnPane } from "./ide/VulnPane.js";
 import {
@@ -61,9 +61,6 @@ export function App() {
   /** 整个左侧栏横向折叠，腾出全部宽度给主工作区。 */
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
-  const [assets, setAssets] = useState<unknown>(null);
-  const [assetsLoading, setAssetsLoading] = useState(false);
-  const [assetsError, setAssetsError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   /**
    * 从漏洞列表点进某个任务时，需要直接落到报告视图并定位那条漏洞。
@@ -190,33 +187,27 @@ export function App() {
     return offNew;
   }, []);
 
-  // 资产面板按激活任务拉取，切任务即刷新。
-  useEffect(() => {
-    if (selected === null) {
-      setAssets(null);
-      setAssetsError(null);
-      return;
-    }
-    let active = true;
-    setAssetsLoading(true);
-    void client
-      .assets(selected.id)
-      .then((payload) => {
-        if (active) {
-          setAssets(payload);
-          setAssetsError(null);
-        }
-      })
-      .catch((reason: unknown) => {
-        if (active) setAssetsError(messageOf(reason));
-      })
-      .finally(() => {
-        if (active) setAssetsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [client, selected]);
+  /** 任务列表右键菜单触发的生命周期操作。 */
+  const runTaskAction = useCallback(
+    (task: TaskRecord, action: TaskAction) => {
+      const method =
+        action === "pause"
+          ? client.pauseTask
+          : action === "resume"
+            ? client.resumeTask
+            : client.cancelTask;
+      if (method === undefined) return;
+      void method
+        .call(client, task.id)
+        .then((next) => {
+          // 就地替换，避免整表刷新导致列表闪动。
+          setTasks((current) => current.map((item) => (item.id === next.id ? next : item)));
+          setLinkError(null);
+        })
+        .catch((reason: unknown) => setLinkError(messageOf(reason)));
+    },
+    [client],
+  );
 
   return (
     <div className={`ide-shell${sidebarHidden ? " is-sidebar-hidden" : ""}`}>
@@ -238,13 +229,8 @@ export function App() {
               activeTaskId={activeId}
               loading={tasksLoading}
               onOpen={activateTask}
+              onAction={runTaskAction}
             />
-            {selected !== null && (
-              <div className="ide-assets-inline">
-                <h3 className="ide-asset-group-title">当前任务资产</h3>
-                <AssetPane assets={assets} loading={assetsLoading} error={assetsError} />
-              </div>
-            )}
           </SideSectionPane>
 
           <SideSectionPane
