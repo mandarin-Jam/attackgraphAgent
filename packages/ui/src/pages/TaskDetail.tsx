@@ -328,16 +328,8 @@ export function TaskDetail({
   const streamLabel = STREAM_LABELS[streamState];
 
   return (
-    <section className="task-detail" aria-labelledby="task-detail-title" aria-busy={loading}>
+    <section className="task-detail" aria-label={task.name} aria-busy={loading}>
       <div className="section-heading">
-        <div>
-          <h2 id="task-detail-title" title={task.name}>
-            {task.name}
-          </h2>
-          <p className="section-hint mono" title={task.id} translate="no">
-            {task.id}
-          </p>
-        </div>
         <div className="heading-meta">
           {streamLabel !== "" && (
             <span className={`stream-state stream-${streamState}`} role="status">
