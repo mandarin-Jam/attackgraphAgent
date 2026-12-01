@@ -27,9 +27,7 @@
     "@attackgraph/shared": "workspace:*",
     "@xyflow/react": "^12.12.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.3",

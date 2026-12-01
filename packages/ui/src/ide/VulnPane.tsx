@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IndexedVulnerability, VulnStats } from "../api/client.js";
-import { SEVERITY_LABELS, SEVERITY_ORDER } from "../components/ReportPanel.js";
+import { SEVERITY_LABELS, SEVERITY_ORDER } from "../components/PocPanel.js";
 
 export interface VulnPaneClient {
   listVulnerabilities(query?: {

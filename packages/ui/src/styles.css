@@ -3056,3 +3056,134 @@ button:disabled {
   padding-top: 4px;
   border-top: 1px solid var(--line);
 }
+
+/* ===== PoC 文档面板 =====
+ * 漏洞栏选中后占据主工作区，单列展示一条漏洞的完整 PoC。
+ */
+
+.poc-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 2px 24px;
+}
+
+.poc-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+.poc-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.poc-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.poc-severity {
+  flex: 0 0 auto;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+  font-size: 11px;
+}
+
+.poc-severity.severity-critical {
+  color: #ff4d4d;
+}
+.poc-severity.severity-high {
+  color: var(--accent);
+}
+.poc-severity.severity-medium {
+  color: var(--warn);
+}
+.poc-severity.severity-low {
+  color: #4a9eff;
+}
+.poc-severity.severity-info {
+  color: var(--muted);
+}
+
+.poc-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.poc-meta {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 16px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.poc-meta dt {
+  color: var(--muted);
+}
+
+.poc-meta dd {
+  margin: 0;
+  color: var(--text-2);
+  word-break: break-word;
+}
+
+.poc-section h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.poc-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+
+.poc-code,
+.poc-snippet {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.poc-snippet {
+  margin-top: 6px;
+}
+
+.poc-code-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}

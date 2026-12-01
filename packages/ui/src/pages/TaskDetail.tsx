@@ -13,7 +13,6 @@ import {
 import type { CanvasApi } from "../canvas/CanvasPane.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
 import { type ChatClient, ChatPanel, type ChatReference } from "../components/ChatPanel.js";
-import { ReportPanel, type ReportPanelApi } from "../components/ReportPanel.js";
 
 /** UI-3/UI-5/UI-6/UI-7: tabbed canvases, refs, reports, and live updates. */
 
@@ -25,7 +24,7 @@ const CanvasPane = lazy(() =>
   import("../canvas/CanvasPane.js").then((module) => ({ default: module.CanvasPane })),
 );
 
-export interface TaskDetailApi extends CanvasApi, ReportPanelApi {
+export interface TaskDetailApi extends CanvasApi {
   chains(taskId: string): Promise<ChainSummary[]>;
   /** 订阅任务实时事件（IPC 推送）；返回取消订阅函数。 */
   watchTask?(taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void): () => void;
@@ -85,16 +84,10 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export type DetailView = "canvases" | "reports";
-
 export interface TaskDetailProps {
   task: TaskRecord;
   client: TaskDetailApi;
   refreshIntervalMs?: number;
-  /** Initial view; used when opening a task directly from the vulnerability board. */
-  initialView?: DetailView;
-  /** Selects a vulnerability when the report view mounts. */
-  initialVulnerabilityId?: string;
 }
 
 function tabId(chain: string): string {
@@ -105,25 +98,17 @@ function tabPanelId(chain: string): string {
   return `canvas-panel-${encodeURIComponent(chain)}`;
 }
 
-export function TaskDetail({
-  task,
-  client,
-  refreshIntervalMs = 10_000,
-  initialView = "canvases",
-  initialVulnerabilityId,
-}: TaskDetailProps) {
+export function TaskDetail({ task, client, refreshIntervalMs = 10_000 }: TaskDetailProps) {
   const [references, setReferences] = useState<ChatReference[]>([]);
   const [chatCollapsed, setChatCollapsed] = useState(false);
   const [chains, setChains] = useState<ChainSummary[]>([]);
   const [activeChain, setActiveChain] = useState<string | null>(() =>
     readActiveChain(browserStorage(), task.id),
   );
-  const [view, setView] = useState<DetailView>(initialView);
   const [highlight, setHighlight] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [streamState, setStreamState] = useState<TaskStreamState>("connecting");
-  const [reportRefreshKey, setReportRefreshKey] = useState(0);
   const activeRef = useRef(true);
   const refRequestRef = useRef(0);
 
@@ -163,13 +148,9 @@ export function TaskDetail({
       return;
     }
     setStreamState("connecting");
-    const off = client.watchTask(task.id, (envelope) => {
+    const off = client.watchTask(task.id, () => {
       // 首帧到达即认为通道已通。
       setStreamState("open");
-      if (envelope.event === "artifact.ready") {
-        setReportRefreshKey((value) => value + 1);
-        return;
-      }
       void refresh();
     });
     return () => {
@@ -193,7 +174,6 @@ export function TaskDetail({
       if (chain === undefined) return;
       event.preventDefault();
       setActiveChain(chain.chain);
-      setView("canvases");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -214,7 +194,6 @@ export function TaskDetail({
       refRequestRef.current += 1;
       const request = refRequestRef.current;
       setActiveChain(parsed.chain);
-      setView("canvases");
 
       if (parsed.node !== undefined) {
         const nodeId = parsed.node;
@@ -248,7 +227,6 @@ export function TaskDetail({
 
   const selectChain = useCallback((chain: string) => {
     setActiveChain(chain);
-    setView("canvases");
   }, []);
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
@@ -306,15 +284,6 @@ export function TaskDetail({
         <div className="placeholder-panel">
           <h2>尚无画布</h2>
           <p>该任务尚未产生攻击图画布。</p>
-        </div>
-      ) : view === "reports" ? (
-        <div className="report-tab-content">
-          <ReportPanel
-            taskId={task.id}
-            client={client}
-            refreshKey={reportRefreshKey}
-            {...(initialVulnerabilityId === undefined ? {} : { initialVulnerabilityId })}
-          />
         </div>
       ) : (
         <>

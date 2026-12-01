@@ -1,6 +1,7 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AttackgraphApiClient } from "./api/client.js";
+import { AttackgraphApiClient, type IndexedVulnerability } from "./api/client.js";
+import { PocPanel } from "./components/PocPanel.js";
 import { ConfigPage } from "./ide/ConfigPage.js";
 import { CreateTaskDialog } from "./ide/CreateTaskDialog.js";
 import { desktopBridge } from "./ide/desktop-bridge.js";
@@ -65,16 +66,10 @@ export function App() {
   const [configOpen, setConfigOpen] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  /** 选中的漏洞：主区改为展示它的 PoC 文档。 */
+  const [pocItem, setPocItem] = useState<IndexedVulnerability | null>(null);
   /** 配置里已选的默认模型，用于新建任务时预填。 */
   const [defaultModel, setDefaultModel] = useState<string>("");
-  /**
-   * 从漏洞列表点进某个任务时，需要直接落到报告视图并定位那条漏洞。
-   * 切到其它任务时必须清空，否则会误开上一个任务的报告。
-   */
-  const [reportFor, setReportFor] = useState<{
-    taskId: string;
-    vulnerabilityId: string;
-  } | null>(null);
   const activeRef = useRef(true);
 
   const loadTasks = useCallback(async (): Promise<TaskRecord[]> => {
@@ -154,7 +149,7 @@ export function App() {
     };
   }, [selected]);
 
-  const activateTask = useCallback((task: TaskRecord, report?: { vulnerabilityId: string }) => {
+  const activateTask = useCallback((task: TaskRecord) => {
     setTabs((current) => openTab(current, tabOf(task), task.id).tabs);
     setTasks((current) =>
       current.some((item) => item.id === task.id)
@@ -163,11 +158,9 @@ export function App() {
     );
     setActiveId(task.id);
     setCreating(false);
+    // 打开任务时退出 PoC 视图，避免两套主区内容互相覆盖。
+    setPocItem(null);
     setLinkError(null);
-    // 只有明确要求看报告时才保留，普通切换一律回到画布。
-    setReportFor(
-      report === undefined ? null : { taskId: task.id, vulnerabilityId: report.vulnerabilityId },
-    );
     window.history.pushState({}, "", taskHash(task.id));
   }, []);
 
@@ -258,14 +251,7 @@ export function App() {
             state={collapsed}
             onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
           >
-            <VulnPane
-              client={client}
-              onSelect={(item) => {
-                const task = tasks.find((candidate) => candidate.id === item.taskId);
-                if (task === undefined) return;
-                activateTask(task, { vulnerabilityId: item.vulnerability.id });
-              }}
-            />
+            <VulnPane client={client} onSelect={(item) => setPocItem(item)} />
           </SideSectionPane>
         </aside>
 
@@ -303,18 +289,13 @@ export function App() {
               serverUrl={window.location.origin}
               onClose={() => setConfigOpen(false)}
             />
+          ) : pocItem !== null ? (
+            // 漏洞栏选中后，主区直接展示该条漏洞的 PoC 文档。
+            <div className="poc-host">
+              <PocPanel item={pocItem} onClose={() => setPocItem(null)} />
+            </div>
           ) : selected !== null ? (
-            <TaskDetail
-              key={`${selected.id}:${reportFor?.vulnerabilityId ?? ""}`}
-              task={selected}
-              client={client}
-              {...(reportFor !== null && reportFor.taskId === selected.id
-                ? {
-                    initialView: "reports" as const,
-                    initialVulnerabilityId: reportFor.vulnerabilityId,
-                  }
-                : {})}
-            />
+            <TaskDetail task={selected} client={client} />
           ) : (
             // 还没打开任务时，主区显示首页；新建任务走弹窗，不再占用主区。
             <div className="ide-main-home">

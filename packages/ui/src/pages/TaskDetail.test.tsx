@@ -137,7 +137,6 @@ function fakeApi(
       nodes: [],
       edges: [],
     })),
-    reports: vi.fn(async () => ({ summary: null, vulnerabilities: [] })),
   };
 }
 
@@ -291,16 +290,10 @@ describe("TaskDetail", () => {
     expect(api.graph).toHaveBeenCalledWith(TASK_ID, "sub-1");
   });
 
-  it("applies live status, graph revision, and artifact events", async () => {
+  it("applies live status and graph revision events", async () => {
     const events = fakeEvents();
-    const api: TaskDetailApi = {
-      ...fakeApi([chain()]),
-      reports: vi.fn(async () => ({ summary: null, vulnerabilities: [] })),
-      watchTask: events.watchTask,
-    };
-    render(
-      <TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} initialView="reports" />,
-    );
+    const api: TaskDetailApi = { ...fakeApi([chain()]), watchTask: events.watchTask };
+    render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
     await waitFor(() => expect(events.count()).toBe(1));
 
@@ -313,27 +306,6 @@ describe("TaskDetail", () => {
       events.emit("graph.revision", { chain: "root", revision: 9 });
     });
     await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(3));
-
-    await waitFor(() => expect(api.reports).toHaveBeenCalledTimes(1));
-    act(() => {
-      events.emit("artifact.ready", { kind: "report", path: "vulnerabilities.json" });
-    });
-    await waitFor(() => expect(api.reports).toHaveBeenCalledTimes(2));
-  });
-
-  it("hides canvas tabs in the report view and switches back to a canvas", async () => {
-    const api: TaskDetailApi = {
-      ...fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A" })]),
-      reports: vi.fn(async () => ({ summary: "任务完成", vulnerabilities: [] })),
-    };
-    render(
-      <TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} initialView="reports" />,
-    );
-
-    expect(await screen.findByText("任务完成")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "任务总结" })).toBeTruthy();
-    // 报告视图下不该出现画布标签。
-    expect(screen.queryByRole("tab", { name: /子任务 A/ })).toBeNull();
   });
 
   it("reports refs that point at a missing chain without leaving the canvas", async () => {
