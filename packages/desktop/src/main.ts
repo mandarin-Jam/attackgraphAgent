@@ -187,7 +187,8 @@ async function startBackend(): Promise<void> {
 }
 
 async function bootstrap(): Promise<void> {
-  state.uiDir = join(__dirname, "..", "web");
+  // main.cjs 与打包后的 web/ 同级，都在 dist/ 下。
+  state.uiDir = join(__dirname, "web");
   buildMenu();
 
   const requested = process.argv[2];
@@ -210,7 +211,15 @@ app.on("before-quit", () => {
   void service.stop();
 });
 
-void app.whenReady().then(bootstrap);
+void app
+  .whenReady()
+  .then(bootstrap)
+  .catch((reason: unknown) => {
+    // Without this the failure surfaces as "Unhandled rejection object" and the
+    // window never appears, which is impossible to debug from a terminal.
+    console.error("[attackgraph] 启动失败:", reason);
+    app.quit();
+  });
 
 /** Exposed for tests and future IPC wiring. */
 export { state as __appState, workspaceLayout };

@@ -33,7 +33,11 @@ await build({
   platform: "node",
   format: "cjs",
   target: "node20",
-  external: ["electron"],
+  external: [
+    "electron",
+    // elkjs 的 CJS 分支对 web-worker 做可选 require，主进程用不到布局引擎。
+    "web-worker",
+  ],
   plugins: [NODE_ADDON_PLUGIN],
   sourcemap: true,
 });
