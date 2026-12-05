@@ -15,14 +15,13 @@ import { StatusBar } from "./ide/StatusBar.js";
 import { TabBar } from "./ide/TabBar.js";
 import type { TaskAction } from "./ide/TaskContextMenu.js";
 import { TaskListPane } from "./ide/TaskListPane.js";
+import { useTheme } from "./ide/theme.js";
 import { VulnPane } from "./ide/VulnPane.js";
 import {
   DEFAULT_SIDE_COLLAPSE,
-  DEFAULT_TASK_VIEW,
   type OpenTab,
   type SideCollapseState,
   syncTabTitles,
-  type TaskView,
   tabOf,
   toggleSection,
 } from "./ide/workspace-state.js";
@@ -33,7 +32,7 @@ import { TaskDetail } from "./pages/TaskDetail.js";
  * IDE 外壳：左侧活动栏 + 侧边栏，顶部标签页，主区为任务工作台。
  *
  * 主工作区就是 canvas + 常驻对话区（由 TaskDetail 提供），
- * 资产 / 漏洞 / 总结书作为侧边栏视图切换。
+ * 漏洞与报告作为侧边栏视图切换。
  */
 
 const TASK_HASH_PREFIX = "#/tasks/";
@@ -57,12 +56,11 @@ function taskHash(taskId: string): string {
 
 export function App() {
   const client = useMemo(() => new AttackgraphApiClient(), []);
+  const theme = useTheme();
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  /** 当前任务显示哪个视图（推理 / 资产），由标签栏控制。 */
-  const [activeView, setActiveView] = useState<TaskView>(DEFAULT_TASK_VIEW);
   // 常驻对话区：引用与折叠状态放在 App，任务切换时不丢失。
   const [references, setReferences] = useState<ChatReference[]>([]);
   const [chatCollapsed, setChatCollapsed] = useState(false);
@@ -298,8 +296,6 @@ export function App() {
             <TabBar
               tabs={tabs}
               activeId={activeId}
-              activeView={activeView}
-              onSelectView={(_taskId, view) => setActiveView(view)}
               chatVisible={selected !== null}
               chatCollapsed={chatCollapsed}
               onToggleChat={() => setChatCollapsed((value) => !value)}
@@ -312,11 +308,7 @@ export function App() {
           )}
           {configOpen ? (
             // 配置取代整个主工作区，返回时回到原来的任务/首页。
-            <ConfigPage
-              api={client}
-              serverUrl={window.location.origin}
-              onClose={() => setConfigOpen(false)}
-            />
+            <ConfigPage api={client} onClose={() => setConfigOpen(false)} />
           ) : pocItem !== null ? (
             // 漏洞栏选中后，主区直接展示该条漏洞的 PoC 文档。
             <div className="poc-host">
@@ -326,7 +318,6 @@ export function App() {
             <TaskDetail
               task={selected}
               client={client}
-              view={activeView}
               onAddReference={(ref) =>
                 setReferences((current) =>
                   current.some((item) => item.chain === ref.chain && item.nodeId === ref.nodeId)
@@ -363,6 +354,8 @@ export function App() {
         taskStatus={selected?.status ?? null}
         streamState={null}
         tabCount={tabs.length}
+        theme={theme.mode}
+        onToggleTheme={theme.toggle}
       />
 
       {creating && (

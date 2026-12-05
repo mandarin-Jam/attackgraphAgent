@@ -740,93 +740,6 @@ button:disabled {
 }
 
 /* --------------------------------- workbench ----------------------------- */
-
-.home-page {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: clamp(28px, 3.4vw, 44px);
-}
-
-.home-subnav {
-  display: flex;
-  align-self: stretch;
-  gap: clamp(20px, 3vw, 40px);
-  border: none;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  padding: 0;
-  background: transparent;
-}
-
-.home-subnav-tab {
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  padding: 8px 0 12px;
-  background: transparent;
-  color: var(--muted);
-  font-size: clamp(14px, 1.4vw, 16px);
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  transition:
-    border-color 140ms ease,
-    color 140ms ease;
-}
-
-.home-subnav-tab:hover {
-  border-bottom-color: var(--line-strong);
-  color: var(--text);
-}
-
-.home-subnav-tab[aria-selected="true"] {
-  border-bottom-color: var(--accent);
-  background: transparent;
-  color: var(--text);
-  box-shadow: none;
-}
-
-.home-view {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.home-view[hidden] {
-  display: none;
-}
-
-.home-note {
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.55;
-}
-
-.home-toolbar {
-  display: flex;
-  min-height: 34px;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-}
-
-.home-toolbar .home-note {
-  margin: 0 auto 0 0;
-}
-
-.home-card {
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
-
-.vuln-board {
-  padding: clamp(14px, 1.6vw, 22px);
-}
-
 .modal-backdrop {
   position: fixed;
   z-index: 100;
@@ -855,11 +768,6 @@ button:disabled {
   background: var(--surface);
   box-shadow: var(--shadow-2);
 }
-
-.modal-poc {
-  width: min(860px, 100%);
-}
-
 .modal-header {
   display: flex;
   align-items: flex-start;
@@ -878,27 +786,6 @@ button:disabled {
 .modal-header .section-hint {
   max-width: 48ch;
   margin: 0;
-}
-
-/* Non-modal panels: no backdrop, draggable by the header, canvas stays usable. */
-.floating-dialog {
-  position: fixed;
-  z-index: 100;
-  max-width: calc(100vw - 24px);
-  max-height: calc(100dvh - 24px);
-}
-
-.floating-dialog > .modal-header {
-  cursor: grab;
-  touch-action: none;
-}
-
-.floating-dialog.is-dragging {
-  user-select: none;
-}
-
-.floating-dialog.is-dragging > .modal-header {
-  cursor: grabbing;
 }
 
 .icon-button {
@@ -929,30 +816,6 @@ button:disabled {
   border-top: 1px solid var(--line);
   padding-top: 14px;
 }
-
-.home-card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-  margin-bottom: 14px;
-}
-
-.home-card-header h3 {
-  margin: 0 0 3px;
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: -0.03em;
-}
-
-.home-card-header .section-hint {
-  max-width: 46ch;
-}
-
-.home-card .section-heading {
-  margin-bottom: 14px;
-}
-
 .field {
   display: flex;
   min-width: 0;
@@ -1015,66 +878,6 @@ button:disabled {
   grid-column: 1 / -1;
 }
 
-.home-card .alert {
-  margin-bottom: 10px;
-}
-
-.vuln-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.vuln-table th,
-.vuln-table td {
-  border-bottom: 1px solid var(--line);
-  padding: 9px 10px;
-  text-align: left;
-  vertical-align: top;
-}
-
-.vuln-table th {
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.vuln-table tbody tr:hover {
-  background: var(--surface-hover);
-}
-
-.vuln-table .task-id {
-  display: block;
-  margin-top: 3px;
-}
-
-.vuln-table .targets {
-  max-width: 240px;
-}
-
-.vuln-pager {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  margin-top: 12px;
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-}
-
-.vuln-pager .home-note {
-  margin: 0;
-}
-
-.vuln-pager-controls {
-  display: flex;
-  gap: 8px;
-}
-
 /* -------------------------------- task detail ---------------------------- */
 
 .task-detail {
@@ -1087,7 +890,6 @@ button:disabled {
 
 /* 画布本体吃掉任务页剩余高度，一直铺到窗口底部。 */
 .task-detail > .canvas-pane,
-.task-detail > .task-tab-panel,
 .task-detail > .placeholder-panel {
   flex: 1 1 auto;
   min-height: 0;
@@ -1217,11 +1019,6 @@ button:disabled {
   border-top-right-radius: 0;
   min-height: 0;
 }
-
-.report-tab-content {
-  margin-top: 16px;
-}
-
 .canvas-pane-canvas {
   position: relative;
   display: flex;
@@ -1265,18 +1062,6 @@ button:disabled {
   align-items: center;
   gap: 6px;
 }
-
-.vuln-search-row {
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-}
-
-.vuln-search-row input {
-  flex: 1;
-  min-width: 0;
-}
-
 .canvas-control input,
 .canvas-control select {
   min-width: 132px;
@@ -1672,231 +1457,10 @@ button:disabled {
   background: var(--line);
 }
 
-/* --------------------------------- overview ------------------------------ */
-
 /* --------------------------------- reports ------------------------------- */
-
-.report-panel {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.report-summary-panel,
-.report-vulns {
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  padding: clamp(14px, 1.6vw, 20px);
-  background: var(--surface);
-}
-
-.report-panel h3 {
-  margin: 0 0 10px;
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: -0.025em;
-}
-
-.report-heading-count {
-  display: inline-flex;
-  margin-left: 6px;
-  border-radius: var(--radius-sm);
-  padding: 0 7px;
-  background: var(--surface-3);
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  vertical-align: middle;
-}
-
-.report-summary {
-  max-height: 420px;
-  overflow: auto;
-  color: var(--text-2);
-  font-size: 13px;
-  line-height: 1.75;
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
-}
-
-.report-vulns-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.report-vuln-layout {
-  display: grid;
-  grid-template-columns: minmax(230px, 1fr) minmax(340px, 2fr);
-  gap: 14px;
-  align-items: start;
-}
-
-.vuln-list {
-  display: flex;
-  max-height: 620px;
-  margin: 0;
-  padding: 2px;
-  flex-direction: column;
-  gap: 5px;
-  overflow: auto;
-  list-style: none;
-  overscroll-behavior: contain;
-}
-
-.vuln-list-item {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
-}
-
-.vuln-item {
-  display: grid;
-  width: 100%;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 9px 11px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
-}
-
-.vuln-item:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-2);
-}
-
-.vuln-item-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.vuln-item-title {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.vuln-item-meta {
-  grid-column: 2;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.severity-badge {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  border-radius: var(--radius-sm);
-  padding: 1px 7px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  line-height: 1.8;
-}
-
-.vuln-detail {
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 16px;
-  background: var(--bg);
-}
-
-.vuln-detail header h4 {
-  margin: 8px 0 4px;
-  font-size: 20px;
-  font-weight: 500;
-  letter-spacing: -0.03em;
-}
-
-.vuln-detail-meta {
-  margin: 0;
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.vuln-copy {
-  margin-top: 8px;
-}
-
-.vuln-fields {
-  display: flex;
-  margin: 14px 0 0;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.vuln-field dt {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.vuln-field dd {
-  margin: 2px 0 0;
-  color: var(--text-2);
-  font-size: 13px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.vuln-code {
-  margin: 6px 0 0;
-  max-height: 240px;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
-  background: var(--bg);
-  color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.55;
-  overscroll-behavior: contain;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.modal-poc .vuln-code {
-  max-height: 360px;
-}
-
-.vuln-locations {
-  margin: 0;
-  padding-left: 16px;
-}
-
-.vuln-locations li + li {
-  margin-top: 6px;
-}
-
 .task-table tr:last-child td {
   border-bottom: none;
 }
-
-.vuln-table tr:last-child td {
-  border-bottom: none;
-}
-
 /* --------------------------------- landing ------------------------------- */
 
 .landing {
@@ -2093,16 +1657,6 @@ button:disabled {
 
 /* -------------------------------- responsive ----------------------------- */
 
-@media (max-width: 1000px) {
-  .report-vuln-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .vuln-list {
-    max-height: 320px;
-  }
-}
-
 @media (max-width: 800px) {
   .section-heading {
     flex-direction: column;
@@ -2165,9 +1719,7 @@ button:disabled {
 
   .skip-link,
   .button,
-  .home-subnav-tab,
   .chain-tab,
-  .vuln-item,
   .task-table tbody tr,
   .graph-node {
     transition: none;
@@ -2369,7 +1921,7 @@ button:disabled {
   border-top-color: var(--accent);
 }
 
-/* 当前标签内的视图分页：推理 / 资产。 */
+/* 当前标签内的视图标识：主区只有推理画布一种视图。 */
 .ide-tab.is-active {
   max-width: none;
 }
@@ -2382,28 +1934,18 @@ button:disabled {
 }
 
 .ide-tab-view {
-  border: 0;
+  display: flex;
+  align-items: center;
   border-bottom: 2px solid transparent;
-  background: none;
   color: var(--muted);
   font-size: 12px;
   padding: 0 10px;
-  cursor: pointer;
   white-space: nowrap;
-}
-
-.ide-tab-view:hover {
-  color: var(--text);
 }
 
 .ide-tab-view.is-active {
   color: var(--text);
   border-bottom-color: var(--accent);
-}
-
-.ide-tab-view:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 
 /* 活动栏最右侧的对话区折叠按钮。 */
@@ -2639,11 +2181,63 @@ button:disabled {
 }
 
 /*
- * 桌面端（Electron）固定暗色。
- * Chromium 里 nativeTheme 会翻转 prefers-color-scheme，但 web 端仍保留双主题，
- * 所以这里只对 IDE 外壳所在的根节点强制暗色变量。
+ * IDE 外壳主题变量：由 `html[data-theme]` 决定，
+ * 缺省（未设置时）沿用 `prefers-color-scheme` 的根变量，保证兼容。
  */
-.ide-shell {
+
+html[data-theme="dark"] .ide-shell {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --bg-glow: rgba(243, 86, 8, 0.09);
+  --surface: #101010;
+  --surface-2: #141414;
+  --surface-3: #1b1b1b;
+  --surface-hover: #1f1f1f;
+  --line: #262626;
+  --line-strong: #4a4a4a;
+  --text: #f7f7f7;
+  --text-2: #c7c7c7;
+  --muted: #9d9d9d;
+  --accent: #f35608;
+  --accent-strong: #ff7a3d;
+  --accent-soft: rgba(243, 86, 8, 0.14);
+  --focus: #ff9a66;
+  --ok: #4ade80;
+  --warn: #f5c451;
+  --danger: #ff6b6b;
+  --danger-soft: rgba(255, 107, 107, 0.1);
+  --ok-soft: rgba(74, 222, 128, 0.1);
+}
+
+
+html[data-theme="light"] .ide-shell {
+  color-scheme: light;
+  --bg: #f3f1ed;
+  --bg-glow: rgba(243, 86, 8, 0.06);
+  --surface: #fffdf9;
+  --surface-2: #f8f5f0;
+  --surface-3: #eeeae3;
+  --surface-hover: #ebe6de;
+  --line: #ddd7cd;
+  --line-strong: #b3aa9c;
+  --text: #12100e;
+  --text-2: #3b3630;
+  --muted: #6b655c;
+  --accent: #d9480f;
+  --accent-strong: #b93c0b;
+  --accent-soft: rgba(217, 72, 15, 0.1);
+  --focus: #d9480f;
+  --ok: #0b6e34;
+  --warn: #8a5a00;
+  --danger: #c62828;
+  --danger-soft: rgba(198, 40, 40, 0.08);
+  --ok-soft: rgba(18, 138, 67, 0.08);
+  --shadow-1: 0 1px 0 rgba(18, 16, 14, 0.04);
+  --shadow-2: 0 24px 64px rgba(18, 16, 14, 0.18);
+}
+
+/* 未显式选择主题时保持原有自动跟随系统的深色外壳。 */
+.ide-shell:not([data-theme]) {
   color-scheme: dark;
   --bg: #0a0a0a;
   --bg-glow: rgba(243, 86, 8, 0.09);
@@ -2673,7 +2267,10 @@ button:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  margin: 0;
+  border: 0;
   padding: 4px 4px 8px;
+  min-width: 0;
 }
 
 .ide-vuln-chip {
@@ -2886,6 +2483,37 @@ button:disabled {
   letter-spacing: 0.02em;
 }
 
+/* 顶部左侧的返回箭头：退出配置页。 */
+.config-page-back {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.config-page-back:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.config-page-back:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
 .config-page-header-actions {
   display: flex;
   align-items: center;
@@ -2937,14 +2565,6 @@ button:disabled {
   white-space: nowrap;
 }
 
-.config-ok {
-  color: var(--ok);
-}
-
-.config-bad {
-  color: var(--danger);
-}
-
 .config-model-list {
   list-style: none;
   margin: 0;
@@ -2977,13 +2597,6 @@ button:disabled {
   flex: 0 0 auto;
   color: var(--muted);
   font-size: 11px;
-}
-
-.config-error-list {
-  margin: 8px 0 0;
-  padding-left: 18px;
-  font-size: 11px;
-  color: var(--danger);
 }
 
 /* ===== 配置表单 ===== */
@@ -3217,120 +2830,35 @@ button:disabled {
   font-size: 12px;
 }
 
-.task-tab-panel {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-}
-
-/* ===== 资产面板 ===== */
-
-.asset-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-width: 900px;
-  margin: 0 auto;
-  padding: 8px 0 24px;
-}
-
-.asset-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.asset-panel-header h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.asset-panel-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.asset-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.asset-section h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 6px;
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.asset-section-count {
+/* --- 主题切换按钮（状态栏右侧） --- */
+.ide-theme-toggle {
+  border: 1px solid var(--line);
+  background: var(--surface);
   color: var(--text-2);
-  font-size: 11px;
-  letter-spacing: 0;
-}
-
-.asset-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.asset-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-}
-
-.asset-item:hover {
-  background: var(--surface-hover);
-}
-
-.asset-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-}
-
-.asset-confidence {
-  flex: 0 0 auto;
-  border-radius: var(--radius-pill);
-  padding: 0 7px;
   font-size: 10px;
-  border: 1px solid currentColor;
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
-.asset-confidence-confirmed {
-  color: var(--ok);
+.ide-theme-toggle:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-soft);
 }
 
-.asset-confidence-inferred {
-  color: var(--warn);
+.ide-theme-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 
-.asset-attrs {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 11px;
+/* 主题切换时让根节点背景同步，避免边缘白闪。 */
+html[data-theme="light"] {
+  background: #f3f1ed;
+}
+
+html[data-theme="dark"] {
+  background: #0a0a0a;
 }

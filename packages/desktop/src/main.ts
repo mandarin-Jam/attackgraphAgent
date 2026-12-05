@@ -158,12 +158,6 @@ function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle("attackgraph:assets:refresh", async (_event, taskId: string) => {
-    const bridge = service.bridge;
-    if (bridge === null) return null;
-    return bridge.invoke("attackgraph:task:refresh-assets", { taskId });
-  });
-
   ipcMain.handle("attackgraph:open-config-file", async () => {
     const path = defaultConfigPath();
     await shell.openPath(path);
@@ -171,6 +165,17 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("attackgraph:data:root", () => ({ root: state.data?.root ?? "" }));
+
+  ipcMain.handle("attackgraph:set-theme", (_event, mode: "light" | "dark") => {
+    if (mode !== "light" && mode !== "dark") return { ok: false };
+    nativeTheme.themeSource = mode;
+    // 同步窗口底色，避免主题切换时出现白色闪烁。
+    const background = mode === "light" ? "#f3f1ed" : "#0a0a0a";
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.setBackgroundColor(background);
+    }
+    return { ok: true };
+  });
 }
 
 /** `app://bundle/...` → 磁盘上的 dist/web。 */
@@ -202,13 +207,8 @@ function buildMenu(): void {
     },
     {
       label: "配置",
-      submenu: [
-        {
-          label: "配置",
-          accelerator: "CmdOrCtrl+,",
-          click: () => sendToFocused("attackgraph:open-config"),
-        },
-      ],
+      accelerator: "CmdOrCtrl+,",
+      click: () => sendToFocused("attackgraph:open-config"),
     },
     {
       label: "视图",
@@ -259,8 +259,8 @@ async function startBackend(): Promise<void> {
 }
 
 async function bootstrap(): Promise<void> {
-  // 画布配色为暗色调校，桌面端固定暗色而不是跟随系统。
-  nativeTheme.themeSource = "dark";
+  // 初始主题跟随系统；渲染端切换后会通过 attackgraph:set-theme 覆盖。
+  nativeTheme.themeSource = "system";
   // main.cjs 与打包后的 web/ 同级，都在 dist/ 下。
   state.uiDir = join(__dirname, "web");
   buildMenu();

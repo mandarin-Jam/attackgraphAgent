@@ -9,13 +9,12 @@ dist/
 
 # test output
 coverage/
-playwright-report/
-test-results/
-blob-report/
+
+# electron-builder output
+packages/desktop/release/
 
 # runtime artifacts
 runs/
-packages/ui/e2e/.runs/
 
 # logs
 *.log
