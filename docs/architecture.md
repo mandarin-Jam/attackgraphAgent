@@ -4,8 +4,6 @@
 
 提示词可控功能面与优化索引见 [`prompt-optimization.md`](./prompt-optimization.md)。
 
-![AttackGraph 系统架构](./architecture.png)
-
 ## 分层说明
 
 - **接入层**：桌面应用（Electron）主进程直接内嵌任务服务，渲染进程通过 **IPC** 调用，不监听任何网络端口；界面资源由自定义 `app://bundle/` 协议从磁盘读取。项目不提供 CLI/headless 模式。

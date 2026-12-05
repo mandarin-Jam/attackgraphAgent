@@ -32,9 +32,7 @@
     "package": "pnpm --filter @attackgraph/desktop package"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
     "@biomejs/biome": "2.6.7",
-    "@playwright/test": "^1.65.1",
     "@types/node": "^22.0.0",
     "@vitest/coverage-v8": "3.2.7",
     "typescript": "5.9.3",
