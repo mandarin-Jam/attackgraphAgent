@@ -22,6 +22,8 @@ export interface AttackgraphBridge {
   onNewTask: (handler: () => void) => () => void;
   /** 桌面菜单「配置」触发的回调。 */
   onOpenConfig: (handler: () => void) => () => void;
+  /** 同步原生窗口底色（浅/深），避免切换主题时白闪。 */
+  setTheme: (mode: "light" | "dark") => void;
 }
 
 interface BridgeFailure {
@@ -75,6 +77,10 @@ const bridge: AttackgraphBridge = {
     const listener = (): void => handler();
     ipcRenderer.on("attackgraph:open-config", listener);
     return () => ipcRenderer.removeListener("attackgraph:open-config", listener);
+  },
+
+  setTheme: (mode) => {
+    void ipcRenderer.invoke("attackgraph:set-theme", mode);
   },
 };
 

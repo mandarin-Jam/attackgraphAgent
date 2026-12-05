@@ -13,6 +13,8 @@ export interface DesktopBridge {
   dataRoot?: () => Promise<{ root: string }>;
   onNewTask: (handler: () => void) => () => void;
   onOpenConfig: (handler: () => void) => () => void;
+  /** 同步原生窗口底色（浅/深），避免切换主题时白闪；非桌面端可缺省。 */
+  setTheme?: (mode: "light" | "dark") => void;
   isDesktop: true;
 }
 
