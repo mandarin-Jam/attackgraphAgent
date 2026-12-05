@@ -25,7 +25,6 @@ import {
   TaskSpecSchema,
   type TaskState,
 } from "@attackgraph/shared";
-import { AssetService } from "./asset-service.js";
 import { EventHub } from "./event-hub.js";
 import { TaskEventStore } from "./event-store.js";
 import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
@@ -142,7 +141,6 @@ export class TaskService {
   private readonly executions = new Map<string, ActiveExecution>();
   private readonly specs = new Map<string, TaskSpec>();
   private readonly executor: TaskExecutor | undefined;
-  private readonly assetService: AssetService;
   private initialized = false;
   private shuttingDown = false;
 
@@ -156,7 +154,6 @@ export class TaskService {
     });
     this.hub = options.hub ?? new EventHub();
     this.executor = options.executor;
-    this.assetService = new AssetService(options.now === undefined ? {} : { now: options.now });
   }
 
   /**
@@ -529,28 +526,6 @@ export class TaskService {
   async artifacts(id: string): Promise<{ taskId: string; artifacts: ArtifactEntry[] }> {
     const record = this.getTask(id);
     return { taskId: id, artifacts: await listTaskArtifacts(record.runDir) };
-  }
-
-  /** Every canvas of one task, used by asset derivation and the reports view. */
-  private async projectionsOf(id: string): Promise<GraphProjection[]> {
-    const record = this.getTask(id);
-    const runtime = await this.runtimeFor(record);
-    return record.chains.map((chain) => runtime.events.projectionOf(chain));
-  }
-
-  /** Derived asset set for the task asset page; recomputed from the canvases. */
-  async assets(id: string): Promise<{ taskId: string; revision: number; groups: unknown }> {
-    const record = this.getTask(id);
-    const projections = await this.projectionsOf(id);
-    return this.assetService.grouped(record.runDir, id, projections);
-  }
-
-  /** Recompute and persist `assets.json`. */
-  async refreshAssets(id: string): Promise<{ taskId: string; revision: number; total: number }> {
-    const record = this.getTask(id);
-    const projections = await this.projectionsOf(id);
-    const summary = await this.assetService.summary(record.runDir, id, projections);
-    return { taskId: summary.taskId, revision: summary.revision, total: summary.total };
   }
 
   /** Conversation history for the chat panel. */

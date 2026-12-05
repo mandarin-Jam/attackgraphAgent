@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 /**
  * 常驻对话区：user agent 的对话框。
  *
- * 它挂在任务窗口的根布局上，而不是任何标签页内部——切换画布、资产、漏洞
+ * 它挂在任务窗口的根布局上，而不是任何标签页内部——切换画布、漏洞
  * 详情时，消息历史与待发送的引用都不会丢失。
  */
 

@@ -137,26 +137,6 @@ function fakeApi(
       nodes: [],
       edges: [],
     })),
-    // 默认给一条资产，避免自动回落到推理；需要空资产的用例自行覆盖。
-    assets: vi.fn(async () => ({
-      taskId: TASK_ID,
-      revision: 1,
-      groups: {
-        domain: [
-          {
-            id: "domain:example.com",
-            kind: "domain",
-            name: "example.com",
-            canonical: "example.com",
-            attributes: {},
-            firstSeenAt: "2026-12-02T00:00:00.000Z",
-            lastSeenAt: "2026-12-02T00:00:00.000Z",
-            sourceNodes: ["N1"],
-            confidence: "confirmed" as const,
-          },
-        ],
-      },
-    })),
   };
 }
 
@@ -357,20 +337,5 @@ describe("TaskDetail", () => {
     };
     render(<TaskDetail task={task()} client={failing} refreshIntervalMs={1_000_000} />);
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "加载失败");
-  });
-
-  it("renders the asset view as an empty placeholder", () => {
-    render(
-      <TaskDetail
-        task={task()}
-        client={fakeApi([chain()])}
-        view="assets"
-        refreshIntervalMs={1_000_000}
-      />,
-    );
-
-    expect(screen.getByLabelText("资产")).toBeTruthy();
-    // 资产页内容暂留空，不应渲染画布。
-    expect(screen.queryByTestId("canvas-pane")).toBeNull();
   });
 });

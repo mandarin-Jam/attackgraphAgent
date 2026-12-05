@@ -1,4 +1,3 @@
-export * from "./assets.js";
 export * from "./event-log.js";
 export * from "./ids.js";
 export * from "./projection.js";

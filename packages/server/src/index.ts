@@ -1,5 +1,4 @@
 export * from "./agent-executor.js";
-export * from "./asset-service.js";
 export * from "./config-store.js";
 export * from "./event-hub.js";
 export * from "./event-store.js";

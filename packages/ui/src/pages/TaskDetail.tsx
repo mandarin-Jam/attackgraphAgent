@@ -1,5 +1,5 @@
 import type { ChainSummary } from "@attackgraph/core";
-import type { AttackgraphEventEnvelope, TaskAssetView } from "@attackgraph/ipc";
+import type { AttackgraphEventEnvelope } from "@attackgraph/ipc";
 import type { TaskRecord } from "@attackgraph/shared";
 import {
   type KeyboardEvent,
@@ -13,7 +13,6 @@ import {
 import type { CanvasApi } from "../canvas/CanvasPane.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
 import type { ChatReference } from "../components/ChatPanel.js";
-import type { TaskView } from "../ide/workspace-state.js";
 
 /** UI-3/UI-5/UI-6/UI-7: tabbed canvases, refs, reports, and live updates. */
 
@@ -27,8 +26,6 @@ const CanvasPane = lazy(() =>
 
 export interface TaskDetailApi extends CanvasApi {
   chains(taskId: string): Promise<ChainSummary[]>;
-  /** 任务资产视图（从攻击图推导）。 */
-  assets?(taskId: string): Promise<TaskAssetView>;
   /** 订阅任务实时事件（IPC 推送）；返回取消订阅函数。 */
   watchTask?(taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void): () => void;
   pauseTask?(taskId: string): Promise<TaskRecord>;
@@ -90,8 +87,6 @@ function messageOf(error: unknown): string {
 export interface TaskDetailProps {
   task: TaskRecord;
   client: TaskDetailApi;
-  /** 由标签栏控制的视图：推理（攻击图）或资产。 */
-  view?: TaskView;
   /** 画布右键「引用到对话」：交给 App，由常驻对话区消费。 */
   onAddReference?: (ref: ChatReference) => void;
   refreshIntervalMs?: number;
@@ -108,7 +103,6 @@ function tabPanelId(chain: string): string {
 export function TaskDetail({
   task,
   client,
-  view = "reasoning",
   onAddReference,
   refreshIntervalMs = 10_000,
 }: TaskDetailProps) {
@@ -278,10 +272,7 @@ export function TaskDetail({
         </div>
       )}
 
-      {view === "assets" ? (
-        // 资产页内容暂留空，先由标签栏占位。
-        <section className="task-tab-panel" aria-label="资产" />
-      ) : loading && chains.length === 0 ? (
+      {loading && chains.length === 0 ? (
         <p className="empty-hint" role="status">
           正在加载画布…
         </p>

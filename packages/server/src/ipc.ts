@@ -220,12 +220,6 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
         );
       }
 
-      case "attackgraph:task:assets":
-        return (await service.assets(requireString(asObject(rawInput), "taskId"))) as never;
-
-      case "attackgraph:task:refresh-assets":
-        return (await service.refreshAssets(requireString(asObject(rawInput), "taskId"))) as never;
-
       case "attackgraph:task:messages": {
         const input = asObject(rawInput);
         const agent = input.agent;

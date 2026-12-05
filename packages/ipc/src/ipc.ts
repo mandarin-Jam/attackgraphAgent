@@ -92,25 +92,6 @@ export interface PostMessageInput {
   refs?: string[];
 }
 
-/** 任务资产视图：按类型分组，服务端从攻击图推导后返回。 */
-export interface TaskAssetView {
-  taskId: string;
-  revision: number;
-  groups: Record<string, AssetView[]>;
-}
-
-export interface AssetView {
-  id: string;
-  kind: string;
-  name: string;
-  canonical: string;
-  attributes: Record<string, string>;
-  firstSeenAt: string;
-  lastSeenAt: string;
-  sourceNodes: string[];
-  confidence: "confirmed" | "inferred";
-}
-
 /**
  * 请求/响应通道。键名就是 IPC 频道名，值与 `AttackgraphApiClient` 的方法签名一致。
  */
@@ -149,8 +130,6 @@ export interface AttackgraphInvokeMap {
     output: UserNodePositionResult;
   };
 
-  "attackgraph:task:assets": { input: { taskId: string }; output: TaskAssetView };
-  "attackgraph:task:refresh-assets": { input: { taskId: string }; output: TaskAssetView };
   "attackgraph:task:messages": {
     input: { taskId: string; agent?: string };
     output: { taskId: string; messages: unknown[] };

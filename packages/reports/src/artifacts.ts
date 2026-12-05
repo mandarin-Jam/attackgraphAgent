@@ -17,8 +17,6 @@ export const TASK_RUN_FILES = Object.freeze({
   vulnerabilitiesCsv: "vulnerabilities.csv",
   coverage: "coverage.json",
   sarif: "report.sarif",
-  /** Derived asset view over the task canvases. */
-  assetsJson: "assets.json",
 });
 
 export const TASK_RUN_DIRS = Object.freeze({
@@ -44,7 +42,6 @@ export interface TaskRunPaths {
   renderDir: string;
   vulnerabilitiesDir: string;
   workspaceDir: string;
-  assetsJson: string;
   messagesDir: string;
 }
 
@@ -69,7 +66,6 @@ export function taskRunPaths(runDir: string): TaskRunPaths {
     renderDir: join(runDir, TASK_RUN_DIRS.render),
     vulnerabilitiesDir: join(runDir, TASK_RUN_DIRS.vulnerabilities),
     workspaceDir: join(runDir, TASK_RUN_DIRS.workspace),
-    assetsJson: join(runDir, TASK_RUN_FILES.assetsJson),
     messagesDir: join(runDir, TASK_RUN_DIRS.messages),
   };
 }

@@ -9,7 +9,6 @@ import type {
   InvokeOutput,
   InvokeResult,
   PostMessageInput,
-  TaskAssetView,
   TaskReports,
   UserNodePositionResult,
   VulnListResult,
@@ -38,7 +37,6 @@ export type {
   ArtifactEntry,
   IndexedVulnerability,
   PostMessageInput,
-  TaskAssetView,
   TaskReports,
   UserNodePositionResult,
   VulnListResult,
@@ -196,11 +194,6 @@ export class AttackgraphApiClient {
       chain,
       ...(revision === undefined ? {} : { revision }),
     });
-  }
-
-  /** Derived asset view for the task asset page. */
-  assets(taskId: string): Promise<TaskAssetView> {
-    return this.call("attackgraph:task:assets", { taskId });
   }
 
   /** Inter-agent mailbox history for the persistent chat panel. */
