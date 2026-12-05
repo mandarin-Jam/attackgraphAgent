@@ -11,12 +11,10 @@ export interface ConfigPageApi {
   listModels(): Promise<ModelCatalog>;
   getConfig(): Promise<GlobalConfigView>;
   updateConfig(patch: GlobalConfigUpdate): Promise<GlobalConfigView>;
-  health?(): Promise<{ status: string }>;
 }
 
 export interface ConfigPageProps {
   api: ConfigPageApi;
-  serverUrl?: string | undefined;
   onClose: () => void;
 }
 
@@ -50,11 +48,10 @@ const EMPTY_FORM: FormState = { provider: "", apiKey: "", baseUrl: "", sandboxIm
  *
  * 密钥是只写的——读取时只告知是否已设置，输入框留空表示保持原值。
  */
-export function ConfigPage({ api, serverUrl, onClose }: ConfigPageProps) {
+export function ConfigPage({ api, onClose }: ConfigPageProps) {
   const [config, setConfig] = useState<GlobalConfigView | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
-  const [health, setHealth] = useState<string>("checking");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -73,21 +70,15 @@ export function ConfigPage({ api, serverUrl, onClose }: ConfigPageProps) {
 
   const load = useCallback(() => {
     setLoading(true);
-    void Promise.all([
-      api.getConfig(),
-      api.listModels(),
-      api.health === undefined ? Promise.resolve({ status: "ok" }) : api.health(),
-    ])
-      .then(([next, models, ping]) => {
+    void Promise.all([api.getConfig(), api.listModels()])
+      .then(([next, models]) => {
         if (!activeRef.current) return;
         adopt(next);
         setCatalog(models);
-        setHealth(ping.status);
         setError(null);
       })
       .catch((reason: unknown) => {
         if (!activeRef.current) return;
-        setHealth("down");
         setError(messageOf(reason));
       })
       .finally(() => {
@@ -143,34 +134,24 @@ export function ConfigPage({ api, serverUrl, onClose }: ConfigPageProps) {
       });
   }, [adopt, api, form]);
 
-  const clearKey = useCallback(() => {
-    setSaving(true);
-    void api
-      .updateConfig({ model: { clear_api_key: true } })
-      .then((next) => {
-        if (!activeRef.current) return;
-        adopt(next);
-        setSaved(true);
-        setError(null);
-      })
-      .catch((reason: unknown) => {
-        if (activeRef.current) setError(messageOf(reason));
-      })
-      .finally(() => {
-        if (activeRef.current) setSaving(false);
-      });
-  }, [adopt, api]);
-
   const models = catalog?.models ?? [];
-  const catalogErrors = catalog?.errors ?? [];
   const hasKey = config?.model?.has_api_key === true;
   const needsBaseUrl = form.provider === "openai-compatible";
 
   return (
     <div className="config-page">
       <header className="config-page-header">
-        <h2>配置</h2>
+        <button
+          type="button"
+          className="config-page-back"
+          onClick={onClose}
+          aria-label="返回"
+          title="返回"
+        >
+          ←
+        </button>
         <div className="config-page-header-actions">
+          {saved && <span className="config-saved">已保存</span>}
           <button
             type="button"
             className="button button-primary"
@@ -179,49 +160,21 @@ export function ConfigPage({ api, serverUrl, onClose }: ConfigPageProps) {
           >
             {saving ? "保存中…" : "保存"}
           </button>
-          <button
-            type="button"
-            className="button button-small"
-            onClick={clearKey}
-            disabled={saving || !hasKey}
-            title="删除已保存的 API Key"
-          >
-            清除密钥
-          </button>
-          <button type="button" className="button button-small" onClick={load} disabled={loading}>
-            重新读取
-          </button>
-          <button type="button" className="button button-small" onClick={onClose} title="返回">
-            返回
-          </button>
-          {saved && <span className="config-saved">已保存</span>}
         </div>
       </header>
 
       <div className="config-page-body">
-        <section className="config-section">
-          <h3>运行环境</h3>
-          <dl className="config-kv">
-            <dt>后端</dt>
-            <dd className={health === "ok" ? "config-ok" : "config-bad"}>
-              {health === "checking" ? "连接中…" : health === "ok" ? "正常" : "不可达"}
-            </dd>
-            {serverUrl !== undefined && (
-              <>
-                <dt>地址</dt>
-                <dd className="mono">{serverUrl}</dd>
-              </>
-            )}
-            {config !== null && (
-              <>
-                <dt>配置文件</dt>
-                <dd className="mono" title={config.path}>
-                  {config.path}
-                </dd>
-              </>
-            )}
-          </dl>
-        </section>
+        {config !== null && (
+          <section className="config-section">
+            <h3>配置文件</h3>
+            <dl className="config-kv">
+              <dt>路径</dt>
+              <dd className="mono" title={config.path}>
+                {config.path}
+              </dd>
+            </dl>
+          </section>
+        )}
 
         <section className="config-section">
           <h3>模型</h3>
@@ -300,15 +253,6 @@ export function ConfigPage({ api, serverUrl, onClose }: ConfigPageProps) {
                 <li key={model.value}>
                   <span className="config-model-id mono">{model.model}</span>
                   <span className="config-model-owner">{model.provider}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {catalogErrors.length > 0 && (
-            <ul className="config-error-list">
-              {catalogErrors.map((item) => (
-                <li key={`${item.provider}:${item.message}`}>
-                  {item.provider}: {item.message}
                 </li>
               ))}
             </ul>

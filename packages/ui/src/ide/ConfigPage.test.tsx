@@ -19,7 +19,6 @@ const makeApi = (overrides: Partial<Api> = {}): Api => ({
   listModels: vi.fn(async () => ({ models: [], errors: [] })),
   getConfig: vi.fn(async () => view()),
   updateConfig: vi.fn(async () => view()),
-  health: vi.fn(async () => ({ status: "ok" })),
   ...overrides,
 });
 
@@ -47,7 +46,7 @@ describe("ConfigPage", () => {
   it("saves provider, base url and sandbox image", async () => {
     const updateConfig = vi.fn(async (_patch: GlobalConfigUpdate) => view());
     render(<ConfigPage api={makeApi({ updateConfig })} onClose={vi.fn()} />);
-    await screen.findByText("运行环境");
+    await screen.findByText("配置文件");
 
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "openai" } });
     fireEvent.change(screen.getByPlaceholderText(/留空使用提供商默认地址/), {
@@ -68,7 +67,7 @@ describe("ConfigPage", () => {
   it("omits api_key when the field is left blank", async () => {
     const updateConfig = vi.fn(async (_patch: GlobalConfigUpdate) => view());
     render(<ConfigPage api={makeApi({ updateConfig })} onClose={vi.fn()} />);
-    await screen.findByText("运行环境");
+    await screen.findByText("配置文件");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateConfig).toHaveBeenCalled());
     expect(updateConfig.mock.calls[0]?.[0].model?.api_key).toBeUndefined();
@@ -77,7 +76,7 @@ describe("ConfigPage", () => {
   it("sends the typed api key when provided", async () => {
     const updateConfig = vi.fn(async (_patch: GlobalConfigUpdate) => view());
     render(<ConfigPage api={makeApi({ updateConfig })} onClose={vi.fn()} />);
-    await screen.findByText("运行环境");
+    await screen.findByText("配置文件");
     fireEvent.change(screen.getByPlaceholderText("尚未设置"), {
       target: { value: "sk-secret" },
     });
@@ -86,37 +85,9 @@ describe("ConfigPage", () => {
     expect(updateConfig.mock.calls[0]?.[0].model?.api_key).toBe("sk-secret");
   });
 
-  it("clears the stored key explicitly", async () => {
-    const updateConfig = vi.fn(async (_patch: GlobalConfigUpdate) =>
-      view({ model: { has_api_key: false } }),
-    );
-    render(
-      <ConfigPage
-        api={makeApi({
-          getConfig: vi.fn(async () => view({ model: { has_api_key: true } })),
-          updateConfig,
-        })}
-        onClose={vi.fn()}
-      />,
-    );
-    await screen.findByText("已设置");
-    fireEvent.click(screen.getByRole("button", { name: "清除密钥" }));
-    await waitFor(() =>
-      expect(updateConfig).toHaveBeenCalledWith({ model: { clear_api_key: true } }),
-    );
-  });
-
-  it("disables clearing when no key is stored", async () => {
-    render(<ConfigPage api={makeApi()} onClose={vi.fn()} />);
-    await screen.findByText("运行环境");
-    expect((screen.getByRole("button", { name: "清除密钥" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-  });
-
   it("marks base url as required for openai-compatible", async () => {
     render(<ConfigPage api={makeApi()} onClose={vi.fn()} />);
-    await screen.findByText("运行环境");
+    await screen.findByText("配置文件");
     fireEvent.change(screen.getByRole("combobox"), {
       target: { value: "openai-compatible" },
     });
@@ -149,7 +120,7 @@ describe("ConfigPage", () => {
         onClose={vi.fn()}
       />,
     );
-    await screen.findByText("运行环境");
+    await screen.findByText("配置文件");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
@@ -157,13 +128,29 @@ describe("ConfigPage", () => {
     );
   });
 
-  it("closes on Escape and on the 返回 button", async () => {
+  it("closes on Escape and on the back button", async () => {
     const onClose = vi.fn();
     render(<ConfigPage api={makeApi()} onClose={onClose} />);
-    await screen.findByText("配置");
+    await screen.findByText("配置文件");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "返回" }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not render the catalog error list", async () => {
+    render(
+      <ConfigPage
+        api={makeApi({
+          listModels: vi.fn(async () => ({
+            models: [],
+            errors: [{ provider: "deepseek", message: "缺少 API Key" }],
+          })),
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    await screen.findByText("配置文件");
+    expect(screen.queryByText(/缺少 API Key/)).toBeNull();
   });
 });
