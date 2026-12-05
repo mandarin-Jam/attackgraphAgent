@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { toInvokeFailure } from "./ipc.js";
 
 describe("toInvokeFailure", () => {
@@ -64,6 +64,38 @@ describe("createIpcBridge", () => {
     await expect(bridge.invoke("attackgraph:nope" as never, undefined as never)).rejects.toThrow(
       /未知的 IPC 通道/,
     );
+  });
+
+  it("reads the live config store for model discovery", async () => {
+    let config: unknown = {};
+    const store = {
+      read: async () => ({}) as never,
+      update: async () => ({}) as never,
+      providerSettings: async () => config as never,
+    };
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ data: [{ id: "m1" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { createIpcBridge } = await import("./ipc.js");
+    const bridge = createIpcBridge({ service: service(), configStore: store });
+
+    const before = await bridge.invoke("attackgraph:models", undefined as never);
+    expect(before.models).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    config = { model: { provider: "deepseek", api_key: "k" } };
+    const after = await bridge.invoke("attackgraph:models", undefined as never);
+    expect(after.models.map((model) => model.value)).toEqual(["deepseek/m1"]);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("pushes the initial status event to new subscribers", async () => {

@@ -1,5 +1,6 @@
 import type { TaskConfigFile, TaskRecord } from "@attackgraph/shared";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { errorText, logError, logInfo } from "../logs/log-store.js";
 
 /**
  * 「文件 → 新建任务」的任务创建弹窗。
@@ -122,9 +123,15 @@ export function CreateTaskDialog({ api, onCreated, onClose, defaultModel }: Crea
       .createTask(config)
       .then((task) => {
         if (!activeRef.current) return;
+        if (task.outcome === "error") {
+          logError("task.create", task.errorSummary ?? "任务创建后启动失败");
+        } else {
+          logInfo("task.create", `已创建任务 ${task.name}`);
+        }
         onCreated(task);
       })
       .catch((reason: unknown) => {
+        logError("task.create", errorText(reason));
         if (activeRef.current) setError(messageOf(reason));
       })
       .finally(() => {

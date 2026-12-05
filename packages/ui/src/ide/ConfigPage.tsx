@@ -6,6 +6,7 @@ import type {
 } from "@attackgraph/shared";
 import { MODEL_PROVIDERS } from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { errorText, logError, logInfo } from "../logs/log-store.js";
 
 export interface ConfigPageApi {
   listModels(): Promise<ModelCatalog>;
@@ -78,6 +79,7 @@ export function ConfigPage({ api, onClose }: ConfigPageProps) {
         setError(null);
       })
       .catch((reason: unknown) => {
+        logError("config", errorText(reason));
         if (!activeRef.current) return;
         setError(messageOf(reason));
       })
@@ -117,6 +119,7 @@ export function ConfigPage({ api, onClose }: ConfigPageProps) {
     void api
       .updateConfig(patch)
       .then((next) => {
+        logInfo("config", "配置已保存");
         if (!activeRef.current) return;
         adopt(next);
         setSaved(true);
@@ -127,6 +130,7 @@ export function ConfigPage({ api, onClose }: ConfigPageProps) {
         });
       })
       .catch((reason: unknown) => {
+        logError("config", errorText(reason));
         if (activeRef.current) setError(messageOf(reason));
       })
       .finally(() => {

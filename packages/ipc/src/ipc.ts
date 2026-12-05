@@ -174,6 +174,8 @@ export type TaskStatusPayload = {
   status: string;
   pauseReason?: string;
   outcome?: string;
+  errorSummary?: string;
+  endedAt?: string;
 };
 
 export type GraphRevisionPayload = { chain: string; revision: number };

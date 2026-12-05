@@ -23,7 +23,7 @@ function requireSettings(settings: ModelProviderSettings | undefined): ModelProv
   if (settings === undefined || settings.apiKey.trim().length === 0) {
     throw new AttackgraphError(
       "AGENT_ERROR",
-      "未配置模型 API Key，请在 ~/.config/attackgraph/config.yaml 设置 model.api_key",
+      "未配置模型 API Key，请在配置页填写模型 API Key（config.yaml 的 model.api_key）",
     );
   }
   return settings;

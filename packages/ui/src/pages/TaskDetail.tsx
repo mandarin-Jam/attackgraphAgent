@@ -13,6 +13,7 @@ import {
 import type { CanvasApi } from "../canvas/CanvasPane.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
 import type { ChatReference } from "../components/ChatPanel.js";
+import { errorText, logError } from "../logs/log-store.js";
 
 /** UI-3/UI-5/UI-6/UI-7: tabbed canvases, refs, reports, and live updates. */
 
@@ -84,6 +85,16 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** 任务运行时长；超过 1 小时显示 `H:MM:SS`，否则 `MM:SS`。 */
+export function formatRunTime(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
 export interface TaskDetailProps {
   task: TaskRecord;
   client: TaskDetailApi;
@@ -114,8 +125,24 @@ export function TaskDetail({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [streamState, setStreamState] = useState<TaskStreamState>("connecting");
+  const [now, setNow] = useState(() => Date.now());
   const activeRef = useRef(true);
   const refRequestRef = useRef(0);
+
+  // 运行中的任务每秒刷新一次已运行时长；终态使用 endedAt，不再跳动。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the clock on task switch
+  useEffect(() => {
+    setNow(Date.now());
+    if (task.status !== "running") return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [task.id, task.status]);
+
+  const startedAtMs = Date.parse(task.createdAt);
+  const endedAtMs = task.endedAt === undefined ? Number.NaN : Date.parse(task.endedAt);
+  const elapsedMs = Number.isFinite(startedAtMs)
+    ? Math.max(0, (Number.isFinite(endedAtMs) ? endedAtMs : now) - startedAtMs)
+    : 0;
 
   const refresh = useCallback(async () => {
     try {
@@ -129,11 +156,18 @@ export function TaskDetail({
       );
       setError(null);
     } catch (reason) {
+      logError("task", errorText(reason));
       if (activeRef.current) setError(messageOf(reason));
     } finally {
       if (activeRef.current) setLoading(false);
     }
   }, [client, task.id]);
+
+  // 任务以 error 结束时在输出栏留痕；事件流可能因订阅时机错过，这里兜底。
+  useEffect(() => {
+    if (task.outcome !== "error") return;
+    logError("task", `任务 ${task.id} 失败：${task.errorSummary ?? "未知错误"}`);
+  }, [task.id, task.outcome, task.errorSummary]);
 
   useEffect(() => {
     activeRef.current = true;
@@ -272,6 +306,13 @@ export function TaskDetail({
         </div>
       )}
 
+      {task.outcome === "error" && (
+        <div className="alert alert-error" role="alert">
+          任务因错误结束
+          {task.errorSummary === undefined ? "。" : `：${task.errorSummary}`}
+        </div>
+      )}
+
       {loading && chains.length === 0 ? (
         <p className="empty-hint" role="status">
           正在加载画布…
@@ -313,8 +354,8 @@ export function TaskDetail({
                 );
               })}
             </div>
-            <span className="chain-tab-count" role="status">
-              {chains.length} 个画布
+            <span className="chain-tab-runtime" role="status" title="任务已运行时间">
+              运行 {formatRunTime(elapsedMs)}
             </span>
           </div>
 

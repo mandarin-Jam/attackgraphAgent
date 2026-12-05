@@ -14,6 +14,7 @@ import {
   type ModelCatalog,
   type ModelProviderSettings,
   TaskConfigFileSchema,
+  toModelProviderSettings,
 } from "@attackgraph/shared";
 import type { ConfigStore } from "./config-store.js";
 import type { EventHub } from "./event-hub.js";
@@ -107,10 +108,15 @@ export interface IpcBridge {
 export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
   const { service } = options;
   const fanout = new EventFanout();
+  // Read the config store per request so a key saved in the config page is
+  // reflected without restarting the app.
   const catalog: () => Promise<ModelCatalog> =
     options.modelCatalog ??
-    (() =>
-      discoverModels(options.modelConfig === undefined ? {} : { config: options.modelConfig }));
+    (async () => {
+      const live = await options.configStore?.providerSettings();
+      const config = live === undefined ? options.modelConfig : toModelProviderSettings(live.model);
+      return discoverModels(config === undefined ? {} : { config });
+    });
 
   // 服务端把结构化事件投进 EventHub；这里订阅同名频道，转发给 IPC 订阅者。
   const hub: EventHub<TaskEvent> = service.hub;

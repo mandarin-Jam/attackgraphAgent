@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ACTIVE_CHAIN_STORAGE_PREFIX,
+  formatRunTime,
   readActiveChain,
   TaskDetail,
   type TaskDetailApi,
@@ -42,6 +43,15 @@ vi.mock("../canvas/CanvasPane.js", () => ({
     </div>
   ),
 }));
+
+describe("formatRunTime", () => {
+  it("formats seconds, minutes, and hours", () => {
+    expect(formatRunTime(0)).toBe("00:00");
+    expect(formatRunTime(65_000)).toBe("01:05");
+    expect(formatRunTime(3_725_000)).toBe("1:02:05");
+    expect(formatRunTime(-5)).toBe("00:00");
+  });
+});
 
 function graphNode(overrides: Partial<GraphNode> = {}): GraphNode {
   return {

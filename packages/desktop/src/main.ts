@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { ATTACKGRAPH_EVENT_CHANNEL, type InvokeChannel, type InvokeResult } from "@attackgraph/ipc";
 import { toInvokeFailure } from "@attackgraph/server";
-import { toModelProviderSettings } from "@attackgraph/shared";
 import {
   app,
   BrowserWindow,
@@ -232,8 +231,6 @@ async function startBackend(): Promise<void> {
   if (state.data === null) return;
   const { AgentTaskExecutor, TaskService, VulnIndex } = await import("@attackgraph/server");
   const configStore = new FileConfigStore();
-  const globalConfig = await configStore.providerSettings();
-  const modelConfig = toModelProviderSettings(globalConfig?.model);
   const configDir = defaultConfigDir();
 
   await service.start({
@@ -243,11 +240,9 @@ async function startBackend(): Promise<void> {
       const vulnIndex = new VulnIndex({ dbPath: layout.dbPath });
       // 没有 executor 时 startTask 只会把状态改成 running 然后什么也不做，
       // 任务会永远停在「运行中」而没有任何事件。
+      // 传入 configStore 而不是快照配置：配置页保存后无需重启即可生效。
       const executor = new AgentTaskExecutor({
-        ...(modelConfig === undefined ? {} : { modelConfig }),
-        ...(globalConfig?.sandbox?.image === undefined
-          ? {}
-          : { toolsetImage: globalConfig.sandbox.image }),
+        configStore,
         toolsFile: join(configDir, "tools.json"),
         skillsDir: join(configDir, "skills"),
       });

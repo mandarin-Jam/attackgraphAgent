@@ -98,6 +98,9 @@ export interface TaskStatusPayload {
   status: string;
   pauseReason?: string;
   outcome?: string;
+  errorSummary?: string;
+  /** 终态结束时间；运行中的任务没有该字段。 */
+  endedAt?: string;
 }
 
 export interface GraphRevisionPayload {
@@ -118,6 +121,8 @@ export function taskStatusEvent(record: TaskRecord): TaskEvent {
       status: record.status,
       ...(record.pauseReason === undefined ? {} : { pauseReason: record.pauseReason }),
       ...(record.outcome === undefined ? {} : { outcome: record.outcome }),
+      ...(record.errorSummary === undefined ? {} : { errorSummary: record.errorSummary }),
+      ...(record.endedAt === undefined ? {} : { endedAt: record.endedAt }),
     },
   };
 }

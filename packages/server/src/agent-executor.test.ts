@@ -241,6 +241,58 @@ describe("SVC-3 Agent runtime wiring", () => {
     expect((await service.reports(task.id)).summary).toContain("执行摘要");
   });
 
+  it("resolves model settings from the config store on every start", async () => {
+    let reads = 0;
+    const executor = new AgentTaskExecutor({
+      configStore: {
+        read: async () => ({}) as never,
+        update: async () => ({}) as never,
+        providerSettings: async () => {
+          reads += 1;
+          return { model: { provider: "deepseek", api_key: "k" } };
+        },
+      },
+      runnerFactory: () => ({
+        run: async () => ({
+          output: "ok",
+          turns: 1,
+          usage: { inputTokens: 1, outputTokens: 1 },
+        }),
+      }),
+    });
+    service = new TaskService({ runsRoot: root, executor });
+    await service.init();
+
+    const first = await service.createTask(baseConfig);
+    await service.resumeTask(first.id);
+    await waitFor(() => service?.getTask(first.id).status === "completed");
+    expect(reads).toBe(1);
+
+    const second = await service.createTask(baseConfig);
+    await service.resumeTask(second.id);
+    await waitFor(() => service?.getTask(second.id).status === "completed");
+    expect(reads).toBe(2);
+  });
+
+  it("records a missing model key from the live config as an error outcome", async () => {
+    const executor = new AgentTaskExecutor({
+      configStore: {
+        read: async () => ({}) as never,
+        update: async () => ({}) as never,
+        providerSettings: async () => ({}),
+      },
+    });
+    service = new TaskService({ runsRoot: root, executor });
+    await service.init();
+
+    const task = await service.createTask(baseConfig);
+    const started = await service.resumeTask(task.id);
+
+    expect(started.status).toBe("completed");
+    expect(started.outcome).toBe("error");
+    expect(started.errorSummary).toMatch(/API Key/);
+  });
+
   it("pauses at a checkpoint and can resume again", async () => {
     let runs = 0;
     const blocking: AgentTaskExecutor = new AgentTaskExecutor({

@@ -6,6 +6,7 @@ import {
   ChatPanel,
   type ChatReference,
 } from "./components/ChatPanel.js";
+import { OutputPanel } from "./components/OutputPanel.js";
 import { PocPanel } from "./components/PocPanel.js";
 import { ConfigPage } from "./ide/ConfigPage.js";
 import { CreateTaskDialog } from "./ide/CreateTaskDialog.js";
@@ -14,6 +15,7 @@ import { SideSectionPane } from "./ide/SideSectionPane.js";
 import { StatusBar } from "./ide/StatusBar.js";
 import { TabBar } from "./ide/TabBar.js";
 import type { TaskAction } from "./ide/TaskContextMenu.js";
+import { taskStatusText } from "./ide/TaskContextMenu.js";
 import { TaskListPane } from "./ide/TaskListPane.js";
 import { useTheme } from "./ide/theme.js";
 import { VulnPane } from "./ide/VulnPane.js";
@@ -25,6 +27,7 @@ import {
   tabOf,
   toggleSection,
 } from "./ide/workspace-state.js";
+import { errorText, logError, logInfo } from "./logs/log-store.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { TaskDetail } from "./pages/TaskDetail.js";
 
@@ -71,11 +74,44 @@ export function App() {
   const [configOpen, setConfigOpen] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  /** 底部输出栏；Ctrl+J 切换。 */
+  const [outputCollapsed, setOutputCollapsed] = useState(false);
   /** 选中的漏洞：主区改为展示它的 PoC 文档。 */
   const [pocItem, setPocItem] = useState<IndexedVulnerability | null>(null);
   /** 配置里已选的默认模型，用于新建任务时预填。 */
   const [defaultModel, setDefaultModel] = useState<string>("");
   const activeRef = useRef(true);
+  /** 已见到的任务状态，用于只在真正变化时记一条输出。 */
+  const lastStatusRef = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    logInfo("ui", "AttackGraph 工作台已启动");
+    const onError = (event: ErrorEvent): void => {
+      logError("runtime", event.message);
+    };
+    const onRejection = (event: PromiseRejectionEvent): void => {
+      logError("runtime", errorText(event.reason));
+    };
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+    };
+  }, []);
+
+  // Ctrl+J（macOS 上 Cmd+J）折叠/展开底部输出栏，与 VS Code 一致。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      if (event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "j") return;
+      event.preventDefault();
+      setOutputCollapsed((value) => !value);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const loadTasks = useCallback(async (): Promise<TaskRecord[]> => {
     const list = await client.listTasks();
@@ -90,6 +126,7 @@ export function App() {
     activeRef.current = true;
     void loadTasks()
       .catch((reason: unknown) => {
+        logError("tasks", errorText(reason));
         if (activeRef.current) setLinkError(messageOf(reason));
       })
       .finally(() => {
@@ -119,14 +156,49 @@ export function App() {
     const offs = watchIds.split(",").map((taskId) =>
       client.watchTask(taskId, (envelope) => {
         if (envelope.event !== "task.status") return;
-        const payload = envelope.payload as { status?: unknown };
+        const payload = envelope.payload as {
+          status?: unknown;
+          outcome?: unknown;
+          errorSummary?: unknown;
+          endedAt?: unknown;
+        };
         if (typeof payload.status !== "string") return;
+
+        const previous = lastStatusRef.current.get(taskId);
+        if (previous === undefined) {
+          lastStatusRef.current.set(taskId, payload.status);
+        } else if (previous !== payload.status) {
+          lastStatusRef.current.set(taskId, payload.status);
+          if (payload.outcome === "error") {
+            const detail =
+              typeof payload.errorSummary === "string" ? payload.errorSummary : "未知错误";
+            logError("task", `任务 ${taskId} 失败：${detail}`);
+          } else {
+            logInfo("task", `任务 ${taskId} 状态：${taskStatusText(payload.status)}`);
+          }
+        }
+
         setTasks((current) =>
-          current.map((item) =>
-            item.id === taskId && item.status !== payload.status
-              ? { ...item, status: payload.status as TaskRecord["status"] }
-              : item,
-          ),
+          current.map((item) => {
+            if (item.id !== taskId) return item;
+            const next: TaskRecord = {
+              ...item,
+              status: payload.status as TaskRecord["status"],
+              outcome:
+                typeof payload.outcome === "string"
+                  ? (payload.outcome as TaskRecord["outcome"])
+                  : undefined,
+              errorSummary:
+                typeof payload.errorSummary === "string" ? payload.errorSummary : undefined,
+              endedAt: typeof payload.endedAt === "string" ? payload.endedAt : undefined,
+            };
+            const changed =
+              item.status !== next.status ||
+              item.outcome !== next.outcome ||
+              item.errorSummary !== next.errorSummary ||
+              item.endedAt !== next.endedAt;
+            return changed ? next : item;
+          }),
         );
       }),
     );
@@ -158,6 +230,7 @@ export function App() {
           setLinkError(null);
         })
         .catch((reason: unknown) => {
+          logError("task", errorText(reason));
           if (active) setLinkError(messageOf(reason));
         });
     };
@@ -241,7 +314,10 @@ export function App() {
           setTasks((current) => current.map((item) => (item.id === next.id ? next : item)));
           setLinkError(null);
         })
-        .catch((reason: unknown) => setLinkError(messageOf(reason)));
+        .catch((reason: unknown) => {
+          logError("task", errorText(reason));
+          setLinkError(messageOf(reason));
+        });
     },
     [client],
   );
@@ -349,6 +425,11 @@ export function App() {
         )}
       </div>
 
+      <OutputPanel
+        collapsed={outputCollapsed}
+        onToggle={() => setOutputCollapsed((value) => !value)}
+      />
+
       <StatusBar
         taskName={selected?.name ?? null}
         taskStatus={selected?.status ?? null}
@@ -365,6 +446,7 @@ export function App() {
           onClose={() => setCreating(false)}
           onCreated={(task) => {
             setCreating(false);
+            logInfo("task", `已创建任务 ${task.name}（${task.id}）`);
             // 创建即启动：直接打开新任务的详情页。
             activateTask(task);
             void loadTasks().catch(() => undefined);

@@ -1,10 +1,9 @@
 import { readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join, normalize, relative, resolve, sep } from "node:path";
 import type { ConfigStore } from "@attackgraph/server";
 import { createIpcBridge, type IpcBridge, type TaskService } from "@attackgraph/server";
-import { type GlobalConfig, toModelProviderSettings } from "@attackgraph/shared";
 import { type DataLayout, ensureDataLayout } from "./data-dir.js";
+import { defaultGlobalConfigPath } from "./global-config.js";
 
 /**
  * 内嵌服务：Electron 主进程在本进程里直接装配 TaskService，
@@ -55,11 +54,9 @@ export class ServerManager {
     // 漏掉它会让已存在的任务在重启后从列表里消失。
     await service.init();
 
-    const modelConfig = await loadModelConfig(options.configStore);
     const bridge = createIpcBridge({
       service,
       ...(options.configStore === undefined ? {} : { configStore: options.configStore }),
-      ...(modelConfig === undefined ? {} : { modelConfig }),
     });
 
     this.running = { bridge, service, data: layout };
@@ -72,14 +69,6 @@ export class ServerManager {
     this.running = null;
     await running.service.stop();
   }
-}
-
-async function loadModelConfig(
-  store: ConfigStore | undefined,
-): Promise<ReturnType<typeof toModelProviderSettings>> {
-  if (store === undefined) return undefined;
-  const config: GlobalConfig | undefined = await store.providerSettings();
-  return toModelProviderSettings(config?.model);
 }
 
 /** Where the packaged UI lives relative to the built main process. */
@@ -151,7 +140,7 @@ export async function readUiAsset(
   return null;
 }
 
-/** 主进程可用的配置文件路径，供「打开配置文件」使用。 */
+/** 主进程可用的配置文件路径，供「打开配置文件」使用。必须与读写配置用同一路径。 */
 export function defaultConfigPath(): string {
-  return join(homedir(), ".config", "attackgraph", "config.yaml");
+  return defaultGlobalConfigPath();
 }

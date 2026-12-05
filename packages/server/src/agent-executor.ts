@@ -63,8 +63,10 @@ import {
   type ModelProviderSettings,
   type TaskRecord,
   type TaskSpec,
+  toModelProviderSettings,
 } from "@attackgraph/shared";
 import type { Agent, ModelProvider } from "@openai/agents";
+import type { ConfigStore } from "./config-store.js";
 import {
   createEventGraphToolStore,
   type TaskExecutionControl,
@@ -84,6 +86,11 @@ export interface AgentTaskExecutorOptions {
   modelProvider?: ModelProvider;
   /** `model` block from `~/.config/attackgraph/config.yaml`. */
   modelConfig?: ModelProviderSettings;
+  /**
+   * Live config source. When set, model settings and the default sandbox image
+   * are resolved on every task start so edits made in the UI apply immediately.
+   */
+  configStore?: ConfigStore;
   /** Fake run port injection for tests. */
   runnerFactory?: (agent: Agent, request: TaskExecutionRequest) => AgentRunPort;
   /** Docker port override; defaults to the real daemon on first command. */
@@ -420,7 +427,17 @@ export class AgentTaskExecutor implements TaskExecutor {
     const control = new AgentControl();
     const reports = await loadReportBook(runDir);
 
-    const sandboxImage = spec?.sandbox?.image ?? this.options.toolsetImage;
+    // Resolve config per start: the user may have just saved the API key or
+    // changed the default image in the config page, without restarting.
+    const liveConfig = await this.options.configStore?.providerSettings();
+    const modelConfig =
+      liveConfig === undefined
+        ? this.options.modelConfig
+        : toModelProviderSettings(liveConfig.model);
+    const defaultImage =
+      liveConfig === undefined ? this.options.toolsetImage : liveConfig.sandbox?.image;
+
+    const sandboxImage = spec?.sandbox?.image ?? defaultImage;
     const shell =
       sandboxImage === undefined
         ? undefined
@@ -443,7 +460,7 @@ export class AgentTaskExecutor implements TaskExecutor {
     const providerBundle =
       this.options.modelProvider === undefined
         ? this.options.runnerFactory === undefined
-          ? createModelProvider(task.model, this.options.modelConfig)
+          ? createModelProvider(task.model, modelConfig)
           : undefined
         : { provider: this.options.modelProvider, modelName: parseModelRef(task.model).model };
     const modelName = providerBundle?.modelName ?? parseModelRef(task.model).model;

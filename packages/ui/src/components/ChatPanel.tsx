@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { errorText, logError } from "../logs/log-store.js";
 
 /**
  * 常驻对话区：user agent 的对话框。
@@ -67,7 +68,10 @@ export function ChatPanel({ taskId, api, references, onRemoveReference, onSent }
         setMessages(Array.isArray(payload?.messages) ? payload.messages : []);
         setError(null);
       })
-      .catch((reason: unknown) => setError(messageOf(reason)));
+      .catch((reason: unknown) => {
+        logError("chat", errorText(reason));
+        setError(messageOf(reason));
+      });
   }, [api, taskId]);
 
   useEffect(() => {
@@ -79,7 +83,10 @@ export function ChatPanel({ taskId, api, references, onRemoveReference, onSent }
           setMessages(Array.isArray(payload?.messages) ? payload.messages : []);
           setError(null);
         })
-        .catch((reason: unknown) => setError(messageOf(reason)));
+        .catch((reason: unknown) => {
+          logError("chat", errorText(reason));
+          setError(messageOf(reason));
+        });
     };
     fetchMessages();
     const timer = window.setInterval(fetchMessages, 5000);
@@ -114,7 +121,10 @@ export function ChatPanel({ taskId, api, references, onRemoveReference, onSent }
         onSent?.();
         load();
       })
-      .catch((reason: unknown) => setError(messageOf(reason)))
+      .catch((reason: unknown) => {
+        logError("chat", errorText(reason));
+        setError(messageOf(reason));
+      })
       .finally(() => setSending(false));
   }, [api, draft, load, onSent, references, sending, taskId]);
 
