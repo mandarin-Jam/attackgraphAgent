@@ -24,7 +24,7 @@ const valid = `---
 name: web-recon
 description: 侦察技能
 tools:
-  - run_command
+  - exec_command
 ---
 # 侦察
 先看首页。`;
@@ -42,7 +42,7 @@ description: 无工具白名单
     const skills = loadSkills(dir);
     expect(skills).toHaveLength(2);
     expect(skills.find((skill) => skill.name === "web-recon")).toMatchObject({
-      tools: ["run_command"],
+      tools: ["exec_command"],
     });
     expect(skills.find((skill) => skill.name === "no-tools")?.tools).toBeUndefined();
 

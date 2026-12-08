@@ -110,7 +110,7 @@ export class ReportToolService {
       tool({
         name: CREATE_REPORT_TOOL,
         description:
-          "归档一个已确认漏洞。仅在具备可复现 PoC 与明确安全影响时创建；同一目标/端点/CWE 的重复发现会返回已有报告。严重度与 CVSS 由服务端根据 cvss_breakdown 计算，无需填写。",
+          "归档一个已确认漏洞并写入当前任务的漏洞库。仅在具备可复现 PoC 与明确安全影响时创建；同一目标/端点/CWE 的重复发现会返回已有报告。严重度与 CVSS 由服务端根据 cvss_breakdown 计算，无需填写。",
         parameters: CreateReportInputSchema,
         execute: async (input) => json(this.create(input)),
       }),
