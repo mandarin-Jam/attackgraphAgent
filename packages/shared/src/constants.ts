@@ -1,9 +1,6 @@
 /** Event envelope version written to `events.jsonl` (DESIGN §6.1). */
 export const EVENT_SCHEMA_VERSION = 1 as const;
 
-/** Task config file schema version (IMPLEMENTATION §2.5). */
-export const TASK_CONFIG_VERSION = 1 as const;
-
 /** Chain names: `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}` (DESIGN §4.2). */
 export const CHAIN_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 

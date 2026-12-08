@@ -17,8 +17,7 @@ export interface CreateTaskInput {
   name: string;
   targets: string[];
   model: string;
-  configPath?: string;
-  /** Optional overrides used by tests and the CLI resume path. */
+  /** Optional overrides used by tests. */
   id?: string;
   chain?: string;
   now?: string;
@@ -86,7 +85,6 @@ export class TaskRegistry {
       model: input.model,
       status: "pending",
       createdAt: now,
-      ...(input.configPath === undefined ? {} : { configPath: input.configPath }),
       runDir: taskRunDir(this.runsRoot, id),
       chains: [input.chain ?? "root"],
     });
