@@ -4,8 +4,9 @@ const LABELS: Record<TaskState, string> = {
   pending: "等待中",
   running: "运行中",
   paused: "已暂停",
-  completed: "已完成",
+  completed: "已总结",
   cancelled: "已取消",
+  archived: "已归档",
 };
 
 export interface StatusBadgeProps {

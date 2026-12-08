@@ -74,6 +74,9 @@ export function transitionTask(
     case "cancelled": {
       return { ...clearLifecycle(record), status: "cancelled", endedAt: now };
     }
+    case "archived": {
+      return { ...clearLifecycle(record), status: "archived", endedAt: now };
+    }
     case "pending": {
       return clearLifecycle(record);
     }

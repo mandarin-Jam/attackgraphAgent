@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-export type TaskAction = "pause" | "resume" | "cancel";
+export type TaskAction = "pause" | "resume" | "cancel" | "archive" | "delete";
 
 export interface ContextMenuItem {
   action: TaskAction;
@@ -96,13 +96,28 @@ export function menuItemsFor(status: string): ContextMenuItem[] {
     {
       action: "resume",
       label: "恢复",
-      disabled: status !== "pending" && status !== "paused",
+      // `completed` resumes too: continue a summarized task with new input.
+      disabled: status !== "pending" && status !== "paused" && status !== "completed",
     },
     {
       action: "cancel",
       label: "取消",
-      disabled: status !== "pending" && status !== "running" && status !== "paused",
+      disabled:
+        status !== "pending" &&
+        status !== "running" &&
+        status !== "paused" &&
+        status !== "completed",
     },
+    {
+      action: "archive",
+      label: "归档",
+      disabled:
+        status !== "pending" &&
+        status !== "running" &&
+        status !== "paused" &&
+        status !== "completed",
+    },
+    { action: "delete", label: "删除", disabled: false },
   ];
 }
 
@@ -111,8 +126,9 @@ export const TASK_STATUS_TEXT: Readonly<Record<string, string>> = Object.freeze(
   pending: "待开始",
   running: "运行中",
   paused: "已暂停",
-  completed: "已完成",
+  completed: "已总结",
   cancelled: "已取消",
+  archived: "已归档",
 });
 
 export function taskStatusText(status: string): string {

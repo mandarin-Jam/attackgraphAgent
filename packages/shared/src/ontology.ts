@@ -96,6 +96,18 @@ export const NODE_STATUS_DEFINITIONS = [
   { status: "abandoned", label: "ABANDONED", description: "主动放弃，不再恢复。" },
 ] as const satisfies readonly NodeStatusDefinition[];
 
+/**
+ * Communication node roles, mirroring the mailbox kind that produced the node.
+ * A `reply` is the receipt for a request/inform handled by the recipient; it
+ * belongs to the node that was suspended while the message was processed.
+ * `request`/`inform` are the sender's own message and stay in the main chain.
+ */
+export const COMMUNICATION_KINDS = ["request", "inform", "reply"] as const;
+
+export type CommunicationKind = (typeof COMMUNICATION_KINDS)[number];
+
+export const CommunicationKindSchema = z.enum(COMMUNICATION_KINDS);
+
 /** Edge line styles. */
 export const EDGE_STYLES = ["", "dashed"] as const;
 
@@ -103,8 +115,19 @@ export const NodeTypeSchema = z.enum(NODE_TYPES);
 export const NodeStatusSchema = z.enum(NODE_STATUSES);
 export const EdgeStyleSchema = z.enum(EDGE_STYLES);
 
-/** Task lifecycle states. */
-export const TASK_STATES = ["pending", "running", "paused", "completed", "cancelled"] as const;
+/**
+ * Task lifecycle states. `completed` means the agent summarized its findings and
+ * is waiting for a follow-up instruction; `archived` is the true end state that
+ * also releases the sandbox container and stops the loop.
+ */
+export const TASK_STATES = [
+  "pending",
+  "running",
+  "paused",
+  "completed",
+  "cancelled",
+  "archived",
+] as const;
 
 export type TaskState = (typeof TASK_STATES)[number];
 
@@ -124,7 +147,7 @@ export type TaskOutcome = (typeof TASK_OUTCOMES)[number];
 
 export const TaskOutcomeSchema = z.enum(TASK_OUTCOMES);
 
-/** Agent roles. root orchestrates, task executes, user relays intent. */
-export const AGENT_ROLES = ["root", "task", "user"] as const;
+/** Agent roles. composer orchestrates, task executes. */
+export const AGENT_ROLES = ["composer", "task"] as const;
 
 export type AgentRole = (typeof AGENT_ROLES)[number];

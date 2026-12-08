@@ -31,7 +31,7 @@ export interface TaskDetailApi extends CanvasApi {
   watchTask?(taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void): () => void;
   pauseTask?(taskId: string): Promise<TaskRecord>;
   resumeTask?(taskId: string): Promise<TaskRecord>;
-  cancelTask?(taskId: string): Promise<TaskRecord>;
+  cancelTask?(taskId: string): Promise<void>;
   setUserNodePosition?(
     taskId: string,
     chain: string,

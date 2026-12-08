@@ -11,14 +11,17 @@ import {
   formatZodError,
   GlobalConfigUpdateSchema,
   isAttackgraphError,
+  type LogQuery,
   type ModelCatalog,
   type ModelProviderSettings,
-  TaskConfigFileSchema,
+  TaskAttachmentUploadSchema,
+  TaskCreateRequestSchema,
   toModelProviderSettings,
 } from "@attackgraph/shared";
+import type { AppLogger } from "./app-logger.js";
 import type { ConfigStore } from "./config-store.js";
 import type { EventHub } from "./event-hub.js";
-import type { TaskEvent, TaskService, VulnScope } from "./task-service.js";
+import type { TaskEvent, TaskService } from "./task-service.js";
 
 /**
  * IPC 传输层：渲染进程与主进程之间的请求分发，不经过网络。
@@ -44,12 +47,8 @@ export interface IpcBridgeOptions {
   modelCatalog?: () => Promise<ModelCatalog>;
   /** Extra channels owned by the host (desktop shell), e.g. shell/workspace. */
   extra?: Partial<Record<keyof AttackgraphInvokeMap, (input: never) => Promise<unknown>>>;
-}
-
-function parseVulnScope(value: unknown): VulnScope {
-  if (value === undefined || value === null || value === "" || value === "all") return "all";
-  if (value === "current") return "current";
-  throw new AttackgraphError("VALIDATION_ERROR", "scope must be current or all", { value });
+  /** Application log store; defaults to the service's logger. */
+  logger?: AppLogger;
 }
 
 function asObject(input: unknown): Record<string, unknown> {
@@ -107,6 +106,7 @@ export interface IpcBridge {
 
 export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
   const { service } = options;
+  const logger = options.logger ?? service.logger;
   const fanout = new EventFanout();
   // Read the config store per request so a key saved in the config page is
   // reflected without restarting the app.
@@ -162,13 +162,34 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
         return service.getTask(requireString(asObject(rawInput), "taskId"));
 
       case "attackgraph:tasks:create": {
-        const parsed = TaskConfigFileSchema.safeParse(rawInput);
+        // 兼容只传 TaskSpec 的旧调用：默认创建即启动。
+        const isWrapped = typeof rawInput === "object" && rawInput !== null && "spec" in rawInput;
+        const parsed = isWrapped
+          ? TaskCreateRequestSchema.safeParse(rawInput)
+          : TaskCreateRequestSchema.safeParse({ spec: rawInput, start: true });
         if (!parsed.success) {
           throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error));
         }
-        const created = await service.createTask(parsed.data);
-        // 创建即启动：与 HTTP 语义保持一致。
-        return service.startTask(created.id);
+        const created = await service.createTask(parsed.data.spec);
+        // 创建即启动：与 HTTP 语义保持一致；显式 start:false 时留给 tasks:start。
+        return parsed.data.start === false ? created : service.startTask(created.id);
+      }
+
+      case "attackgraph:tasks:start":
+        return service.startTask(requireString(asObject(rawInput), "taskId"));
+
+      case "attackgraph:tasks:attach": {
+        const input = asObject(rawInput);
+        const taskId = requireString(input, "taskId");
+        const files = input.files;
+        if (!Array.isArray(files)) {
+          throw new AttackgraphError("VALIDATION_ERROR", "files 必须是数组");
+        }
+        const parsed = TaskAttachmentUploadSchema.safeParse({ taskId, files });
+        if (!parsed.success) {
+          throw new AttackgraphError("VALIDATION_ERROR", formatZodError(parsed.error));
+        }
+        return { taskId, attachments: await service.attachFiles(parsed.data) };
       }
 
       case "attackgraph:tasks:delete":
@@ -183,6 +204,9 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
 
       case "attackgraph:tasks:cancel":
         return service.cancelTask(requireString(asObject(rawInput), "taskId"));
+
+      case "attackgraph:tasks:archive":
+        return service.archiveTask(requireString(asObject(rawInput), "taskId"));
 
       case "attackgraph:chains:list":
         return service.chains(requireString(asObject(rawInput), "taskId"));
@@ -247,16 +271,36 @@ export function createIpcBridge(options: IpcBridgeOptions): IpcBridge {
       case "attackgraph:task:reports":
         return service.reports(requireString(asObject(rawInput), "taskId"));
 
+      case "attackgraph:sandbox-shell:target":
+        return service.sandboxShellTarget(requireString(asObject(rawInput), "taskId"));
+
       case "attackgraph:vulns:list": {
         const query = (rawInput ?? {}) as VulnQuery;
-        const scope = parseVulnScope(query.scope);
-        return service.listVulnerabilities(query, scope);
+        return service.listVulnerabilities(query);
       }
 
-      case "attackgraph:vulns:stats": {
-        const input = asObject(rawInput ?? {});
-        return service.vulnerabilityStats(parseVulnScope(input.scope ?? "all"));
+      case "attackgraph:vulns:get":
+        return service.getVulnerability(requireString(asObject(rawInput), "uid"));
+
+      case "attackgraph:vulns:stats":
+        return service.vulnerabilityStats();
+
+      case "attackgraph:logs:list": {
+        const query = (rawInput ?? {}) as LogQuery;
+        return logger.list(query);
       }
+
+      case "attackgraph:logs:append": {
+        const stored = logger.ingest(rawInput, "ui");
+        return { accepted: stored !== undefined };
+      }
+
+      case "attackgraph:logs:clear":
+        logger.clear();
+        return { cleared: true };
+
+      case "attackgraph:logs:file":
+        return { path: logger.filePath };
 
       default:
         throw new AttackgraphError("NOT_FOUND", "未知的 IPC 通道", { channel });

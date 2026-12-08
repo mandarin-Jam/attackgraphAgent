@@ -27,7 +27,8 @@ import {
   tabOf,
   toggleSection,
 } from "./ide/workspace-state.js";
-import { errorText, logError, logInfo } from "./logs/log-store.js";
+import { isBenignRuntimeError } from "./logs/benign-errors.js";
+import { configureLogSink, errorText, logError, logInfo } from "./logs/log-store.js";
 import { LandingPage } from "./pages/LandingPage.js";
 import { TaskDetail } from "./pages/TaskDetail.js";
 
@@ -78,19 +79,25 @@ export function App() {
   const [outputCollapsed, setOutputCollapsed] = useState(false);
   /** 选中的漏洞：主区改为展示它的 PoC 文档。 */
   const [pocItem, setPocItem] = useState<IndexedVulnerability | null>(null);
-  /** 配置里已选的默认模型，用于新建任务时预填。 */
-  const [defaultModel, setDefaultModel] = useState<string>("");
   const activeRef = useRef(true);
   /** 已见到的任务状态，用于只在真正变化时记一条输出。 */
   const lastStatusRef = useRef(new Map<string, string>());
 
   useEffect(() => {
+    configureLogSink(client);
+    return () => configureLogSink(undefined);
+  }, [client]);
+
+  useEffect(() => {
     logInfo("ui", "AttackGraph 工作台已启动");
     const onError = (event: ErrorEvent): void => {
+      if (isBenignRuntimeError(event.message)) return;
       logError("runtime", event.message);
     };
     const onRejection = (event: PromiseRejectionEvent): void => {
-      logError("runtime", errorText(event.reason));
+      const message = errorText(event.reason);
+      if (isBenignRuntimeError(message)) return;
+      logError("runtime", message);
     };
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);
@@ -279,14 +286,6 @@ export function App() {
     if (bridge === undefined) return;
     const offNew = bridge.onNewTask(() => {
       setCreating(true);
-      // 打开弹窗前把默认模型拉回来预填，失败不影响手动输入。
-      void client
-        .listModels()
-        .then((catalog) => {
-          const first = catalog.models[0]?.value;
-          if (first !== undefined) setDefaultModel((current) => current || first);
-        })
-        .catch(() => undefined);
     });
     const offConfig = bridge.onOpenConfig(() => {
       setConfigOpen(true);
@@ -295,17 +294,49 @@ export function App() {
       offNew();
       offConfig();
     };
-  }, [client.listModels]);
+  }, []);
 
   /** 任务列表右键菜单触发的生命周期操作。 */
   const runTaskAction = useCallback(
     (task: TaskRecord, action: TaskAction) => {
+      // 从列表与标签里同时移除已消失的任务，避免继续请求。
+      const dropTask = (log: string): void => {
+        setTasks((current) => current.filter((item) => item.id !== task.id));
+        setTabs((current) => current.filter((tab) => tab.taskId !== task.id));
+        setActiveId((current) => (current === task.id ? null : current));
+        setLinkError(null);
+        logInfo("task", log);
+      };
+
+      if (action === "delete") {
+        void client
+          .deleteTask(task.id)
+          .then(() => dropTask(`已删除任务 ${task.name}（${task.id}）`))
+          .catch((reason: unknown) => {
+            logError("task", errorText(reason));
+            setLinkError(messageOf(reason));
+          });
+        return;
+      }
+
+      // 取消即终态：服务端删除任务，界面同步移除。
+      if (action === "cancel") {
+        void client
+          .cancelTask(task.id)
+          .then(() => dropTask(`已取消任务 ${task.name}（${task.id}）`))
+          .catch((reason: unknown) => {
+            logError("task", errorText(reason));
+            setLinkError(messageOf(reason));
+          });
+        return;
+      }
+
       const method =
         action === "pause"
           ? client.pauseTask
           : action === "resume"
             ? client.resumeTask
-            : client.cancelTask;
+            : client.archiveTask;
       if (method === undefined) return;
       void method
         .call(client, task.id)
@@ -353,7 +384,18 @@ export function App() {
             state={collapsed}
             onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
           >
-            <VulnPane client={client} onSelect={(item) => setPocItem(item)} />
+            <VulnPane
+              client={client}
+              onSelect={(item) => {
+                void client
+                  .getVulnerability(item.uid)
+                  .then((detail) => setPocItem(detail))
+                  .catch((reason: unknown) => {
+                    logError("vulnerability", errorText(reason));
+                    setLinkError(messageOf(reason));
+                  });
+              }}
+            />
           </SideSectionPane>
         </aside>
 
@@ -428,6 +470,8 @@ export function App() {
       <OutputPanel
         collapsed={outputCollapsed}
         onToggle={() => setOutputCollapsed((value) => !value)}
+        taskId={selected?.id ?? null}
+        sandbox={client}
       />
 
       <StatusBar
@@ -442,7 +486,6 @@ export function App() {
       {creating && (
         <CreateTaskDialog
           api={client}
-          defaultModel={defaultModel}
           onClose={() => setCreating(false)}
           onCreated={(task) => {
             setCreating(false);
