@@ -165,7 +165,7 @@ describe.skipIf(!labAvailable)("Web CTF lab", () => {
       runnerFactory: (agent) => ({
         run: async () => {
           await invoke(agent, "graph_add", {
-            chain: "root",
+            chain: "composer",
             agent: "attackgraph",
             nodes: [
               {

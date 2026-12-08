@@ -45,8 +45,8 @@ afterEach(async () => {
 describe("TaskEventStore.append", () => {
   it("assigns monotonic seq and persists JSONL", async () => {
     const events = await store();
-    const result = await events.append("root", [
-      { op: "chain.create", data: { title: "Root" } },
+    const result = await events.append("composer", [
+      { op: "chain.create", data: { title: "Composer" } },
       nodeAdd("N1"),
     ]);
 
@@ -54,44 +54,44 @@ describe("TaskEventStore.append", () => {
     expect(result.applied.map((event) => event.seq)).toEqual([1, 2]);
     expect(await fileLines()).toBe(2);
 
-    const projection = events.projectionOf("root");
+    const projection = events.projectionOf("composer");
     expect(projection.revision).toBe(2);
-    expect(projection.title).toBe("Root");
+    expect(projection.title).toBe("Composer");
     expect(projection.nodes.map((node) => node.id)).toEqual(["N1"]);
   });
 
   it("keeps independent seq per chain in one task file", async () => {
     const events = await store();
-    await events.append("root", [nodeAdd("N1")]);
+    await events.append("composer", [nodeAdd("N1")]);
     await events.append("sub", [nodeAdd("N7")]);
-    await events.append("root", [nodeAdd("N2")]);
+    await events.append("composer", [nodeAdd("N2")]);
 
-    expect(events.revisionOf("root")).toBe(2);
+    expect(events.revisionOf("composer")).toBe(2);
     expect(events.revisionOf("sub")).toBe(1);
     expect(await fileLines()).toBe(3);
 
     const reloaded = await store();
-    expect(reloaded.chainNames()).toEqual(["root", "sub"]);
-    expect(reloaded.revisionOf("root")).toBe(2);
+    expect(reloaded.chainNames()).toEqual(["composer", "sub"]);
+    expect(reloaded.revisionOf("composer")).toBe(2);
     expect(reloaded.revisionOf("sub")).toBe(1);
     expect(reloaded.projectionOf("sub").nodes.map((node) => node.id)).toEqual(["N7"]);
   });
 
   it("rejects an invalid batch atomically", async () => {
     const events = await store();
-    await events.append("root", [nodeAdd("N1")]);
+    await events.append("composer", [nodeAdd("N1")]);
 
     await expect(
-      events.append("root", [
+      events.append("composer", [
         { op: "edge.add", data: { from: "N1", to: "N9", kind: "success", style: "" } },
       ]),
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
 
-    expect(events.revisionOf("root")).toBe(1);
-    expect(events.projectionOf("root").edges).toEqual([]);
+    expect(events.revisionOf("composer")).toBe(1);
+    expect(events.projectionOf("composer").edges).toEqual([]);
     expect(await fileLines()).toBe(1);
 
-    const retry = await events.append("root", [nodeAdd("N2")]);
+    const retry = await events.append("composer", [nodeAdd("N2")]);
     expect(retry.applied[0]?.seq).toBe(2);
   });
 
@@ -99,8 +99,8 @@ describe("TaskEventStore.append", () => {
     const events = await store();
     const input = { ...nodeAdd("N1"), client_event_id: "client-1" };
 
-    const first = await events.append("root", [input]);
-    const second = await events.append("root", [input]);
+    const first = await events.append("composer", [input]);
+    const second = await events.append("composer", [input]);
 
     expect(first.applied).toHaveLength(1);
     expect(second).toMatchObject({ revision: 1, duplicates: 1 });
@@ -112,19 +112,19 @@ describe("TaskEventStore.append", () => {
     const events = await store();
     const inputs = Array.from({ length: 20 }, (_value, index) => nodeAdd(`N${index + 1}`));
 
-    const results = await Promise.all(inputs.map((input) => events.append("root", [input])));
+    const results = await Promise.all(inputs.map((input) => events.append("composer", [input])));
 
     expect(results.map((result) => result.revision).sort((a, b) => a - b)).toEqual(
       Array.from({ length: 20 }, (_value, index) => index + 1),
     );
-    expect(events.projectionOf("root").nodes).toHaveLength(20);
+    expect(events.projectionOf("composer").nodes).toHaveLength(20);
     expect(await fileLines()).toBe(20);
   });
 
   it("returns the current revision for an empty batch", async () => {
     const events = await store();
-    await events.append("root", [nodeAdd("N1")]);
-    expect(await events.append("root", [])).toMatchObject({ revision: 1, applied: [] });
+    await events.append("composer", [nodeAdd("N1")]);
+    expect(await events.append("composer", [])).toMatchObject({ revision: 1, applied: [] });
   });
 
   it("rejects invalid chain names", async () => {
@@ -136,16 +136,16 @@ describe("TaskEventStore.append", () => {
 
   it("reports damaged lines as warnings while keeping valid events", async () => {
     const events = await store();
-    await events.append("root", [nodeAdd("N1")]);
+    await events.append("composer", [nodeAdd("N1")]);
 
     const fs = await import("node:fs/promises");
     await fs.appendFile(path, "{not json\n", "utf8");
 
     const reloaded = await store();
     expect(reloaded.warnings.some((warning) => warning.code === "corrupt_line")).toBe(true);
-    expect(reloaded.projectionOf("root").nodes).toHaveLength(1);
+    expect(reloaded.projectionOf("composer").nodes).toHaveLength(1);
 
-    const appended = await reloaded.append("root", [nodeAdd("N2")]);
+    const appended = await reloaded.append("composer", [nodeAdd("N2")]);
     expect(appended.revision).toBe(2);
   });
 });
@@ -157,9 +157,9 @@ describe("TaskEventStore revision notifications", () => {
       onRevision: (chain, revision) => revisions.push([chain, revision]),
     });
 
-    await events.append("root", [nodeAdd("N1")]);
+    await events.append("composer", [nodeAdd("N1")]);
 
-    expect(revisions).toEqual([["root", 1]]);
+    expect(revisions).toEqual([["composer", 1]]);
   });
 
   it("does not notify duplicate batches", async () => {
@@ -169,8 +169,8 @@ describe("TaskEventStore revision notifications", () => {
     });
 
     const input = { ...nodeAdd("N1"), client_event_id: "once" };
-    await events.append("root", [input]);
-    await events.append("root", [input]);
+    await events.append("composer", [input]);
+    await events.append("composer", [input]);
 
     expect(revisions).toHaveLength(1);
   });

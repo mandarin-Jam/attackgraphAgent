@@ -31,7 +31,7 @@ describe("createIpcBridge", () => {
     ({
       listTasks: () => [{ id: "t-1" }],
       getTask: (id: string) => ({ id }),
-      chains: async () => [{ chain: "root" }],
+      chains: async () => [{ chain: "composer" }],
       taskStatusFrame: () => ({
         event: "task.status",
         payload: { id: "t-1", status: "running" },
@@ -46,7 +46,7 @@ describe("createIpcBridge", () => {
       { id: "t-1" },
     ]);
     await expect(bridge.invoke("attackgraph:chains:list", { taskId: "t-1" })).resolves.toEqual([
-      { chain: "root" },
+      { chain: "composer" },
     ]);
   });
 

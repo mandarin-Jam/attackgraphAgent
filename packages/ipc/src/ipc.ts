@@ -237,11 +237,33 @@ export type TaskStatusPayload = {
 
 export type GraphRevisionPayload = { chain: string; revision: number };
 export type ArtifactReadyPayload = { kind: string; path: string };
+export type VulnerabilityCreatedPayload = { id: string; title: string; severity: string };
+/** 对话区新消息（SSE 式推送，替代轮询）。 */
+export type MessagePostedPayload = {
+  id: string;
+  seq: number;
+  from: string;
+  to: string;
+  kind: string;
+  body: string;
+  refs: string[];
+  createdAt: string;
+  fromName?: string;
+  fromRole?: string;
+  toName?: string;
+  toChain?: string;
+  groupId?: string;
+  broadcast?: boolean;
+};
 
 export interface AttackgraphEventMap {
   "task.status": TaskStatusPayload;
   "graph.revision": GraphRevisionPayload;
   "artifact.ready": ArtifactReadyPayload;
+  /** 任务内新增/更新一条漏洞报告（供漏洞栏实时刷新）。 */
+  "vulnerability.created": VulnerabilityCreatedPayload;
+  /** 对话区新消息（供聊天面板实时追加）。 */
+  "message.posted": MessagePostedPayload;
 }
 
 export type AttackgraphEventName = keyof AttackgraphEventMap;

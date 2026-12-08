@@ -97,7 +97,12 @@ export class AppLogger {
     return join(this.dir ?? "", APP_LOG_FILE);
   }
 
-  log(level: LogLevel, scope: string, message: string, source: LogSource = this.defaultSource): void {
+  log(
+    level: LogLevel,
+    scope: string,
+    message: string,
+    source: LogSource = this.defaultSource,
+  ): void {
     this.counter += 1;
     const record: LogRecord = {
       id: `${this.now().getTime().toString(36)}-${this.counter.toString(36)}`,
@@ -243,6 +248,19 @@ export const NULL_LOGGER: AppLoggerLike = Object.freeze({
 });
 
 /**
+ * Upstream deprecation notices that say nothing about this application.
+ * `fs.Stats` is instantiated inside Electron itself on every boot, so the
+ * warning repeats once per launch and cannot be fixed from here.
+ */
+export const IGNORED_PROCESS_WARNINGS: readonly RegExp[] = Object.freeze([
+  /^fs\.Stats constructor is deprecated/,
+]);
+
+export function isIgnoredProcessWarning(message: string): boolean {
+  return IGNORED_PROCESS_WARNINGS.some((pattern) => pattern.test(message));
+}
+
+/**
  * Route process-level failures into the app log. Installed once by the desktop
  * main process; the handler never rethrows, so Electron does not show a modal
  * dialog for a single unhandled rejection.
@@ -259,6 +277,7 @@ export function installProcessLogHandlers(
     logger.error("process", `unhandledRejection: ${describeError(reason)}`);
   };
   const onWarning = (warning: Error): void => {
+    if (isIgnoredProcessWarning(warning.message)) return;
     logger.warn("process", `warning: ${warning.message}`);
   };
 

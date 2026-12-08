@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { TaskSpec } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TaskExecutor } from "./task-executor.js";
-import { TaskService } from "./task-service.js";
+import { type TaskEvent, TaskService } from "./task-service.js";
 import { VulnIndex } from "./vuln-index.js";
 
 let root: string;
@@ -41,7 +41,7 @@ describe("TaskService tasks", () => {
     const tasks = service();
     const record = await tasks.createTask(config());
 
-    expect(record).toMatchObject({ id: "task-1", status: "pending", chains: ["root"] });
+    expect(record).toMatchObject({ id: "task-1", status: "pending", chains: ["composer"] });
     expect(tasks.listTasks()).toEqual([record]);
     expect(tasks.getTask("task-1")).toEqual(record);
     expect(tasks.stateOf("task-1")).toBe("pending");
@@ -188,35 +188,35 @@ describe("TaskService graph, layout, and SVG", () => {
     const tasks = service();
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
-    await events.append("root", [
+    await events.append("composer", [
       { op: "chain.create", data: { title: "Root canvas" } },
       { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
     ]);
 
-    const graph = await tasks.graph("task-1", "root");
+    const graph = await tasks.graph("task-1", "composer");
     expect(graph.revision).toBe(2);
     expect(graph.nodes.map((node) => node.id)).toEqual(["N1"]);
 
     const chains = await tasks.chains("task-1");
     expect(chains).toHaveLength(1);
-    expect(chains[0]).toMatchObject({ chain: "root", title: "Root canvas", nodeCount: 1 });
+    expect(chains[0]).toMatchObject({ chain: "composer", title: "Root canvas", nodeCount: 1 });
   });
 
   it("computes and caches layout and SVG", async () => {
     const tasks = service();
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
-    await events.append("root", [
+    await events.append("composer", [
       { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
       { op: "node.add", data: { id: "N2", type: "action", status: "running", title: "two" } },
       { op: "edge.add", data: { from: "N1", to: "N2" } },
     ]);
 
-    const layout = await tasks.layout("task-1", "root");
+    const layout = await tasks.layout("task-1", "composer");
     expect(layout.nodes).toHaveLength(2);
-    expect(await readdir(join(root, "task-1", "layout"))).toEqual(["root.json"]);
+    expect(await readdir(join(root, "task-1", "layout"))).toEqual(["composer.json"]);
 
-    const svg = await tasks.svg("task-1", "root");
+    const svg = await tasks.svg("task-1", "composer");
     expect(svg).toContain('data-id="N1"');
     expect(svg).toContain('data-id="N2"');
   });
@@ -225,13 +225,13 @@ describe("TaskService graph, layout, and SVG", () => {
     const tasks = service();
     await tasks.createTask(config());
     const events = await tasks.eventStore("task-1");
-    await events.append("root", [
+    await events.append("composer", [
       { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
     ]);
-    const first = await tasks.layout("task-1", "root");
+    const first = await tasks.layout("task-1", "composer");
 
-    await events.append("root", [{ op: "node.update", data: { id: "N1", title: "renamed" } }]);
-    const second = await tasks.layout("task-1", "root");
+    await events.append("composer", [{ op: "node.update", data: { id: "N1", title: "renamed" } }]);
+    const second = await tasks.layout("task-1", "composer");
 
     expect(second.revision).toBe(2);
     expect(second.nodes).toEqual(first.nodes);
@@ -241,7 +241,7 @@ describe("TaskService graph, layout, and SVG", () => {
   it("rejects stale revision requests and unknown chains", async () => {
     const tasks = service();
     await tasks.createTask(config());
-    await expect(tasks.svg("task-1", "root", 99)).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(tasks.svg("task-1", "composer", 99)).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(tasks.graph("task-1", "sub")).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
@@ -263,20 +263,97 @@ describe("TaskService operator messages", () => {
       from: "user",
       kind: "request",
       body: "先看登录接口",
-      refs: ["root/N1", "missing/N2"],
+      refs: ["composer/N1", "missing/N2"],
     });
 
     expect(message).toMatchObject({
       from: "user",
       fromName: "操作者",
-      to: "root",
-      toChain: "root",
+      to: "composer",
+      toChain: "composer",
       kind: "request",
-      refs: ["root/N1", "missing/N2"],
+      refs: ["composer/N1", "missing/N2"],
     });
     expect(message?.fromRole).toBeUndefined();
     expect(message?.groupId).toBeUndefined();
-    expect((await tasks.messages("task-1", "root")).map((item) => item.id)).toContain(message?.id);
+    expect((await tasks.messages("task-1", "composer")).map((item) => item.id)).toContain(
+      message?.id,
+    );
+  });
+
+  it("sends to an explicit @agent target and announces to everyone otherwise", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+
+    const single = await tasks.postMessage("task-1", {
+      from: "user",
+      kind: "inform",
+      body: "@composer 先做侦察",
+      to: "composer",
+    });
+    expect(single.map((message) => message.toChain)).toEqual(["composer"]);
+    expect(single[0]?.broadcast).toBeUndefined();
+
+    const announced = await tasks.postMessage("task-1", {
+      from: "user",
+      kind: "inform",
+      body: "全体注意：目标是内网",
+      broadcast: true,
+    });
+    expect(announced).toHaveLength(1);
+    expect(announced[0]?.toChain).toBe("composer");
+    expect(announced[0]?.body).toBe("全体注意：目标是内网");
+  });
+
+  it("wakes a completed task when the operator posts a message", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
+    await tasks.markComplete("task-1");
+    expect(tasks.getTask("task-1").status).toBe("completed");
+
+    await tasks.postMessage("task-1", { from: "user", kind: "request", body: "继续" });
+    expect(tasks.getTask("task-1").status).toBe("running");
+  });
+
+  it("refuses operator messages on archived tasks", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    await tasks.archiveTask("task-1");
+
+    await expect(
+      tasks.postMessage("task-1", { from: "user", kind: "request", body: "继续" }),
+    ).rejects.toMatchObject({ code: "INVALID_STATE" });
+  });
+
+  it("pushes message.posted so the chat panel can stream instead of polling", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    // 先建立 runtime，事件才有地方发布。
+    await tasks.messages("task-1");
+
+    const pushed: TaskEvent[] = [];
+    // 与真实主进程一致：订阅时先带初始序号，避免首条事件被当作过期丢弃。
+    tasks.hub.subscribe(
+      "task-1",
+      {
+        write: (event) => {
+          if (event.event === "message.posted") pushed.push(event);
+          return true;
+        },
+      },
+      0,
+    );
+
+    await tasks.postMessage("task-1", { from: "user", kind: "inform", body: "@composer 先侦察" });
+
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]?.payload).toMatchObject({
+      from: "user",
+      to: "composer",
+      body: "@composer 先侦察",
+      kind: "inform",
+    });
   });
 });
 

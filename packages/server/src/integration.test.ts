@@ -5,8 +5,8 @@ import {
   type GraphAppendOutcome,
   type GraphToolStore,
   MultiAgentCoordinator,
-  type SubAgentExecutionContext,
-  type SubAgentExecutor,
+  type TaskAgentExecutionContext,
+  type TaskAgentExecutor,
 } from "@attackgraph/agent";
 import type { NewEventInput } from "@attackgraph/core";
 import {
@@ -94,8 +94,8 @@ describe("INT-1 service → graph → layout → events", () => {
     });
 
     const events = await service.eventStore(record.id);
-    await events.append("root", [
-      { op: "chain.create", data: { title: "Integration root" } },
+    await events.append("composer", [
+      { op: "chain.create", data: { title: "Integration composer" } },
       { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "入口" } },
       { op: "node.add", data: { id: "N2", type: "action", status: "running", title: "扫描" } },
       { op: "edge.add", data: { from: "N1", to: "N2" } },
@@ -103,33 +103,37 @@ describe("INT-1 service → graph → layout → events", () => {
 
     expect(received).toContainEqual({
       event: "graph.revision",
-      payload: { chain: "root", revision: 4 },
+      payload: { chain: "composer", revision: 4 },
     });
     off();
 
-    const layout = await service.layout(record.id, "root");
+    const layout = await service.layout(record.id, "composer");
     expect(layout.nodes.map((node) => node.id)).toEqual(["N1", "N2"]);
-    const svg = await service.svg(record.id, "root", layout.revision);
+    const svg = await service.svg(record.id, "composer", layout.revision);
     expect(svg).toContain('data-id="N1"');
     expect(svg).toContain('data-id="N2"');
 
     const chains = await service.chains(record.id);
-    expect(chains[0]).toMatchObject({ chain: "root", title: "Integration root", nodeCount: 2 });
+    expect(chains[0]).toMatchObject({
+      chain: "composer",
+      title: "Integration composer",
+      nodeCount: 2,
+    });
   });
 
   it("produces identical layout and SVG for identical projections (INT-5)", async () => {
     const record = await service.createTask(config);
     const events = await service.eventStore(record.id);
-    await events.append("root", [
+    await events.append("composer", [
       { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "A" } },
       { op: "node.add", data: { id: "N2", type: "action", status: "success", title: "B" } },
       { op: "edge.add", data: { from: "N1", to: "N2" } },
     ]);
 
-    const first = await service.layout(record.id, "root");
-    const firstSvg = await service.svg(record.id, "root");
-    const second = await service.layout(record.id, "root");
-    const secondSvg = await service.svg(record.id, "root");
+    const first = await service.layout(record.id, "composer");
+    const firstSvg = await service.svg(record.id, "composer");
+    const second = await service.layout(record.id, "composer");
+    const secondSvg = await service.svg(record.id, "composer");
 
     expect(second).toEqual(first);
     expect(secondSvg).toBe(firstSvg);
@@ -138,13 +142,13 @@ describe("INT-1 service → graph → layout → events", () => {
 });
 
 describe("INT-2 multi-agent chains and refs", () => {
-  it("runs root + two subagents on independent chains and links results", async () => {
+  it("runs composer + two taskAgents on independent chains and links results", async () => {
     const record = await service.createTask(config);
     const events = await service.eventStore(record.id);
-    await events.append("root", [{ op: "chain.create", data: { title: "Root" } }]);
+    await events.append("composer", [{ op: "chain.create", data: { title: "Composer" } }]);
 
-    const executor: SubAgentExecutor = {
-      async run(context: SubAgentExecutionContext) {
+    const executor: TaskAgentExecutor = {
+      async run(context: TaskAgentExecutionContext) {
         await events.append(context.chain, [
           { op: "chain.create", data: { title: context.agent } },
           {
@@ -165,27 +169,31 @@ describe("INT-2 multi-agent chains and refs", () => {
       },
     };
     const coordinator = new MultiAgentCoordinator({
-      parentStore: store(events, "root"),
+      parentStore: store(events, "composer"),
       executor,
       now: () => new Date("2026-11-14T00:00:00.000Z"),
     });
 
     const recon = await coordinator.create({ name: "recon", task: "侦察" });
     const web = await coordinator.create({ name: "web", task: "Web 测试" });
-    expect(recon.chain).toBe("root.recon");
-    expect(web.chain).toBe("root.web");
+    expect(recon.chain).toBe("composer.recon");
+    expect(web.chain).toBe("composer.web");
 
     const chains = await service.chains(record.id);
-    expect(chains.map((chain) => chain.chain)).toEqual(["root", "root.recon", "root.web"]);
+    expect(chains.map((chain) => chain.chain)).toEqual([
+      "composer",
+      "composer.recon",
+      "composer.web",
+    ]);
 
-    const rootProjection = await service.graph(record.id, "root");
+    const rootProjection = await service.graph(record.id, "composer");
     const communications = rootProjection.nodes.filter((node) => node.type === "communication");
     expect(communications).toHaveLength(2);
     expect(communications.flatMap((node) => node.refs ?? [])).toEqual(
-      expect.arrayContaining(["root.recon/N1", "root.web/N1"]),
+      expect.arrayContaining(["composer.recon/N1", "composer.web/N1"]),
     );
 
-    const sub = await service.graph(record.id, "root.recon");
+    const sub = await service.graph(record.id, "composer.recon");
     expect(sub.nodes).toHaveLength(1);
     expect(sub.nodes[0]?.title).toBe("recon 发现");
   });
@@ -196,7 +204,7 @@ describe("INT-3 restart recovery", () => {
     const record = await service.createTask(config);
     await service.resumeTask(record.id);
     const events = await service.eventStore(record.id);
-    await events.append("root", [
+    await events.append("composer", [
       {
         op: "node.add",
         data: { id: "N1", type: "fact", status: "success", title: "持久化" },
@@ -210,7 +218,7 @@ describe("INT-3 restart recovery", () => {
     const records = await restarted.init();
     expect(records[0]).toMatchObject({ id: record.id, status: "paused", pauseReason: "restart" });
 
-    const graph = await restarted.graph(record.id, "root");
+    const graph = await restarted.graph(record.id, "composer");
     expect(graph.nodes.map((node) => node.id)).toEqual(["N1"]);
     await restarted.stop();
   });

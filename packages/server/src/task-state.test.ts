@@ -11,7 +11,7 @@ function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
     status: "pending",
     createdAt: "2026-11-14T00:00:00.000Z",
     runDir: "runs/task-1",
-    chains: ["root"],
+    chains: ["composer"],
     ...overrides,
   };
 }

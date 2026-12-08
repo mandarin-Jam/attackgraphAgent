@@ -236,13 +236,49 @@ describe("SVC-3 Agent runtime wiring", () => {
     await service.resumeTask(task.id);
     await waitFor(() => service?.getTask(task.id).status === "completed");
 
-    const graph = await service.graph(task.id, "root");
+    const graph = await service.graph(task.id, "composer");
     expect(graph.nodes).toHaveLength(1);
     expect(graph.nodes[0]?.title).toBe("完成侦察");
 
     const summary = await readFile(join(task.runDir, "task_summary.md"), "utf8");
     expect(summary).toContain("安全评估报告：runtime.example");
     expect((await service.reports(task.id)).summary).toContain("执行摘要");
+  });
+
+  it("guarantees a visible chat reply when the agent answers only on the graph", async () => {
+    const executor = new AgentTaskExecutor({
+      runnerFactory: () => ({
+        // A graph-only run: it records a node and then says nothing in the chat.
+        // Like the SDK, the runner drives the model-input filter each turn.
+        run: async (request) => {
+          await request.inputFilter({
+            modelData: { input: [], instructions: "SYSTEM" },
+            agent: {} as never,
+            context: undefined,
+          });
+          return { output: "{}", serializedState: "state" };
+        },
+      }),
+    });
+    service = new TaskService({ runsRoot: root, executor });
+    await service.init();
+    const task = await service.createTask(baseConfig);
+    await service.resumeTask(task.id);
+    await waitFor(() => service?.getTask(task.id).status === "completed");
+
+    // The operator asks a follow-up on a wait-state task; the loop wakes up but
+    // only touches the graph. A deterministic fallback reply must still land.
+    await service.postMessage(task.id, { from: "user", kind: "request", body: "进展如何？" });
+    // The wake-up run starts, answers only the graph, and settles.
+    await waitFor(() => service?.isExecuting(task.id) === true);
+    await waitFor(() => service?.isExecuting(task.id) === false);
+    await waitFor(() => service?.getTask(task.id).status === "completed");
+
+    const replies = (await service.messages(task.id, "composer")).filter(
+      (message) => message.from === "composer" && message.to === "user",
+    );
+    expect(replies.length).toBeGreaterThan(0);
+    expect(replies.at(-1)?.body).toContain("对话");
   });
 
   it("resolves model settings from the config store on every start", async () => {
@@ -614,14 +650,34 @@ describe("SVC-3 Agent runtime wiring", () => {
     try {
       await service.init();
       const task = await service.createTask(baseConfig);
+
+      // 订阅事件流：创建漏洞时必须推送 vulnerability.created，供 UI 实时刷新。
+      const events: string[] = [];
+      const off = service.hub.subscribe(task.id, {
+        write: (event) => {
+          events.push(event.event);
+          return true;
+        },
+      });
+
       await service.resumeTask(task.id);
       await waitFor(() => service?.getTask(task.id).status === "completed");
+      off();
 
       const listed = service.listVulnerabilities({ taskId: task.id });
       expect(listed.total).toBe(1);
       const detail = service.getVulnerability(listed.items[0]?.uid as string);
       expect(detail.taskId).toBe(task.id);
       expect(detail.vulnerability.title).toBe("登录接口 SQL 注入");
+      expect(events).toContain("vulnerability.created");
+
+      // 交付物落盘：vulnerabilities.json 与单条 .md 都应存在。
+      const runDir = service.getTask(task.id).runDir;
+      const json = JSON.parse(await readFile(join(runDir, "vulnerabilities.json"), "utf8"));
+      expect(json.vulnerabilities).toHaveLength(1);
+      await expect(
+        access(join(runDir, "vulnerabilities", `${detail.vulnerability.id}.md`)),
+      ).resolves.toBeUndefined();
     } finally {
       index.close();
     }

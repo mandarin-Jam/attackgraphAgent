@@ -42,7 +42,7 @@ describe("TaskRegistry.create", () => {
     expect(record).toMatchObject({
       id: "task-1",
       status: "pending",
-      chains: ["root"],
+      chains: ["composer"],
       createdAt: "2026-11-14T00:00:00.000Z",
       runDir: join(root, "task-1"),
     });

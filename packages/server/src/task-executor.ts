@@ -21,7 +21,7 @@ export interface TaskExecutionRequest {
     endpoints: readonly McpEndpoint[];
     close: () => Promise<void>;
   };
-  /** MCP tools already wrapped for the model (root + subagents share these). */
+  /** MCP tools already wrapped for the model (composer + taskAgents share these). */
   mcpTools?: readonly FunctionTool<unknown, ToolInputParameters, unknown>[];
   /** Event store bound to the task; tools append through `store`. */
   events: TaskEventStore;
@@ -34,6 +34,10 @@ export interface TaskExecutionRequest {
   mailbox: Mailbox;
   /** True when the task was paused and is being resumed. */
   resume?: boolean;
+  /** True when the task had summarized and was woken by an operator message:
+   * it does not drive itself forward, it acts on the given instruction.
+   */
+  awaitingInstruction?: boolean;
   /**
    * Explicit vulnerability persistence: the executor seeds the report book with
    * already ingested reports and saves each new finding, so the database (not

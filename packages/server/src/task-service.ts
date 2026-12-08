@@ -109,7 +109,9 @@ export interface TaskReports {
 export type TaskEvent =
   | { event: "task.status"; payload: TaskStatusPayload }
   | { event: "graph.revision"; payload: GraphRevisionPayload }
-  | { event: "artifact.ready"; payload: ArtifactReadyPayload };
+  | { event: "artifact.ready"; payload: ArtifactReadyPayload }
+  | { event: "vulnerability.created"; payload: VulnerabilityCreatedPayload }
+  | { event: "message.posted"; payload: MessagePostedPayload };
 
 export interface TaskStatusPayload {
   id: string;
@@ -131,6 +133,30 @@ export interface ArtifactReadyPayload {
   path: string;
 }
 
+export interface VulnerabilityCreatedPayload {
+  id: string;
+  title: string;
+  severity: string;
+}
+
+/** 对话区新消息：mailbox 追加后立即推送，UI 无需轮询。 */
+export interface MessagePostedPayload {
+  id: string;
+  seq: number;
+  from: string;
+  to: string;
+  kind: string;
+  body: string;
+  refs: string[];
+  createdAt: string;
+  fromName?: string;
+  fromRole?: string;
+  toName?: string;
+  toChain?: string;
+  groupId?: string;
+  broadcast?: boolean;
+}
+
 export function taskStatusEvent(record: TaskRecord): TaskEvent {
   return {
     event: "task.status",
@@ -147,6 +173,45 @@ export function taskStatusEvent(record: TaskRecord): TaskEvent {
 
 export function graphRevisionEvent(chain: string, revision: number): TaskEvent {
   return { event: "graph.revision", payload: { chain, revision } };
+}
+
+export function vulnerabilityCreatedEvent(id: string, title: string, severity: string): TaskEvent {
+  return { event: "vulnerability.created", payload: { id, title, severity } };
+}
+
+/** 对话区新消息事件：把 mailbox 追加实时推给 UI，避免 5s 轮询。 */
+export function messagePostedEvent(message: MailboxMessage): TaskEvent {
+  return {
+    event: "message.posted",
+    payload: {
+      id: message.id,
+      seq: message.seq,
+      from: message.from,
+      to: message.to,
+      kind: message.kind,
+      body: message.body,
+      refs: [...message.refs],
+      createdAt: message.createdAt,
+      ...(message.fromName === undefined ? {} : { fromName: message.fromName }),
+      ...(message.fromRole === undefined ? {} : { fromRole: message.fromRole }),
+      ...(message.toName === undefined ? {} : { toName: message.toName }),
+      ...(message.toChain === undefined ? {} : { toChain: message.toChain }),
+      ...(message.groupId === undefined ? {} : { groupId: message.groupId }),
+      ...(message.broadcast === undefined ? {} : { broadcast: message.broadcast }),
+    },
+  };
+}
+
+/**
+ * Map an `@agent` name onto a known chain. Accepts an exact chain name, or a
+ * unique prefix match so `@recon` reaches the `recon-1` agent.
+ */
+function resolveAgentName(name: string, known: ReadonlySet<string>): string | undefined {
+  const target = name.trim();
+  if (target === "") return undefined;
+  if (known.has(target)) return target;
+  const matches = [...known].filter((chain) => chain.startsWith(target));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 /**
@@ -333,7 +398,10 @@ export class TaskService {
     return this.resumeTask(id);
   }
 
-  async resumeTask(id: string): Promise<TaskRecord> {
+  async resumeTask(
+    id: string,
+    options: { awaitingInstruction?: boolean } = {},
+  ): Promise<TaskRecord> {
     // A paused loop may still be finishing its current model call. Wait for
     // its checkpoint before starting a second loop over the same event log.
     const active = this.executions.get(id);
@@ -350,7 +418,7 @@ export class TaskService {
     const record = await this.registry.transition(id, "running");
     this.publishTaskStatus(record);
     // Any non-fresh start is a resume: rebuild the sandbox and re-use graph state.
-    await this.launch(record, current.status !== "pending");
+    await this.launch(record, current.status !== "pending", options);
     return this.getTask(id);
   }
 
@@ -455,12 +523,16 @@ export class TaskService {
   }
 
   /** SVC-3: start the Agent runtime for a running task. */
-  private async launch(record: TaskRecord, resume: boolean): Promise<void> {
+  private async launch(
+    record: TaskRecord,
+    resume: boolean,
+    options: { awaitingInstruction?: boolean } = {},
+  ): Promise<void> {
     if (this.executor === undefined) return;
     const runtime = await this.runtimeFor(record);
     const store = createEventGraphToolStore(
       runtime.events,
-      record.chains[0] ?? "root",
+      record.chains[0] ?? "composer",
       "attackgraph",
     );
     const spec = await this.specFor(record);
@@ -469,7 +541,10 @@ export class TaskService {
         ? undefined
         : {
             initial: this.vulnIndex.reportsForTask(record.id),
-            save: (report: Vulnerability) => this.vulnIndex?.ingestVulnerability(record.id, report),
+            save: (report: Vulnerability) => {
+              this.vulnIndex?.ingestVulnerability(record.id, report);
+              this.publishVulnerabilityCreated(record.id, report);
+            },
           };
 
     // Give the prompt the attachments the user staged before this run starts.
@@ -487,6 +562,7 @@ export class TaskService {
         mailbox: runtime.mailbox,
         ...(vulnerabilities === undefined ? {} : { vulnerabilities }),
         ...(resume ? { resume: true } : {}),
+        ...(options.awaitingInstruction === true ? { awaitingInstruction: true } : {}),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -667,18 +743,32 @@ export class TaskService {
   }
 
   /**
-   * Post an operator message. Targets are inferred by the server from the
-   * referenced graph nodes (fan-out when several chains are referenced); the
-   * UI no longer relays through a proxy participant.
+   * Post an operator message.
+   *
+   * Routing, in priority order:
+   * 1. `to` — an explicit `@agent` target, a single-recipient send;
+   * 2. refs — the chains named by the referenced graph nodes (fan-out);
+   * 3. otherwise an announcement: every active agent of the task receives a copy.
+   *
+   * Each recipient gets its own message and its own communication node.
    */
   async postMessage(
     id: string,
-    input: { from: string; to?: string; kind: MessageKind; body: string; refs?: string[] },
+    input: {
+      from: string;
+      to?: string;
+      kind: MessageKind;
+      body: string;
+      refs?: string[];
+      broadcast?: boolean;
+    },
   ): Promise<MailboxMessage[]> {
     const record = this.getTask(id);
-    if (record.status === "completed" || record.status === "cancelled") {
+    if (record.status === "cancelled" || record.status === "archived") {
       throw new AttackgraphError("INVALID_STATE", "task is finished", { task: id });
     }
+    // `completed` 是等待态：任务已总结且不会自行推进，需要操作者的新指令才继续。
+    const waking = record.status === "completed" && input.from === USER_PARTICIPANT_ID;
     const runtime = await this.runtimeFor(record);
     const refs = [...new Set(input.refs ?? [])];
     const operator = input.from === USER_PARTICIPANT_ID;
@@ -687,7 +777,7 @@ export class TaskService {
       return [
         await runtime.mailbox.append({
           from: input.from,
-          to: input.to ?? "root",
+          to: input.to ?? "composer",
           kind: input.kind,
           body: input.body,
           ...(refs.length === 0 ? {} : { refs }),
@@ -695,10 +785,11 @@ export class TaskService {
       ];
     }
 
-    const chains = await this.resolveOperatorTargets(runtime, refs);
-    const groupId = chains.length > 1 ? randomUUID() : undefined;
+    const targets = await this.resolveOperatorTargets(runtime, refs, input);
+    const fanOut = targets.chains.length > 1;
+    const groupId = fanOut ? randomUUID() : undefined;
     const messages: MailboxMessage[] = [];
-    for (const chain of chains) {
+    for (const chain of targets.chains) {
       messages.push(
         await runtime.mailbox.append({
           from: USER_PARTICIPANT_ID,
@@ -711,24 +802,38 @@ export class TaskService {
           body: input.body,
           ...(refs.length === 0 ? {} : { refs }),
           ...(groupId === undefined ? {} : { groupId }),
+          ...(targets.broadcast && fanOut ? { broadcast: true } : {}),
         }),
       );
     }
+    // 先把操作者指令写入 mailbox，再唤醒任务，保证唤醒后的首轮读得到这条消息。
+    if (waking) await this.resumeTask(id, { awaitingInstruction: true });
     return messages;
   }
 
-  /** Map node refs to the chains that should receive an operator message. */
+  /**
+   * Resolve operator routing: explicit `@agent` target, then referenced chains,
+   * then a broadcast to every active agent (`broadcast: true`).
+   */
   private async resolveOperatorTargets(
     runtime: TaskRuntime,
     refs: readonly string[],
-  ): Promise<string[]> {
-    const known = new Set(["root", ...runtime.events.chainNames()]);
+    input: { to?: string; broadcast?: boolean },
+  ): Promise<{ chains: string[]; broadcast: boolean }> {
+    const known = new Set(["composer", ...runtime.events.chainNames()]);
+
+    const explicit = input.to === undefined ? undefined : resolveAgentName(input.to, known);
+    if (explicit !== undefined) return { chains: [explicit], broadcast: false };
+
     const chains = new Set<string>();
     for (const ref of refs) {
       const chain = ref.split("/")[0] ?? "";
       if (known.has(chain)) chains.add(chain);
     }
-    return chains.size === 0 ? ["root"] : [...chains].sort();
+    if (chains.size > 0) return { chains: [...chains].sort(), broadcast: false };
+
+    // 无 `@` 且无引用：全体通告，发给所有活跃 agent（chain）。
+    return { chains: [...known].sort(), broadcast: true };
   }
 
   /** Target container for the host-side ttyd terminal. */
@@ -791,7 +896,11 @@ export class TaskService {
       events,
       cache: new FileLayoutCache(join(record.runDir, RUN_DIRS.layout)),
       positions: new FileUserPositionStore(join(record.runDir, RUN_DIRS.layout)),
-      mailbox: new Mailbox({ dir: join(record.runDir, RUN_DIRS.messages) }),
+      mailbox: new Mailbox({
+        dir: join(record.runDir, RUN_DIRS.messages),
+        // 追加即推送：对话区不必轮询 mailbox。
+        onAppend: (message) => this.publishMessagePosted(record.id, message),
+      }),
       streamSeq: 0,
     };
     this.runtimes.set(record.id, runtime);
@@ -811,6 +920,24 @@ export class TaskService {
     if (runtime === undefined) return;
     runtime.streamSeq += 1;
     this.hub.publish(taskId, runtime.streamSeq, graphRevisionEvent(chain, revision));
+  }
+
+  private publishVulnerabilityCreated(taskId: string, report: Vulnerability): void {
+    const runtime = this.runtimes.get(taskId);
+    if (runtime === undefined) return;
+    runtime.streamSeq += 1;
+    this.hub.publish(
+      taskId,
+      runtime.streamSeq,
+      vulnerabilityCreatedEvent(report.id, report.title, report.severity),
+    );
+  }
+
+  private publishMessagePosted(taskId: string, message: MailboxMessage): void {
+    const runtime = this.runtimes.get(taskId);
+    if (runtime === undefined) return;
+    runtime.streamSeq += 1;
+    this.hub.publish(taskId, runtime.streamSeq, messagePostedEvent(message));
   }
 
   /** Exposed for tests and future lifecycle code. */

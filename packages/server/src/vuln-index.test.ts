@@ -19,7 +19,7 @@ function taskRecord(id: string, runDir: string, name = id): TaskRecord {
     status: "completed",
     createdAt: "2026-11-14T00:00:00.000Z",
     runDir,
-    chains: ["root"],
+    chains: ["composer"],
   };
 }
 

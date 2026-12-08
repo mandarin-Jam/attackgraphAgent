@@ -6,6 +6,7 @@ import {
   AppLogger,
   describeError,
   installProcessLogHandlers,
+  isIgnoredProcessWarning,
   normalizeLogMessage,
 } from "./app-logger.js";
 
@@ -97,6 +98,26 @@ describe("AppLogger", () => {
     const logger = new AppLogger({ maxEntries: 3 });
     for (let index = 0; index < 5; index += 1) logger.info("app", `记录 ${index}`);
     expect(logger.list().map((record) => record.message)).toEqual(["记录 2", "记录 3", "记录 4"]);
+  });
+
+  it("drops the known Electron deprecation but keeps other warnings", async () => {
+    expect(isIgnoredProcessWarning("fs.Stats constructor is deprecated.")).toBe(true);
+    expect(isIgnoredProcessWarning("ExperimentalWarning: SQLite is an experimental feature")).toBe(
+      false,
+    );
+
+    const logger = new AppLogger();
+    const uninstall = installProcessLogHandlers(logger, {});
+    try {
+      process.emitWarning("fs.Stats constructor is deprecated.", { type: "DeprecationWarning" });
+      process.emitWarning("a real problem", { type: "Warning" });
+      await new Promise((resolve) => setImmediate(resolve));
+      const warnings = logger.list({ level: "warn", scope: "process" });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.message).toBe("warning: a real problem");
+    } finally {
+      uninstall();
+    }
   });
 
   it("forwards process failures and restores console handlers", () => {

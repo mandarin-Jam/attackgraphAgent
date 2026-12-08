@@ -86,7 +86,7 @@ export class TaskRegistry {
       status: "pending",
       createdAt: now,
       runDir: taskRunDir(this.runsRoot, id),
-      chains: [input.chain ?? "root"],
+      chains: [input.chain ?? "composer"],
     });
 
     await createRunDirectory(this.runsRoot, record);

@@ -4,20 +4,23 @@ import {
   AgentControl,
   AgentPresence,
   type AgentRunPort,
+  appendOperatorFallbackReply,
   buildTaskResumePrompt,
   buildTaskStartPrompt,
   createCommunicationTool,
   createCreateAgentTool,
-  createMessageDeliveryFilter,
   createModelProvider,
+  createOperatorReplyGuard,
+  createOperatorTurnFilter,
   createProcessTools,
   createTaskAgent,
   EMPTY_SKILL_CATALOG,
   enabledMcpServers,
-  LoopSubAgentExecutor,
+  LoopTaskAgentExecutor,
   MultiAgentCoordinator,
   mcpToolsForEndpoints,
   type OpenMcpResult,
+  type OperatorPending,
   openMcpServers,
   type ProcessStartInput,
   type ProcessToolPort,
@@ -107,6 +110,14 @@ export interface AgentTaskExecutorOptions {
   skills?: SkillCatalog;
   /** User skill directory, normally `~/.config/attackgraph/skills`. */
   skillsDir?: string;
+}
+
+/** Last node on the composer chain, used to reference the fallback reply. */
+function latestNodeId(store: {
+  projection: () => { nodes: readonly { id: string }[] };
+}): string | undefined {
+  const nodes = store.projection().nodes;
+  return nodes.length === 0 ? undefined : nodes[nodes.length - 1]?.id;
 }
 
 function taskPromptOptions(
@@ -403,10 +414,10 @@ export class AgentTaskExecutor implements TaskExecutor {
     const modelName = providerBundle?.modelName ?? parseModelRef(task.model).model;
     const resolved = providerBundle?.provider;
 
-    const rootStore =
+    const composerStore =
       store.chain === task.chains[0]
         ? store
-        : createEventGraphToolStore(events, task.chains[0] ?? "root", store.agent);
+        : createEventGraphToolStore(events, task.chains[0] ?? "composer", store.agent);
     const runtimeTools = actionTools;
 
     // Durable mailbox owned by TaskService; shared with the chat panel and
@@ -414,22 +425,22 @@ export class AgentTaskExecutor implements TaskExecutor {
     const mailbox = request.mailbox;
     const presence = new AgentPresence();
     presence.register({
-      id: "root",
-      name: "root",
-      chain: rootStore.chain,
+      id: "composer",
+      name: "composer",
+      chain: composerStore.chain,
       role: "composer",
     });
     const communication = createCommunicationTool({
       mailbox,
       presence,
-      sender: { id: "root", name: "root", chain: rootStore.chain, role: "composer" },
+      sender: { id: "composer", name: "composer", chain: composerStore.chain, role: "composer" },
     });
 
-    // Every task runs as a multi-agent engagement: the root orchestrates and
-    // can spawn specialist subagents on their own chains.
+    // Every task runs as a multi-agent engagement: the composer orchestrates and
+    // can spawn specialist taskAgents on their own chains.
     const storeFor = (context: { chain: string; agent: string }) =>
       createEventGraphToolStore(events, context.chain, context.agent);
-    const subagents = new LoopSubAgentExecutor({
+    const taskAgents = new LoopTaskAgentExecutor({
       task: {
         targets: task.targets,
         ...(this.options.language === undefined ? {} : { language: this.options.language }),
@@ -447,8 +458,8 @@ export class AgentTaskExecutor implements TaskExecutor {
       presence,
     });
     const coordinator = new MultiAgentCoordinator({
-      parentStore: rootStore,
-      executor: subagents,
+      parentStore: composerStore,
+      executor: taskAgents,
       skills: this.skills,
       signal: () => control.signal,
       now,
@@ -457,10 +468,10 @@ export class AgentTaskExecutor implements TaskExecutor {
     const extraTools = [...runtimeTools, createCreateAgentTool(coordinator), communication];
     const agent = createTaskAgent({
       name: task.name,
-      chain: rootStore.chain,
+      chain: composerStore.chain,
       targets: task.targets,
       model: modelName,
-      store: rootStore,
+      store: composerStore,
       reports,
       skillCatalog: this.skills.list(),
       ...(this.options.language === undefined ? {} : { language: this.options.language }),
@@ -472,29 +483,66 @@ export class AgentTaskExecutor implements TaskExecutor {
     const runner =
       this.options.runnerFactory?.(agent, request) ??
       new SdkAgentRunner(agent, resolved === undefined ? {} : { modelProvider: resolved });
+    // Anything the operator already sent is handled by this run's prompt/filter;
+    // the guard only looks at requests that arrive after the run starts.
+    const operatorBaseline = (await mailbox.readAll()).lastSeq;
+    // Reset on every model turn so the oracle judges the *final* turn: an
+    // earlier turn that answered the operator is superseded by whatever the
+    // last turn did.
+    let operatorPending: OperatorPending = { pending: false };
+    const turnFilter = createOperatorTurnFilter({
+      mailbox,
+      agentId: "composer",
+      chain: composerStore.chain,
+      store: composerStore,
+      onTurn: (pending) => {
+        operatorPending = pending;
+      },
+    });
+    const replyGuard = createOperatorReplyGuard({
+      mailbox,
+      agentId: "composer",
+      baselineSeq: () => operatorBaseline,
+      waiting: () => operatorPending.waiting === true,
+      // Only the SDK runner retains the raw model turn; a custom/fake runner
+      // answers nothing, so the guard falls back to the chat-reply check.
+      finalTurn: async () =>
+        typeof (runner as { finalTurnText?: unknown }).finalTurnText === "function"
+          ? (runner as SdkAgentRunner).finalTurnText()
+          : undefined,
+    });
     const loop = new SingleAgentLoop({
       runner,
       prompt:
         request.resume === true
-          ? buildTaskResumePrompt(
-              taskPromptOptions(task, shell, spec?.description, request.stagedAttachments),
-            )
+          ? buildTaskResumePrompt({
+              ...taskPromptOptions(task, shell, spec?.description, request.stagedAttachments),
+              ...(request.awaitingInstruction === true ? { awaitingInstruction: true } : {}),
+            })
           : buildTaskStartPrompt(
               taskPromptOptions(task, shell, spec?.description, request.stagedAttachments),
             ),
       control,
-      projection: () => rootStore.projection(),
-      inputFilter: createMessageDeliveryFilter({
-        mailbox,
-        agentId: "root",
-        chain: rootStore.chain,
-        store: rootStore,
-        includeOrphans: true,
-        activeChain: (chain) => presence.activeChains().has(chain),
-      }),
+      projection: () => composerStore.projection(),
+      inputFilter: turnFilter,
+      replyGuard,
     });
 
-    const result = this.execute(request, loop, reports, now);
+    const result = this.execute(request, loop, reports, now).then(async (settled) => {
+      // Last line of defense: a graph-only turn still leaves a visible chat
+      // reply, so the operator never gets a silent answer.
+      if (settled.status === "completed" && settled.error?.code === "REPLY_MISSING") {
+        const nodeId = latestNodeId(composerStore);
+        await appendOperatorFallbackReply({
+          mailbox,
+          agentId: "composer",
+          agentName: "composer",
+          chain: composerStore.chain,
+          ...(nodeId === undefined ? {} : { refs: [`${composerStore.chain}/${nodeId}`] }),
+        }).catch(() => undefined);
+      }
+      return settled;
+    });
     // Only close servers this run opened; a caller-provided set owns its own.
     if (request.mcp === undefined) {
       result.then(

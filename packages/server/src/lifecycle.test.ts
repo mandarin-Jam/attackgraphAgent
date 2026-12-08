@@ -89,13 +89,13 @@ describe("service startup recovery", () => {
     const first = service();
     await first.createTask(config());
     const events = await first.eventStore("task-1");
-    await events.append("root", [
+    await events.append("composer", [
       { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
     ]);
 
     const second = service();
     await second.init();
-    expect(await second.graph("task-1", "root")).toMatchObject({ revision: 1 });
+    expect(await second.graph("task-1", "composer")).toMatchObject({ revision: 1 });
   });
 });
 
