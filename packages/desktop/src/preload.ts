@@ -27,6 +27,8 @@ export interface AttackgraphBridge {
   getFilePath: (file: File) => string;
   /** 桌面菜单「文件 → 新建任务」触发的回调，返回取消订阅函数。 */
   onNewTask: (handler: () => void) => () => void;
+  /** 桌面菜单「文件 → 归档任务」触发的回调。 */
+  onArchivedTasks: (handler: () => void) => () => void;
   /** 桌面菜单「配置」触发的回调。 */
   onOpenConfig: (handler: () => void) => () => void;
   /** 同步原生窗口底色（浅/深），避免切换主题时白闪。 */
@@ -88,6 +90,12 @@ const bridge: AttackgraphBridge = {
     const listener = (): void => handler();
     ipcRenderer.on("attackgraph:new-task", listener);
     return () => ipcRenderer.removeListener("attackgraph:new-task", listener);
+  },
+
+  onArchivedTasks: (handler) => {
+    const listener = (): void => handler();
+    ipcRenderer.on("attackgraph:archived-tasks", listener);
+    return () => ipcRenderer.removeListener("attackgraph:archived-tasks", listener);
   },
 
   onOpenConfig: (handler) => {

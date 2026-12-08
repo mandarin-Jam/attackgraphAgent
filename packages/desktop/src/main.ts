@@ -1,6 +1,11 @@
 import { join } from "node:path";
 import { ATTACKGRAPH_EVENT_CHANNEL, type InvokeChannel, type InvokeResult } from "@attackgraph/ipc";
-import { type TaskService, toInvokeFailure } from "@attackgraph/server";
+import {
+  AppLogger,
+  isIgnoredProcessWarning,
+  type TaskService,
+  toInvokeFailure,
+} from "@attackgraph/server";
 import {
   app,
   BrowserWindow,
@@ -51,8 +56,9 @@ const state: AppState = {
 
 const service = new ServerManager();
 let ttydManager: TtydManager | undefined;
-let appLogger: import("@attackgraph/server").AppLogger | undefined;
+let appLogger: AppLogger | undefined;
 let uninstallLogHandlers: (() => void) | undefined;
+let uninstallEarlyWarningFilter: (() => void) | undefined;
 
 /** 主进程里的静态资源需要显式登记为「安全、支持 fetch」的协议。 */
 protocol.registerSchemesAsPrivileged([
@@ -243,6 +249,11 @@ function buildMenu(): void {
           accelerator: "CmdOrCtrl+N",
           click: () => sendToFocused("attackgraph:new-task"),
         },
+        {
+          label: "归档任务",
+          accelerator: "CmdOrCtrl+Shift+A",
+          click: () => sendToFocused("attackgraph:archived-tasks"),
+        },
         { type: "separator" },
         { role: "quit", label: "退出" },
       ],
@@ -272,11 +283,15 @@ function buildMenu(): void {
 /** Start the backend over the OS data directory. */
 async function startBackend(): Promise<void> {
   if (state.data === null) return;
-  const { AgentTaskExecutor, AppLogger, TaskService, VulnIndex, installProcessLogHandlers } =
-    await import("@attackgraph/server");
+  const { AgentTaskExecutor, TaskService, VulnIndex, installProcessLogHandlers } = await import(
+    "@attackgraph/server"
+  );
   appLogger = new AppLogger({ dir: join(state.data.root, "logs"), source: "main" });
   appLogger.loadFromFile();
   uninstallLogHandlers = installProcessLogHandlers(appLogger, {});
+  // 过渡期过滤器让位：此后所有警告（除上游噪声外）都写入 app.log。
+  uninstallEarlyWarningFilter?.();
+  uninstallEarlyWarningFilter = undefined;
   appLogger.info("main", `应用启动（${process.platform} ${app.getVersion()}）`);
   const configStore = new FileConfigStore();
   const configDir = defaultConfigDir();
@@ -329,7 +344,22 @@ async function startBackend(): Promise<void> {
   });
 }
 
+/**
+ * 日志器创建之前的早期警告同样需要过滤：`app.whenReady()` 之前 Electron
+ * 就会发出 `fs.Stats` 之类的上游弃用通知，此时还没有 app.log 可写。
+ */
+function installEarlyWarningFilter(): () => void {
+  const onWarning = (warning: Error): void => {
+    if (isIgnoredProcessWarning(warning.message)) return;
+    // 其余警告原样交给默认处理（打印到 stderr），保持原有可见性。
+    process.stderr.write(`${warning.name}: ${warning.message}\n`);
+  };
+  process.on("warning", onWarning);
+  return () => process.off("warning", onWarning);
+}
+
 async function bootstrap(): Promise<void> {
+  uninstallEarlyWarningFilter = installEarlyWarningFilter();
   // 初始主题跟随系统；渲染端切换后会通过 attackgraph:set-theme 覆盖。
   nativeTheme.themeSource = "system";
   // main.cjs 与打包后的 web/ 同级，都在 dist/ 下。
@@ -352,6 +382,7 @@ app.on("before-quit", () => {
   appLogger?.info("main", "应用退出");
   ttydManager?.closeAll();
   uninstallLogHandlers?.();
+  uninstallEarlyWarningFilter?.();
   void service.stop();
 });
 

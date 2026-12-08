@@ -2,21 +2,21 @@
   "name": "@attackgraph/desktop",
   "version": "1.0.1",
   "private": true,
-  "description": "AttackGraph 桌面客户端",
+  "description": "AttackGraph desktop client",
   "author": "AttackGraph",
   "type": "module",
   "main": "dist/main.cjs",
-  "scripts": {
-    "build": "tsc -b && node build.mjs",
-    "start": "electron dist/main.cjs",
-    "dev": "tsc -b && node build.mjs && electron dist/main.cjs",
-    "package": "node build.mjs --package"
-  },
   "dependencies": {
     "@attackgraph/ipc": "workspace:*",
     "@attackgraph/server": "workspace:*",
     "@attackgraph/shared": "workspace:*",
     "yaml": "^2.9.1"
+  },
+  "scripts": {
+    "build": "tsc -b && node build.mjs",
+    "start": "electron dist/main.cjs",
+    "dev": "tsc -b && node build.mjs && electron dist/main.cjs",
+    "package": "node build.mjs --package"
   },
   "devDependencies": {
     "electron": "^35.7.5",
