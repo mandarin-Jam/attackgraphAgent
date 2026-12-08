@@ -1247,22 +1247,25 @@ button:disabled {
   min-height: 0;
   flex: 1;
   flex-direction: column;
+  /* 内容垂直居中并沿可用高度撑开。 */
+  justify-content: center;
+  align-items: stretch;
   gap: 4px;
   overflow: hidden;
   padding: 8px 10px 4px;
 }
 
 .graph-node-title {
-  display: -webkit-box;
+  display: block;
   overflow: hidden;
   margin: 0;
+  width: 100%;
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.35;
   overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
+  text-align: center;
 }
 
 .graph-node-footer {
@@ -1664,14 +1667,6 @@ button:disabled {
   transform: translateX(clamp(10px, 3vw, 52px));
 }
 
-.lede {
-  max-width: 640px;
-  margin: 0 auto;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.85;
-}
-
 .typewriter {
   white-space: pre;
 }
@@ -1869,11 +1864,12 @@ button:disabled {
 .chat-panel {
   display: flex;
   flex-direction: column;
-  grid-column: 3;
+  /* 第 5 列：宽度由 --chat-width 控制，可拖动中间的 splitter 放缩。 */
+  grid-column: 5;
   grid-row: 1;
   border-left: 1px solid var(--line);
   background: var(--surface);
-  width: clamp(280px, 26vw, 420px);
+  width: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -1912,23 +1908,51 @@ button:disabled {
   padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .chat-message {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 8px 10px;
-  font-size: 13px;
-  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 100%;
+  font-size: 11.5px;
+  line-height: 1.45;
 }
 
-.chat-message header {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
+/* 自己（user）在右，其他人（agent）在左；两侧都不再画气泡框。 */
+.chat-message-out {
+  align-self: stretch;
+  align-items: flex-end;
+}
+
+.chat-message-in {
+  align-self: stretch;
+  align-items: flex-start;
+}
+
+.chat-message-body {
+  min-width: 0;
+  /* agent 的正文占满整行，按段落排布；不再套边框和底色。 */
+  max-width: 100%;
+}
+
+/* 用户消息：整行宽度的纯文本块，仅靠强调色左边线区分，不画边框。 */
+.chat-message-out .chat-message-body {
+  max-width: 100%;
+  padding: 2px 2px 2px 8px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--text);
+}
+
+/* 角色标识贴在内容外侧上角，与内容边缘对齐，不占内部空间。 */
+.chat-message-role {
+  padding: 0 3px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--muted);
-  margin-bottom: 4px;
+  white-space: nowrap;
 }
 
 .chat-message p {
@@ -1937,7 +1961,40 @@ button:disabled {
   word-break: break-word;
 }
 
-.chat-message-refs,
+/* agent 的回复按段落呈现：去掉 Markdown 容器自带的首尾外边距与缩进。 */
+.chat-message-in .md-content {
+  margin: 0;
+  padding: 0;
+}
+
+.chat-message-in .md-content > :first-child {
+  margin-top: 0;
+}
+
+.chat-message-in .md-content > :last-child {
+  margin-bottom: 0;
+}
+
+/* 打字中：末尾加一个闪烁光标表示仍在输出。 */
+.chat-message-streaming p::after {
+  content: "▍";
+  margin-left: 1px;
+  animation: chat-caret 1s steps(2, start) infinite;
+}
+
+@keyframes chat-caret {
+  to {
+    opacity: 0;
+  }
+}
+
+.chat-message-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
 .chat-references {
   display: flex;
   flex-wrap: wrap;
@@ -1961,6 +2018,27 @@ button:disabled {
   font-size: 12px;
 }
 
+/* 空状态：对话区在没有面向操作者的消息时给出解释，避免看起来"没有反应"。 */
+.chat-empty {
+  margin: 0;
+  padding: 12px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* 路由提示：`@agent` 定向单发，否则全体通告。 */
+.chat-route {
+  margin: 0;
+  padding: 4px 10px 0;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.chat-route[data-target]:not([data-target=""]) {
+  color: var(--accent);
+}
+
 /* 输入区：输入框与发送按钮合为一个整体，按钮内嵌右下角。 */
 .chat-composer {
   position: relative;
@@ -1982,8 +2060,8 @@ button:disabled {
   background: var(--bg);
   color: var(--text);
   font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 11.5px;
+  line-height: 1.45;
   resize: none;
 }
 
@@ -2123,14 +2201,77 @@ button:disabled {
   border-color: var(--accent);
 }
 
+/* 同一行出现多个右对齐按钮时，只有第一个需要把剩余空间推满。 */
+.ide-tabstrip-action + .ide-tabstrip-action {
+  margin-left: 4px;
+}
+
 /* --- body --- */
 
 .ide-body {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) auto;
+  grid-template-columns: var(--side-width, 280px) auto minmax(0, 1fr) auto var(--chat-width, 340px);
   min-height: 0;
   overflow: hidden;
   transition: grid-template-columns 160ms ease;
+}
+
+/* 首页/无对话区时收掉最后两列（右分隔条与对话区），否则会留一块空白黑区。 */
+.ide-body.is-chat-hidden {
+  grid-template-columns: var(--side-width, 280px) auto minmax(0, 1fr) 0 0;
+}
+
+/* 与 `.ide-shell .ide-body` 同权重且在其后，确保空态确实收掉对话区两列。 */
+.ide-shell .ide-body.is-chat-hidden {
+  grid-template-columns: var(--side-width, 280px) auto minmax(0, 1fr) 0 0;
+}
+
+/* 每个子项显式占列：侧栏 1 / 左 splitter 2 / 主区 3 / 右 splitter 4 / 对话区 5。 */
+.ide-body > .ide-sidebar {
+  grid-column: 1;
+}
+
+.ide-body > .ide-splitter-left {
+  grid-column: 2;
+}
+
+.ide-body > .ide-main {
+  grid-column: 3;
+}
+
+.ide-body > .ide-splitter-right {
+  grid-column: 4;
+}
+
+.ide-body > .chat-panel {
+  grid-column: 5;
+}
+
+/* 拖动分栏时不走过渡，避免宽度跟手延迟。 */
+.ide-body:has(.ide-splitter.is-dragging) {
+  transition: none;
+}
+
+/* 分栏拖动手柄：视觉上 1px 分割线，命中区域加宽到 6px。 */
+.ide-splitter {
+  position: relative;
+  width: 1px;
+  margin: 0;
+  border: 0;
+  cursor: col-resize;
+  background: var(--line);
+  touch-action: none;
+}
+
+.ide-splitter::before {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
+}
+
+.ide-splitter:hover,
+.ide-splitter.is-dragging {
+  background: var(--accent);
 }
 
 /* 左侧栏：任务与漏洞上下堆叠，各自可折叠。 */
@@ -2209,8 +2350,9 @@ button:disabled {
 }
 
 .ide-main {
-  /* 显式占第 2 列：折叠侧栏后第 1 列为 0 宽，自动放置会把主区挤进第 1 列。 */
-  grid-column: 2;
+  /* 显式占第 3 列：第 1 列侧栏、第 2 列 splitter；折叠侧栏时网格降为 4 列，
+     此处仍安全落在主内容列（见 .is-sidebar-hidden 的列定义）。 */
+  grid-column: 3;
   min-width: 0;
   min-height: 0;
   /* 主区自身不滚动，交给画布/对话区各自滚动，这样高度链才能传递下去。 */
@@ -2315,11 +2457,28 @@ button:disabled {
 .output-panel {
   display: flex;
   flex-direction: column;
-  height: 190px;
+  /* 高度由 --output-height 控制，可拖动顶部手柄放缩。 */
+  height: var(--output-height, 190px);
   min-height: 0;
   border-top: 1px solid var(--line);
   background: var(--surface);
   overflow: hidden;
+}
+
+/* 输出栏顶部拖动条：纵向拉伸。 */
+.output-resize {
+  flex: 0 0 auto;
+  height: 4px;
+  margin: -1px 0 0;
+  border: 0;
+  background: transparent;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.output-resize:hover,
+.output-panel.is-resizing .output-resize {
+  background: var(--accent);
 }
 
 .output-panel.is-collapsed {
@@ -2753,11 +2912,12 @@ html[data-theme="light"] .ide-shell {
 }
 
 .ide-shell .ide-body {
-  grid-template-columns: 280px minmax(0, 1fr) auto;
+  grid-template-columns: var(--side-width, 280px) auto minmax(0, 1fr) auto var(--chat-width, 340px);
 }
 
 .ide-shell.is-sidebar-hidden .ide-body {
-  grid-template-columns: 0 minmax(0, 1fr) auto;
+  /* 保留 5 列结构（侧栏位宽置 0），主区与对话区的位置不因折叠而跳列。 */
+  grid-template-columns: 0 0 minmax(0, 1fr) auto var(--chat-width, 340px);
 }
 
 .ide-shell.is-sidebar-hidden .ide-sidebar {
@@ -3162,7 +3322,10 @@ html[data-theme="light"] .ide-shell {
   font-size: 12px;
   cursor: pointer;
   user-select: none;
-  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .create-task-drop:disabled {
@@ -3285,12 +3448,215 @@ html[data-theme="light"] .ide-shell {
   color: var(--muted);
 }
 
+/* 模板里的字段列表：`- 字段：值`。 */
+.poc-facts {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.poc-facts li::marker {
+  color: var(--muted);
+}
+
+.poc-fact-label {
+  color: var(--text-2);
+}
+
 .poc-text {
   margin: 0;
   font-size: 13px;
   line-height: 1.65;
   color: var(--text-2);
   white-space: pre-wrap;
+}
+
+/* Markdown 正文：外层保留段落间距，内部块级元素各自归零。 */
+.md-content > :first-child {
+  margin-top: 0;
+}
+.md-content > :last-child {
+  margin-bottom: 0;
+}
+.md-content p {
+  margin: 0 0 8px;
+}
+.md-content .md-heading {
+  font-weight: 600;
+  color: var(--text);
+}
+.md-content ul,
+.md-content ol {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+.md-content li {
+  margin: 2px 0;
+}
+.md-content code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.md-content pre {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.md-content pre code {
+  padding: 0;
+  background: none;
+}
+.md-content blockquote {
+  margin: 0 0 8px;
+  padding: 2px 12px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+.md-content a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.md-table-wrap {
+  margin: 0 0 8px;
+  overflow: auto;
+}
+.md-content table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.md-content th,
+.md-content td {
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  text-align: left;
+}
+.md-content th {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.poc-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.poc-tag {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-2);
+}
+
+.poc-cvss-score {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.poc-cvss-value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+}
+.poc-cvss-scale {
+  font-size: 12px;
+}
+.poc-cvss-score.is-critical .poc-cvss-value {
+  color: #ff4d4d;
+}
+.poc-cvss-score.is-high .poc-cvss-value {
+  color: var(--accent);
+}
+.poc-cvss-score.is-medium .poc-cvss-value {
+  color: var(--warn);
+}
+.poc-cvss-score.is-low .poc-cvss-value {
+  color: #4a9eff;
+}
+
+.poc-cvss-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.poc-cvss-item {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+}
+.poc-cvss-item dt {
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 2px;
+}
+.poc-cvss-item dd {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.poc-cia {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.poc-cia-legend {
+  padding: 0;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.poc-cia-item {
+  display: grid;
+  grid-template-columns: 4em 96px 1fr;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.poc-cia-label {
+  color: var(--muted);
+}
+.poc-cia-meter {
+  width: 96px;
+  height: 6px;
+  border: none;
+  appearance: none;
+  background: var(--line);
+  border-radius: 2px;
+}
+.poc-cia-meter::-webkit-meter-bar {
+  background: var(--line);
+  border: none;
+  border-radius: 2px;
+}
+.poc-cia-meter::-webkit-meter-optimum-value,
+.poc-cia-meter::-webkit-meter-suboptimum-value,
+.poc-cia-meter::-webkit-meter-even-less-good-value {
+  background: var(--accent);
+  border-radius: 2px;
+}
+.poc-cia-meter::-moz-meter-bar {
+  background: var(--accent);
+  border-radius: 2px;
+}
+.poc-cia-value {
+  color: var(--text-2);
 }
 
 .poc-code,

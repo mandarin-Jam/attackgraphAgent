@@ -67,3 +67,10 @@ export function syncTabTitles(tabs: readonly OpenTab[], tasks: readonly TaskReco
   });
   return changed ? next : [...tabs];
 }
+
+/**
+ * 按视图筛选任务：归档视图只保留已归档任务，普通视图隐藏已归档任务。
+ */
+export function visibleTasksForView(tasks: readonly TaskRecord[], archived: boolean): TaskRecord[] {
+  return tasks.filter((task) => (task.status === "archived") === archived);
+}

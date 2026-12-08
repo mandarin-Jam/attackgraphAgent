@@ -1,3 +1,4 @@
+import type { AttackgraphEventEnvelope } from "@attackgraph/ipc";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IndexedVulnerability, VulnStats } from "../api/client.js";
 import { SEVERITY_LABELS, SEVERITY_ORDER } from "../components/PocPanel.js";
@@ -5,13 +6,19 @@ import { SEVERITY_LABELS, SEVERITY_ORDER } from "../components/PocPanel.js";
 export interface VulnPaneClient {
   listVulnerabilities(query?: {
     severity?: string;
+    taskId?: string;
     limit?: number;
   }): Promise<{ total: number; items: IndexedVulnerability[] }>;
   vulnerabilityStats?(): Promise<VulnStats>;
+  watchTask?(taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void): () => void;
 }
 
 export interface VulnPaneProps {
   client: VulnPaneClient;
+  /** 绑定到当前任务；为空时展示全部任务的漏洞。 */
+  taskId?: string | null;
+  /** 外部触发刷新（如任务被删除后）；变化时重新拉取列表。 */
+  refreshKey?: number;
   /** 选中漏洞时打开对应的报告视图。 */
   onSelect?: (vulnerability: IndexedVulnerability) => void;
   limit?: number;
@@ -24,8 +31,17 @@ const DEFAULT_LIMIT = 40;
  *
  * 只负责"列出来 + 按严重度过滤"，详细信息在右侧报告视图里看，
  * 因此这里保持紧凑：一行一条，严重度用色块表达。
+ *
+ * 传入 `taskId` 时只列该任务的漏洞，并订阅任务事件流，在新增漏洞
+ * （`vulnerability.created`）时自动刷新，无需手动重载。
  */
-export function VulnPane({ client, onSelect, limit = DEFAULT_LIMIT }: VulnPaneProps) {
+export function VulnPane({
+  client,
+  taskId,
+  refreshKey,
+  onSelect,
+  limit = DEFAULT_LIMIT,
+}: VulnPaneProps) {
   const [items, setItems] = useState<IndexedVulnerability[]>([]);
   const [total, setTotal] = useState(0);
   const [severity, setSeverity] = useState<string>("all");
@@ -39,6 +55,7 @@ export function VulnPane({ client, onSelect, limit = DEFAULT_LIMIT }: VulnPanePr
       void client
         .listVulnerabilities({
           limit,
+          ...(taskId === undefined || taskId === null ? {} : { taskId }),
           ...(nextSeverity === "all" ? {} : { severity: nextSeverity }),
         })
         .then((payload) => {
@@ -54,7 +71,7 @@ export function VulnPane({ client, onSelect, limit = DEFAULT_LIMIT }: VulnPanePr
           if (activeRef.current) setLoading(false);
         });
     },
-    [client, limit],
+    [client, limit, taskId],
   );
 
   useEffect(() => {
@@ -63,7 +80,16 @@ export function VulnPane({ client, onSelect, limit = DEFAULT_LIMIT }: VulnPanePr
     return () => {
       activeRef.current = false;
     };
-  }, [load, severity]);
+  }, [load, severity, refreshKey]);
+
+  // 订阅任务事件：新增漏洞即刷新列表（服务端只在该事件上推送增量）。
+  useEffect(() => {
+    if (taskId === undefined || taskId === null || client.watchTask === undefined) return;
+    const off = client.watchTask(taskId, (envelope) => {
+      if (envelope.event === "vulnerability.created") load(severity);
+    });
+    return off;
+  }, [client, taskId, load, severity]);
 
   const countLabel = useMemo(() => {
     if (loading && items.length === 0) return "…";
@@ -98,7 +124,9 @@ export function VulnPane({ client, onSelect, limit = DEFAULT_LIMIT }: VulnPanePr
       ) : loading && items.length === 0 ? (
         <p className="ide-pane-hint">正在加载漏洞…</p>
       ) : items.length === 0 ? (
-        <p className="ide-pane-hint">没有匹配的漏洞。</p>
+        <p className="ide-pane-hint">
+          {taskId === undefined || taskId === null ? "没有匹配的漏洞。" : "当前任务暂无漏洞。"}
+        </p>
       ) : (
         <ul className="ide-vuln-list">
           {items.map((item) => {

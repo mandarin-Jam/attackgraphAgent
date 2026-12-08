@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { usePaneResize } from "../ide/usePaneResize.js";
 import {
   clearLogs,
   fetchRemoteLogs,
@@ -49,6 +50,14 @@ export function OutputPanel({ collapsed, onToggle, taskId = null, sandbox }: Out
   const [tab, setTab] = useState<Tab>("logs");
   const listRef = useRef<HTMLDivElement | null>(null);
   const stickToBottom = useRef(true);
+  /** 纵向拖动调高：向上拖动让输出栏变高。 */
+  const resize = usePaneResize({
+    initial: 190,
+    limits: { min: 90, max: 640 },
+    invert: true,
+    axis: "y",
+    cssVar: "--output-height",
+  });
 
   const entries = useMemo(() => mergeEntries(local, remote), [local, remote]);
 
@@ -97,10 +106,21 @@ export function OutputPanel({ collapsed, onToggle, taskId = null, sandbox }: Out
 
   return (
     <section
-      className={`output-panel${collapsed ? " is-collapsed" : ""}`}
+      className={`output-panel${collapsed ? " is-collapsed" : ""}${
+        resize.dragging ? " is-resizing" : ""
+      }`}
       aria-label="输出"
       data-collapsed={collapsed}
     >
+      {!collapsed && (
+        <hr
+          className="output-resize"
+          aria-orientation="horizontal"
+          aria-label="调整输出栏高度"
+          title="拖动调整输出栏高度"
+          onPointerDown={resize.onPointerDown}
+        />
+      )}
       <div className="output-panel-header">
         <button
           type="button"

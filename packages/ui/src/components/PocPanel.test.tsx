@@ -69,19 +69,90 @@ describe("PocPanel", () => {
     expect(screen.getByText("响应返回了用户表前 10 行。")).toBeTruthy();
   });
 
-  it("shows request line and CVSS in the meta block", () => {
+  it("renders inline markdown instead of showing raw syntax", () => {
+    render(
+      <PocPanel
+        item={item({
+          description: "攻击者可以 **完全** 接管账户，参见 `login()`。",
+        })}
+      />,
+    );
+    expect(screen.getByText("完全").tagName).toBe("STRONG");
+    expect(screen.getByText("login()").tagName).toBe("CODE");
+    expect(screen.queryByText(/\*\*完全\*\*/)).toBeNull();
+  });
+
+  it("renders markdown lists as list items", () => {
+    render(<PocPanel item={item({ remediation_steps: "- 参数化查询\n- 增加速率限制" })} />);
+    const remediation = screen.getByText("7. 修复建议").closest("section");
+    const items = remediation?.querySelectorAll("li") ?? [];
+    expect([...items].map((node) => node.textContent)).toEqual(["参数化查询", "增加速率限制"]);
+  });
+
+  it("drops raw HTML and unsafe link protocols", () => {
+    render(
+      <PocPanel
+        item={item({
+          evidence:
+            '<img src=x onerror="alert(1)"> [点我](javascript:alert(1)) [安全](https://example.com)',
+        })}
+      />,
+    );
+    // 原始 HTML 被禁用，不会产生 <img> 元素。
+    expect(document.querySelector("img")).toBeNull();
+    // javascript: 链接降级为纯文本，不生成可点击锚点。
+    expect(screen.getByText("点我").closest("a")).toBeNull();
+    const safe = screen.getByText("安全").closest("a");
+    expect(safe?.getAttribute("href")).toBe("https://example.com");
+    expect(safe?.getAttribute("rel")).toContain("noopener");
+  });
+
+  it("shows request line and CVSS score in the meta block", () => {
     render(<PocPanel item={item()} />);
     // dt/dd 是独立元素，分别断言。
     expect(screen.getByText("请求")).toBeTruthy();
-    expect(screen.getByText("POST /login")).toBeTruthy();
+    expect(screen.getAllByText("POST /login").length).toBeGreaterThan(0);
     expect(screen.getByText("9.8")).toBeTruthy();
-    expect(screen.getByText("低")).toBeTruthy();
+    // 修复成本 "low" 显示为中文标签。
+    expect(screen.getByText("修复成本")).toBeTruthy();
+  });
+
+  it("renders the eight CVSS base metrics", () => {
+    render(<PocPanel item={item()} />);
+    for (const label of [
+      "攻击向量",
+      "攻击复杂度",
+      "所需权限",
+      "用户交互",
+      "影响范围",
+      "机密性",
+      "完整性",
+      "可用性",
+    ]) {
+      expect(screen.getAllByText(label, { exact: false }).length).toBeGreaterThan(0);
+    }
+    expect(screen.getByText("网络 (N)")).toBeTruthy();
   });
 
   it("omits sections whose content is blank", () => {
     render(<PocPanel item={item({ counterevidence: "", severity_change_conditions: "" })} />);
     expect(screen.queryByText("反证")).toBeNull();
     expect(screen.queryByText("严重度变化条件")).toBeNull();
+  });
+
+  it("follows the report template section headings", () => {
+    render(<PocPanel item={item()} />);
+    for (const heading of [
+      "1. 漏洞概述",
+      "3. 受影响资产及影响说明",
+      "4. 漏洞成因分析",
+      "5. 漏洞验证过程（PoC）",
+      "7. 修复建议",
+    ]) {
+      expect(screen.getByText(heading)).toBeTruthy();
+    }
+    expect(screen.getByText("4.1 根本原因")).toBeTruthy();
+    expect(screen.getByText("5.2 复现步骤")).toBeTruthy();
   });
 
   it("does not render code locations when there are none", () => {

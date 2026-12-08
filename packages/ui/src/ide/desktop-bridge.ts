@@ -15,6 +15,7 @@ export interface DesktopBridge {
   /** 把拖入的 `File` 换成宿主路径（Electron `webUtils.getPathForFile`）。 */
   getFilePath?: (file: File) => string;
   onNewTask: (handler: () => void) => () => void;
+  onArchivedTasks: (handler: () => void) => () => void;
   onOpenConfig: (handler: () => void) => () => void;
   /** 同步原生窗口底色（浅/深），避免切换主题时白闪；非桌面端可缺省。 */
   setTheme?: (mode: "light" | "dark") => void;

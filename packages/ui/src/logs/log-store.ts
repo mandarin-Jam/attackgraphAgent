@@ -122,7 +122,9 @@ export function getLogs(): readonly LogEntry[] {
 export async function fetchRemoteLogs(query: LogQuery = {}): Promise<LogRecord[]> {
   if (sink === undefined) return [];
   try {
-    return await sink.listLogs(query);
+    const records = await sink.listLogs(query);
+    // 桥接异常时可能返回非数组；日志轮询不能因此让面板崩溃。
+    return Array.isArray(records) ? records : [];
   } catch {
     return [];
   }

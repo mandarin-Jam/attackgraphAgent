@@ -14,6 +14,8 @@ export interface TabBarProps {
   chatVisible?: boolean;
   chatCollapsed?: boolean;
   onToggleChat?: () => void;
+  /** 归档视图下显示的「返回任务列表」按钮回调。 */
+  onBackFromArchived?: () => void;
 }
 
 export function TabBar({
@@ -22,8 +24,9 @@ export function TabBar({
   chatVisible = false,
   chatCollapsed = false,
   onToggleChat,
+  onBackFromArchived,
 }: TabBarProps) {
-  if (tabs.length === 0) return null;
+  if (tabs.length === 0 && onBackFromArchived === undefined) return null;
 
   return (
     <div className="ide-tabs" role="tablist" aria-label="打开的任务">
@@ -53,6 +56,17 @@ export function TabBar({
           onClick={onToggleChat}
         >
           {chatCollapsed ? "»" : "«"}
+        </button>
+      )}
+      {onBackFromArchived !== undefined && (
+        <button
+          type="button"
+          className="ide-tabstrip-action"
+          aria-label="返回任务列表"
+          title="返回任务列表"
+          onClick={onBackFromArchived}
+        >
+          返回
         </button>
       )}
     </div>

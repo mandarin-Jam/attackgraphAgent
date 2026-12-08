@@ -90,6 +90,9 @@ function clampMenu(x: number, y: number): { x: number; y: number } {
   };
 }
 
+/** 合并同一批图事件：一帧内只取一次图与布局。 */
+const CANVAS_REFRESH_DEBOUNCE_MS = 60;
+
 export function CanvasPane({
   taskId,
   chain,
@@ -116,24 +119,43 @@ export function CanvasPane({
   const menuRef = useRef<HTMLDivElement | null>(null);
   /** Node-set signature of the last fitted layout; revision-only changes keep the viewport. */
   const fittedSignatureRef = useRef<string | null>(null);
+  /** 只对首次加载/手动重载显示 loading；事件驱动的刷新静默进行。 */
+  const loadedRef = useRef(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision and reloadKey intentionally retrigger the fetch
   useEffect(() => {
     activeRef.current = true;
-    setLoading(true);
-    void Promise.all([client.graph(taskId, chain), client.layout(taskId, chain)])
-      .then(([projection, layout]) => {
-        if (!activeRef.current) return;
-        setData({ projection, layout });
-        setError(null);
-      })
-      .catch((reason: unknown) => {
-        if (activeRef.current) setError(messageOf(reason));
-      })
-      .finally(() => {
-        if (activeRef.current) setLoading(false);
-      });
+    if (!loadedRef.current) setLoading(true);
+    // 事件密集时（每个 graph 事件都会推高 revision）合并成一帧再请求：
+    // 布局计算与两次 IPC 往返只做最后一次，节点产出不会排队延迟。
+    let cancelled = false;
+    const load = async (): Promise<void> => {
+      // graph 与 layout 是两次独立调用：若期间又追加了事件，两者会来自不同
+      // revision，边会因为端点缺少布局框而时隐时现。这里校验 revision 一致，
+      // 不一致就用新的投影再取一次布局。
+      let projection = await client.graph(taskId, chain);
+      let layout = await client.layout(taskId, chain);
+      if (layout.revision < projection.revision) {
+        projection = await client.graph(taskId, chain);
+        layout = await client.layout(taskId, chain);
+      }
+      if (cancelled || !activeRef.current) return;
+      setData({ projection, layout });
+      setError(null);
+      loadedRef.current = true;
+    };
+    const timer = setTimeout(() => {
+      void load()
+        .catch((reason: unknown) => {
+          if (!cancelled && activeRef.current) setError(messageOf(reason));
+        })
+        .finally(() => {
+          if (!cancelled && activeRef.current) setLoading(false);
+        });
+    }, CANVAS_REFRESH_DEBOUNCE_MS);
     return () => {
+      cancelled = true;
+      clearTimeout(timer);
       activeRef.current = false;
     };
   }, [client, taskId, chain, revision, reloadKey]);

@@ -6,6 +6,7 @@ import {
   syncTabTitles,
   tabOf,
   toggleSection,
+  visibleTasksForView,
 } from "./workspace-state.js";
 
 const tab = (taskId: string, title = taskId): OpenTab => ({ taskId, title });
@@ -29,6 +30,22 @@ describe("syncTabTitles", () => {
   it("leaves tabs whose task disappeared untouched", () => {
     const next = syncTabTitles([tab("a", "保留")], []);
     expect(next[0]?.title).toBe("保留");
+  });
+});
+
+describe("visibleTasksForView", () => {
+  const tasks = [
+    { id: "a", status: "running" },
+    { id: "b", status: "archived" },
+    { id: "c", status: "completed" },
+  ] as never[];
+
+  it("hides archived tasks from the normal list", () => {
+    expect(visibleTasksForView(tasks, false).map((task) => task.id)).toEqual(["a", "c"]);
+  });
+
+  it("shows only archived tasks in the archived view", () => {
+    expect(visibleTasksForView(tasks, true).map((task) => task.id)).toEqual(["b"]);
   });
 });
 

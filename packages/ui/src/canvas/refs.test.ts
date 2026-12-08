@@ -22,7 +22,7 @@ function node(overrides: Partial<GraphNode> = {}): GraphNode {
 }
 
 function projection(chain: string, nodes: GraphNode[]): GraphProjection {
-  return { chain, title: chain, agent: "root", revision: 2, nodes, edges: [] };
+  return { chain, title: chain, agent: "composer", revision: 2, nodes, edges: [] };
 }
 
 describe("parseCanvasRef", () => {
@@ -42,16 +42,16 @@ describe("parseCanvasRef", () => {
 describe("collectChainRefs", () => {
   it("collects unique outgoing refs and skips archived nodes", () => {
     const refs = collectChainRefs([
-      projection("root", [
+      projection("composer", [
         node({ id: "N1", title: "通信", refs: ["sub-1/N3", "sub-1/N3", "sub-2"] }),
         node({ id: "N2", refs: ["ignored/N1"], archived: true }),
       ]),
-      projection("sub-1", [node({ id: "N1", refs: ["root"] })]),
+      projection("sub-1", [node({ id: "N1", refs: ["composer"] })]),
     ]);
 
     expect(refs).toEqual([
       {
-        from: "root",
+        from: "composer",
         ref: "sub-1/N3",
         target: "sub-1",
         node: "N3",
@@ -59,7 +59,7 @@ describe("collectChainRefs", () => {
         sourceTitle: "通信",
       },
       {
-        from: "root",
+        from: "composer",
         ref: "sub-2",
         target: "sub-2",
         sourceNode: "N1",
@@ -67,8 +67,8 @@ describe("collectChainRefs", () => {
       },
       {
         from: "sub-1",
-        ref: "root",
-        target: "root",
+        ref: "composer",
+        target: "composer",
         sourceNode: "N1",
         sourceTitle: "子任务结论",
       },
@@ -76,13 +76,13 @@ describe("collectChainRefs", () => {
   });
 
   it("ignores invalid refs", () => {
-    expect(collectChainRefs([projection("root", [node({ refs: ["bad ref"] })])])).toEqual([]);
+    expect(collectChainRefs([projection("composer", [node({ refs: ["bad ref"] })])])).toEqual([]);
   });
 });
 
 describe("findCommunicationCounterpart", () => {
   it("finds the communication node that cites the source chain", () => {
-    const target = projection("root", [
+    const target = projection("composer", [
       node({ id: "N1", refs: ["sub-1"] }),
       node({ id: "N2", refs: ["sub-2"] }),
       node({ id: "N3", refs: ["sub-1"] }),
@@ -93,13 +93,15 @@ describe("findCommunicationCounterpart", () => {
 
   it("accepts a ref that names the source node and skips non-matches", () => {
     const target = projection("sub-1", [
-      node({ id: "N1", refs: ["root/N2"] }),
+      node({ id: "N1", refs: ["composer/N2"] }),
       node({ id: "N2", type: "fact", refs: [] }),
-      node({ id: "N3", refs: ["root/N1"] }),
-      node({ id: "N4", refs: ["root/N2"], archived: true }),
+      node({ id: "N3", refs: ["composer/N1"] }),
+      node({ id: "N4", refs: ["composer/N2"], archived: true }),
     ]);
 
-    expect(findCommunicationCounterpart(target, { chain: "root", nodeId: "N2" })?.id).toBe("N1");
+    expect(findCommunicationCounterpart(target, { chain: "composer", nodeId: "N2" })?.id).toBe(
+      "N1",
+    );
     expect(findCommunicationCounterpart(target, { chain: "other", nodeId: "N2" })).toBeUndefined();
   });
 });

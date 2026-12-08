@@ -1,13 +1,12 @@
 import type { TaskRecord } from "@attackgraph/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AttackgraphApiClient, type IndexedVulnerability } from "./api/client.js";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiClientError, AttackgraphApiClient, type IndexedVulnerability } from "./api/client.js";
 import {
   type ChatClient as ChatApi,
   ChatPanel,
   type ChatReference,
 } from "./components/ChatPanel.js";
 import { OutputPanel } from "./components/OutputPanel.js";
-import { PocPanel } from "./components/PocPanel.js";
 import { ConfigPage } from "./ide/ConfigPage.js";
 import { CreateTaskDialog } from "./ide/CreateTaskDialog.js";
 import { desktopBridge } from "./ide/desktop-bridge.js";
@@ -18,6 +17,7 @@ import type { TaskAction } from "./ide/TaskContextMenu.js";
 import { taskStatusText } from "./ide/TaskContextMenu.js";
 import { TaskListPane } from "./ide/TaskListPane.js";
 import { useTheme } from "./ide/theme.js";
+import { usePaneResize } from "./ide/usePaneResize.js";
 import { VulnPane } from "./ide/VulnPane.js";
 import {
   DEFAULT_SIDE_COLLAPSE,
@@ -26,6 +26,7 @@ import {
   syncTabTitles,
   tabOf,
   toggleSection,
+  visibleTasksForView,
 } from "./ide/workspace-state.js";
 import { isBenignRuntimeError } from "./logs/benign-errors.js";
 import { configureLogSink, errorText, logError, logInfo } from "./logs/log-store.js";
@@ -41,6 +42,11 @@ import { TaskDetail } from "./pages/TaskDetail.js";
 
 const TASK_HASH_PREFIX = "#/tasks/";
 const DEFAULT_TITLE = "AttackGraph 工作台";
+
+/** Markdown 渲染器体积较大，仅在打开漏洞详情时按需加载。 */
+const PocPanel = lazy(() =>
+  import("./components/PocPanel.js").then((module) => ({ default: module.PocPanel })),
+);
 
 /** 读 `#/tasks/<id>` 里的任务 id，容忍编码与非法的输入。 */
 export function parseTaskHash(hash: string): string | null {
@@ -79,9 +85,27 @@ export function App() {
   const [outputCollapsed, setOutputCollapsed] = useState(false);
   /** 选中的漏洞：主区改为展示它的 PoC 文档。 */
   const [pocItem, setPocItem] = useState<IndexedVulnerability | null>(null);
+  /** 漏洞列表刷新令牌：任务删除/取消后递增，驱动 VulnPane 重新拉取。 */
+  const [vulnsRefreshKey, setVulnsRefreshKey] = useState(0);
+  /** 归档视图：只显示已归档任务及其漏洞，只读 + 可删除。 */
+  const [archivedView, setArchivedView] = useState(false);
+  /** 当前任务的 agent（chain）列表，供对话区 `@` 定向发送使用。 */
+  const [agentNames, setAgentNames] = useState<string[]>([]);
   const activeRef = useRef(true);
   /** 已见到的任务状态，用于只在真正变化时记一条输出。 */
   const lastStatusRef = useRef(new Map<string, string>());
+  /** 左右两栏可拖动放缩，宽度写进根元素的 CSS 变量。 */
+  const sideResize = usePaneResize({
+    initial: 280,
+    limits: { min: 180, max: 560 },
+    cssVar: "--side-width",
+  });
+  const chatResize = usePaneResize({
+    initial: 340,
+    limits: { min: 240, max: 720 },
+    invert: true,
+    cssVar: "--chat-width",
+  });
 
   useEffect(() => {
     configureLogSink(client);
@@ -250,10 +274,19 @@ export function App() {
     };
   }, [client]);
 
-  const selected = useMemo(
-    () => tasks.find((task) => task.id === activeId) ?? null,
-    [tasks, activeId],
+  /** 归档视图只显示已归档任务；普通视图隐藏已归档任务。 */
+  const visibleTasks = useMemo(
+    () => visibleTasksForView(tasks, archivedView),
+    [tasks, archivedView],
   );
+
+  const selected = useMemo(
+    () => visibleTasks.find((task) => task.id === activeId) ?? null,
+    [visibleTasks, activeId],
+  );
+
+  /** 对话区只在有可操作任务时存在；首页/归档视图/收起时整列不渲染。 */
+  const chatOpen = selected !== null && selected.status !== "archived" && !chatCollapsed;
 
   useEffect(() => {
     document.title = selected === null ? DEFAULT_TITLE : `${selected.name} · AttackGraph`;
@@ -261,6 +294,27 @@ export function App() {
       document.title = DEFAULT_TITLE;
     };
   }, [selected]);
+
+  // 对话区 `@agent` 需要当前任务的活跃 agent（chain）列表；随任务切换重新拉取。
+  useEffect(() => {
+    const taskId = selected?.id;
+    if (taskId === undefined) {
+      setAgentNames([]);
+      return;
+    }
+    let active = true;
+    void client
+      .chains(taskId)
+      .then((summaries) => {
+        if (active) setAgentNames(summaries.map((summary) => summary.chain));
+      })
+      .catch(() => {
+        if (active) setAgentNames([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, selected?.id]);
 
   const activateTask = useCallback((task: TaskRecord) => {
     // 单标签模式：打开任务时替换当前标签，不再累加新的标签页。
@@ -290,9 +344,18 @@ export function App() {
     const offConfig = bridge.onOpenConfig(() => {
       setConfigOpen(true);
     });
+    const offArchived = bridge.onArchivedTasks?.(() => {
+      // 切换归档视图：进入时清掉当前选中任务与 PoC，避免展示被隐藏的任务。
+      setArchivedView((value) => !value);
+      setActiveId(null);
+      setPocItem(null);
+      setCreating(false);
+      setLinkError(null);
+    });
     return () => {
       offNew();
       offConfig();
+      offArchived?.();
     };
   }, []);
 
@@ -304,9 +367,15 @@ export function App() {
         setTasks((current) => current.filter((item) => item.id !== task.id));
         setTabs((current) => current.filter((tab) => tab.taskId !== task.id));
         setActiveId((current) => (current === task.id ? null : current));
+        // 该任务绑定的漏洞已随任务删除；清掉指向它的报告，并刷新漏洞列表。
+        setPocItem((current) => (current?.taskId === task.id ? null : current));
+        setVulnsRefreshKey((key) => key + 1);
         setLinkError(null);
         logInfo("task", log);
       };
+
+      // 归档任务只读：除删除外不允许其它生命周期操作。
+      if (task.status === "archived" && action !== "delete") return;
 
       if (action === "delete") {
         void client
@@ -359,17 +428,17 @@ export function App() {
         跳到主要内容
       </a>
 
-      <div className="ide-body">
+      <div className={`ide-body${chatOpen ? "" : " is-chat-hidden"}`}>
         <aside className="ide-sidebar" aria-label="任务与漏洞">
           <SideSectionPane
             section="tasks"
             collapsed={collapsed.tasks}
             state={collapsed}
             onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
-            badge={tasks.length}
+            badge={visibleTasks.length}
           >
             <TaskListPane
-              tasks={tasks}
+              tasks={visibleTasks}
               activeTaskId={activeId}
               loading={tasksLoading}
               onOpen={activateTask}
@@ -384,20 +453,39 @@ export function App() {
             state={collapsed}
             onToggle={(section) => setCollapsed((current) => toggleSection(current, section))}
           >
-            <VulnPane
-              client={client}
-              onSelect={(item) => {
-                void client
-                  .getVulnerability(item.uid)
-                  .then((detail) => setPocItem(detail))
-                  .catch((reason: unknown) => {
-                    logError("vulnerability", errorText(reason));
-                    setLinkError(messageOf(reason));
-                  });
-              }}
-            />
+            {archivedView && selected === null ? (
+              <p className="ide-pane-hint">选择一个归档任务，查看它绑定的漏洞。</p>
+            ) : (
+              <VulnPane
+                client={client}
+                taskId={selected?.id ?? null}
+                refreshKey={vulnsRefreshKey}
+                onSelect={(item) => {
+                  void client
+                    .getVulnerability(item.uid)
+                    .then((detail) => setPocItem(detail))
+                    .catch((reason: unknown) => {
+                      logError("vulnerability", errorText(reason));
+                      setLinkError(messageOf(reason));
+                      // 漏洞已随任务删除（列表项陈旧）：刷新列表让它消失。
+                      if (reason instanceof ApiClientError && reason.code === "NOT_FOUND") {
+                        setVulnsRefreshKey((key) => key + 1);
+                      }
+                    });
+                }}
+              />
+            )}
           </SideSectionPane>
         </aside>
+
+        {!sidebarHidden && (
+          <hr
+            className={`ide-splitter ide-splitter-left${sideResize.dragging ? " is-dragging" : ""}`}
+            aria-orientation="vertical"
+            aria-label="调整侧边栏宽度"
+            onPointerDown={sideResize.onPointerDown}
+          />
+        )}
 
         <main className="ide-main" id="main" tabIndex={-1}>
           <div className="ide-tabstrip">
@@ -414,9 +502,19 @@ export function App() {
             <TabBar
               tabs={tabs}
               activeId={activeId}
-              chatVisible={selected !== null}
+              chatVisible={selected !== null && selected.status !== "archived"}
               chatCollapsed={chatCollapsed}
               onToggleChat={() => setChatCollapsed((value) => !value)}
+              onBackFromArchived={
+                archivedView
+                  ? () => {
+                      setArchivedView(false);
+                      setActiveId(null);
+                      setPocItem(null);
+                      setLinkError(null);
+                    }
+                  : undefined
+              }
             />
           </div>
           {linkError !== null && (
@@ -430,7 +528,15 @@ export function App() {
           ) : pocItem !== null ? (
             // 漏洞栏选中后，主区直接展示该条漏洞的 PoC 文档。
             <div className="poc-host">
-              <PocPanel item={pocItem} onClose={() => setPocItem(null)} />
+              <Suspense
+                fallback={
+                  <p className="empty-hint canvas-message" role="status">
+                    正在加载漏洞详情…
+                  </p>
+                }
+              >
+                <PocPanel item={pocItem} onClose={() => setPocItem(null)} />
+              </Suspense>
             </div>
           ) : selected !== null ? (
             <TaskDetail
@@ -453,17 +559,28 @@ export function App() {
         </main>
 
         {/* 对话区与左栏同为 ide-body 的列，顶部自然与活动栏齐平；收起时整列移除。 */}
-        {selected !== null && !chatCollapsed && (
-          <ChatPanel
-            taskId={selected.id}
-            api={client as unknown as ChatApi}
-            references={references}
-            onRemoveReference={(ref) =>
-              setReferences((current) =>
-                current.filter((item) => !(item.chain === ref.chain && item.nodeId === ref.nodeId)),
-              )
-            }
-          />
+        {chatOpen && selected !== null && (
+          <>
+            <hr
+              className={`ide-splitter ide-splitter-right${chatResize.dragging ? " is-dragging" : ""}`}
+              aria-orientation="vertical"
+              aria-label="调整对话区宽度"
+              onPointerDown={chatResize.onPointerDown}
+            />
+            <ChatPanel
+              taskId={selected.id}
+              api={client as unknown as ChatApi}
+              references={references}
+              agents={agentNames}
+              onRemoveReference={(ref) =>
+                setReferences((current) =>
+                  current.filter(
+                    (item) => !(item.chain === ref.chain && item.nodeId === ref.nodeId),
+                  ),
+                )
+              }
+            />
+          </>
         )}
       </div>
 

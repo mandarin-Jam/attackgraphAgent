@@ -102,6 +102,25 @@ export function buildFlowGraph(
   const sections = new Map(
     layout.edges.map((route) => [`${route.from}\u0000${route.to}`, route.sections]),
   );
+  // 布局派生边同样只在两端都有框时渲染；这里保留既有行为。
+  const hasRecorded = new Set(projection.edges.map((edge) => `${edge.from}\u0000${edge.to}`));
+  const extraEdges = layout.edges
+    .filter(
+      (route) =>
+        !hasRecorded.has(`${route.from}\u0000${route.to}`) &&
+        candidateIds.has(route.from) &&
+        candidateIds.has(route.to),
+    )
+    .map((route) => {
+      const target = candidates.find((node) => node.id === route.to);
+      return {
+        from: route.from,
+        to: route.to,
+        kind: target?.status ?? "success",
+        style: "dashed" as const,
+      };
+    });
+  const allEdges = [...edges, ...extraEdges];
 
   return {
     nodes: candidates.map((node) => {
@@ -121,7 +140,7 @@ export function buildFlowGraph(
         },
       };
     }),
-    edges: edges.map((edge, index) => ({
+    edges: allEdges.map((edge, index) => ({
       // Index keeps two edges between the same pair (e.g. a message node and a
       // link back to it) as separate routes instead of merging them.
       id: `${edge.from}->${edge.to}#${index}`,
@@ -136,7 +155,7 @@ export function buildFlowGraph(
       },
     })),
     totalNodes: candidates.length,
-    totalEdges: edges.length,
+    totalEdges: allEdges.length,
     matchedNodes: active ? matchedIds.size : candidates.length,
   };
 }

@@ -68,7 +68,7 @@ function graphNode(overrides: Partial<GraphNode> = {}): GraphNode {
 }
 
 function projection(chain: string, nodes: GraphNode[]): GraphProjection {
-  return { chain, title: chain, agent: "root", revision: 1, nodes, edges: [] };
+  return { chain, title: chain, agent: "composer", revision: 1, nodes, edges: [] };
 }
 
 const TASK_ID = "t-1";
@@ -101,16 +101,16 @@ function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
     status: "running",
     createdAt: "2026-11-14T00:00:00.000Z",
     runDir: "/runs/t-1",
-    chains: ["root"],
+    chains: ["composer"],
     ...overrides,
   };
 }
 
 function chain(overrides: Partial<ChainSummary> = {}): ChainSummary {
   return {
-    chain: "root",
+    chain: "composer",
     title: "主画布",
-    agent: "root-agent",
+    agent: "composer-agent",
     revision: 3,
     nodeCount: 5,
     archivedCount: 0,
@@ -139,7 +139,7 @@ function fakeApi(
         },
     ),
     layout: vi.fn(async () => ({
-      chain: "root",
+      chain: "composer",
       revision: 0,
       fingerprint: "",
       width: 0,
@@ -203,7 +203,7 @@ describe("TaskDetail", () => {
     expect(rootTab.getAttribute("aria-selected")).toBe("true");
     expect(subTab.getAttribute("aria-selected")).toBe("false");
     expect(await screen.findAllByTestId("canvas-pane")).toHaveLength(1);
-    expect(screen.getByTestId("canvas-pane").textContent).toContain("root");
+    expect(screen.getByTestId("canvas-pane").textContent).toContain("composer");
 
     fireEvent.click(subTab);
 
@@ -231,8 +231,8 @@ describe("TaskDetail", () => {
     writeActiveChain(localStorage, TASK_ID, "gone");
     render(<TaskDetail task={task()} client={fakeApi([chain()])} refreshIntervalMs={1_000_000} />);
 
-    expect((await screen.findByTestId("canvas-pane")).textContent).toContain("root");
-    await waitFor(() => expect(readActiveChain(localStorage, TASK_ID)).toBe("root"));
+    expect((await screen.findByTestId("canvas-pane")).textContent).toContain("composer");
+    await waitFor(() => expect(readActiveChain(localStorage, TASK_ID)).toBe("composer"));
   });
 
   it("switches tabs with Alt+number and arrow keys", async () => {
@@ -264,7 +264,9 @@ describe("TaskDetail", () => {
 
   it("follows a cross-chain ref by switching tabs and highlighting the node", async () => {
     const api = fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A", revision: 7 })], {
-      root: projection("root", [graphNode({ id: "N1", title: "移交凭据", refs: ["sub-1/N3"] })]),
+      composer: projection("composer", [
+        graphNode({ id: "N1", title: "移交凭据", refs: ["sub-1/N3"] }),
+      ]),
       "sub-1": projection("sub-1", [graphNode({ id: "N3" })]),
     });
     render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
@@ -283,10 +285,10 @@ describe("TaskDetail", () => {
 
   it("focuses the counterpart communication node for chain-only refs", async () => {
     const api = fakeApi([chain(), chain({ chain: "sub-1", title: "子任务 A", revision: 7 })], {
-      root: projection("root", [graphNode({ id: "N1", refs: ["sub-1"] })]),
+      composer: projection("composer", [graphNode({ id: "N1", refs: ["sub-1"] })]),
       "sub-1": projection("sub-1", [
         graphNode({ id: "N4", refs: [] }),
-        graphNode({ id: "N5", title: "回执：root", refs: ["root"] }),
+        graphNode({ id: "N5", title: "回执：composer", refs: ["composer"] }),
       ]),
     });
     render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
@@ -313,14 +315,14 @@ describe("TaskDetail", () => {
     await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(2));
 
     act(() => {
-      events.emit("graph.revision", { chain: "root", revision: 9 });
+      events.emit("graph.revision", { chain: "composer", revision: 9 });
     });
     await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(3));
   });
 
   it("reports refs that point at a missing chain without leaving the canvas", async () => {
     const api = fakeApi([chain()], {
-      root: projection("root", [graphNode({ refs: ["ghost/N1"] })]),
+      composer: projection("composer", [graphNode({ refs: ["ghost/N1"] })]),
     });
     render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
@@ -328,7 +330,7 @@ describe("TaskDetail", () => {
     fireEvent.click(await screen.findByRole("button", { name: "↗ ghost/N1" }));
 
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "找不到目标画布：ghost");
-    expect((await screen.findByTestId("canvas-pane")).textContent).toContain("root");
+    expect((await screen.findByTestId("canvas-pane")).textContent).toContain("composer");
   });
 
   it("shows empty states and surfaces chain errors", async () => {

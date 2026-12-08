@@ -27,6 +27,14 @@ afterEach(() => {
 });
 
 describe("OutputPanel", () => {
+  it("shows a vertical resize handle only while expanded", () => {
+    const { rerender } = render(<OutputPanel collapsed={false} onToggle={vi.fn()} />);
+    expect(screen.getByLabelText("调整输出栏高度")).toBeTruthy();
+
+    rerender(<OutputPanel collapsed onToggle={vi.fn()} />);
+    expect(screen.queryByLabelText("调整输出栏高度")).toBeNull();
+  });
+
   it("renders entries, counts errors, and clears the log", () => {
     appendLog("info", "ui", "已启动");
     appendLog("error", "task", "启动失败");

@@ -102,10 +102,6 @@ export function LandingPage() {
             </em>
           </span>
         </h2>
-        <p className="lede">
-          AI Agent
-          把每一步攻击动作写进结构化攻击图。人类不再阅读流水账，而是沿着一张可回放、可导出、可下钻的图，判断攻击到了哪里、证据是什么、下一步该做什么。
-        </p>
       </div>
     </section>
   );

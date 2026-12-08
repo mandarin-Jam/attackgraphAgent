@@ -12,6 +12,7 @@ import type {
   LogQuery,
   LogRecord,
   MailboxMessage,
+  MessagePostedPayload,
   PickedFile,
   PostMessageInput,
   TaskReports,
@@ -303,6 +304,15 @@ export class AttackgraphApiClient {
   /** 订阅任务实时事件；返回取消订阅函数。 */
   watchTask(taskId: string, handler: TaskEventSink): () => void {
     return this.transport.subscribe(taskId, handler);
+  }
+
+  /** 订阅对话区新消息（`message.posted` 事件）；返回取消订阅函数。 */
+  subscribeMessages(taskId: string, handler: (message: MessagePostedPayload) => void): () => void {
+    return this.transport.subscribe(taskId, (envelope) => {
+      if (envelope.event === "message.posted") {
+        handler(envelope.payload as MessagePostedPayload);
+      }
+    });
   }
 
   openConfigFile(): Promise<{ path: string }> {

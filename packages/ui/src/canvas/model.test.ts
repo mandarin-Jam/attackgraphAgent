@@ -24,9 +24,9 @@ function node(overrides: Partial<GraphNode> = {}): GraphNode {
 }
 
 const projection: GraphProjection = {
-  chain: "root",
+  chain: "composer",
   title: "主画布",
-  agent: "root",
+  agent: "composer",
   revision: 4,
   nodes: [
     node(),
@@ -50,7 +50,7 @@ const projection: GraphProjection = {
 };
 
 const layout: LayoutResult = {
-  chain: "root",
+  chain: "composer",
   revision: 4,
   fingerprint: "fp",
   width: 1200,
@@ -94,6 +94,34 @@ describe("filtersActive", () => {
 });
 
 describe("buildFlowGraph", () => {
+  it("renders layout-derived anchor edges missing from the projection", () => {
+    const withCommunication: GraphProjection = {
+      ...projection,
+      nodes: [
+        ...projection.nodes,
+        node({ id: "C1", type: "communication", status: "success", title: "通信" }),
+      ],
+      edges: projection.edges.filter((edge) => edge.from !== "N1" || edge.to !== "N2"),
+    };
+    const derived: LayoutResult = {
+      ...layout,
+      nodes: [...layout.nodes, { id: "C1", x: 24, y: 320, width: 200, height: 90 }],
+      edges: [
+        ...layout.edges,
+        {
+          id: "e-anchor",
+          from: "N2",
+          to: "C1",
+          sections: [{ start: { x: 480, y: 100 }, end: { x: 480, y: 320 }, bends: [] }],
+        },
+      ],
+    };
+
+    const flow = buildFlowGraph(withCommunication, derived);
+    expect(flow.edges.map((edge) => `${edge.source}>${edge.target}`)).toContain("N2>C1");
+    expect(flow.edges.find((edge) => edge.target === "C1")?.data.edge.style).toBe("dashed");
+  });
+
   it("maps all layout nodes and keeps edges between them", () => {
     const flow = buildFlowGraph(projection, layout);
 
