@@ -17,6 +17,21 @@ export const NODE_TYPES = [
 
 export type NodeType = (typeof NODE_TYPES)[number];
 
+/**
+ * Node types that may carry `refs`:
+ * - `communication` references the communication parties / cross-chain targets;
+ * - `intent` references the fact nodes it drew on;
+ * - `verification` references the intent it verifies.
+ * Other types express relationships via edges only.
+ */
+export const REFS_ALLOWED_NODE_TYPES = ["communication", "intent", "verification"] as const;
+
+export type RefsAllowedNodeType = (typeof REFS_ALLOWED_NODE_TYPES)[number];
+
+export function nodeAllowsRefs(type: string): boolean {
+  return (REFS_ALLOWED_NODE_TYPES as readonly string[]).includes(type);
+}
+
 export interface NodeTypeDefinition {
   type: NodeType;
   label: string;

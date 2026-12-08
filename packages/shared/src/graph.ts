@@ -10,6 +10,7 @@ import {
   EdgeStyleSchema,
   NodeStatusSchema,
   NodeTypeSchema,
+  nodeAllowsRefs,
 } from "./ontology.js";
 import { ChainNameSchema, NodeIdSchema, RefsSchema } from "./refs.js";
 
@@ -81,11 +82,11 @@ function refineNodeAdd(
   value: { refs: string[]; type: string; communicationKind?: string },
   ctx: z.RefinementCtx,
 ): void {
-  if (value.refs.length > 0 && value.type !== "communication") {
+  if (value.refs.length > 0 && !nodeAllowsRefs(value.type)) {
     ctx.addIssue({
       code: "custom",
       path: ["refs"],
-      message: "refs are only allowed on communication nodes",
+      message: "refs are only allowed on communication, intent, or verification nodes",
     });
   }
   if (value.communicationKind !== undefined && value.type !== "communication") {
@@ -102,27 +103,30 @@ export const NodeAddSchema = z
   .strictObject(nodeAddShape(NodeTypeSchema))
   .superRefine(refineNodeAdd);
 
+/**
+ * Agent-facing `node.add` without `id`: ids are assigned by the server as
+ * `<type-prefix><count>`, so the model never invents or guesses them.
+ */
+export const NodeAddInputSchema = z
+  .strictObject((({ id: _id, ...shape }) => shape)(nodeAddShape(NodeTypeSchema)))
+  .superRefine(refineNodeAdd);
+
 /** Stored `node.add` payload; replay reads the same shape. */
 export const StoredNodeAddSchema = NodeAddSchema;
 
 /**
  * `node.update` payload; at least one mutable field is required (DESIGN §6.2).
- * `type` is immutable: changing a node's semantic identity requires a new node.
+ * Only `status` and `title` may change: `type` is immutable, and `lines`/`refs`
+ * are creation-time facts of the node, so a semantic change needs a new node.
  */
 export const NodeUpdateSchema = z
   .strictObject({
     id: NodeIdSchema,
     status: NodeStatusSchema.optional(),
     title: TitleSchema.optional(),
-    lines: LinesSchema.optional(),
-    refs: RefsSchema.optional(),
   })
   .superRefine((value, ctx) => {
-    const hasChange =
-      value.status !== undefined ||
-      value.title !== undefined ||
-      value.lines !== undefined ||
-      value.refs !== undefined;
+    const hasChange = value.status !== undefined || value.title !== undefined;
 
     if (!hasChange) {
       ctx.addIssue({

@@ -101,7 +101,7 @@ describe("node projection", () => {
       },
       {
         op: "node.update",
-        data: { id: "N1", status: "success", title: "nmap 完成", lines: ["22/tcp open"] },
+        data: { id: "N1", status: "success", title: "nmap 完成" },
       },
     ]);
 
@@ -109,8 +109,18 @@ describe("node projection", () => {
       id: "N1",
       status: "success",
       title: "nmap 完成",
-      lines: ["22/tcp open"],
+      // lines 是创建时的事实，不随 update 改变。
+      lines: ["start"],
     });
+  });
+
+  it("rejects node.update that tries to change lines or refs", () => {
+    expect(() =>
+      project([
+        { op: "node.add", data: { id: "N1", type: "action", status: "running", title: "nmap" } },
+        { op: "node.update", data: { id: "N1", lines: ["late"] } },
+      ]),
+    ).toThrowError(/Unrecognized key/);
   });
 
   it("rejects updates to unknown nodes", () => {

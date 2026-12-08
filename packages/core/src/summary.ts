@@ -88,8 +88,9 @@ export function planSummary(input: SummaryInput): SummaryPlan {
   const nodeById = new Map(input.projection.nodes.map((node) => [node.id, node]));
   let targetNodeIds: string[];
 
-  if (input.nodeIds === undefined) {
-    targetNodeIds = frontierNodeIds(input.projection.nodes, input.projection.edges);
+  if (input.nodeIds === undefined || input.nodeIds.length === 0) {
+    // 里程碑只挂接最新的推理节点：其余前沿节点各自独立，不与总结相连。
+    targetNodeIds = frontierNodeIds(input.projection.nodes, input.projection.edges).slice(-1);
   } else {
     targetNodeIds = [];
     for (const id of input.nodeIds) {
@@ -98,6 +99,9 @@ export function planSummary(input: SummaryInput): SummaryPlan {
       }
       if (!targetNodeIds.includes(id)) targetNodeIds.push(id);
     }
+    // 即使显式指定多个节点，里程碑也只保留一条入边（最新那个），
+    // 避免收尾时把整张图的所有分支都汇到总结上。
+    if (targetNodeIds.length > 1) targetNodeIds = targetNodeIds.slice(-1);
   }
 
   const summaryId = nextNodeId(new Set(nodeById.keys()), "milestone");

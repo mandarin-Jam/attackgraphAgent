@@ -56,7 +56,7 @@ describe("frontierNodeIds", () => {
 });
 
 describe("planSummary", () => {
-  it("emits a report node followed by frontier edges", () => {
+  it("emits a report node followed by a single edge from the latest frontier node", () => {
     const graph = projection(
       [node("N1"), node("N2"), node("N3")],
       [{ from: "N1", to: "N2", kind: "success", style: "" }],
@@ -70,7 +70,7 @@ describe("planSummary", () => {
     });
 
     expect(plan.summaryId).toBe("M1");
-    expect(plan.targetNodeIds).toEqual(["N2", "N3"]);
+    expect(plan.targetNodeIds).toEqual(["N3"]);
     expect(plan.events).toEqual([
       {
         op: "node.add",
@@ -82,7 +82,6 @@ describe("planSummary", () => {
           lines: ["did the thing"],
         },
       },
-      { op: "edge.add", data: { from: "N2", to: "M1", kind: "success" } },
       { op: "edge.add", data: { from: "N3", to: "M1", kind: "success" } },
     ]);
   });
@@ -118,6 +117,19 @@ describe("planSummary", () => {
     });
 
     expect(plan.targetNodeIds).toEqual(["N1"]);
+  });
+
+  it("keeps a single edge even when several node_ids are given", () => {
+    const graph = projection([node("N1"), node("N2"), node("N3")]);
+
+    const plan = planSummary({
+      projection: graph,
+      title: "Summary",
+      nodeIds: ["N1", "N2", "N3"],
+    });
+
+    expect(plan.targetNodeIds).toEqual(["N3"]);
+    expect(plan.events.filter((event) => event.op === "edge.add")).toHaveLength(1);
   });
 
   it("rejects unknown node_ids", () => {

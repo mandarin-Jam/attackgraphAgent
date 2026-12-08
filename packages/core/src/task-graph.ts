@@ -3,6 +3,7 @@ import {
   type GraphNode,
   type GraphProjection,
   MAX_REFS,
+  nodeAllowsRefs,
   parseRef,
   RefSchema,
 } from "@attackgraph/shared";
@@ -94,8 +95,8 @@ export function resolveTaskRefs(projections: readonly GraphProjection[]): TaskRe
     for (const node of projection.nodes) {
       if (node.refs.length === 0) continue;
 
-      if (node.type !== "communication") {
-        fail("refs are only allowed on communication nodes", {
+      if (!nodeAllowsRefs(node.type)) {
+        fail("refs are only allowed on communication, intent, or verification nodes", {
           chain: projection.chain,
           node: node.id,
         });

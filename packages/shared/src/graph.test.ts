@@ -31,22 +31,26 @@ describe("node.add", () => {
     expect(parsed.success).toBe(true);
   });
 
-  it("allows refs on communication nodes only", () => {
-    const communication = NodeAddSchema.safeParse({
-      type: "communication",
-      status: "success",
-      title: "用了子任务的凭证",
-      refs: ["sub-1/FLAG"],
-    });
-    expect(communication.success).toBe(true);
+  it("allows refs only on communication, intent, and verification nodes", () => {
+    for (const type of ["communication", "intent", "verification"] as const) {
+      const parsed = NodeAddSchema.safeParse({
+        type,
+        status: "success",
+        title: "带引用的节点",
+        refs: ["sub-1/FLAG"],
+      });
+      expect(parsed.success, type).toBe(true);
+    }
 
-    const observation = NodeAddSchema.safeParse({
-      type: "fact",
-      status: "success",
-      title: "普通观测",
-      refs: ["sub-1"],
-    });
-    expect(observation.success).toBe(false);
+    for (const type of ["fact", "action", "suspicion", "milestone"] as const) {
+      const parsed = NodeAddSchema.safeParse({
+        type,
+        status: "success",
+        title: "普通节点",
+        refs: ["sub-1"],
+      });
+      expect(parsed.success, type).toBe(false);
+    }
   });
 });
 

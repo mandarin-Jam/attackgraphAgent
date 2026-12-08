@@ -107,15 +107,8 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
         ...current,
         ...(event.data.status === undefined ? {} : { status: event.data.status }),
         ...(event.data.title === undefined ? {} : { title: event.data.title }),
-        ...(event.data.lines === undefined ? {} : { lines: [...event.data.lines] }),
-        ...(event.data.refs === undefined ? {} : { refs: [...event.data.refs] }),
       };
 
-      if (next.type !== "communication") {
-        invariant(next.refs.length === 0, "refs are only allowed on communication nodes", {
-          id: next.id,
-        });
-      }
       if (next.type !== "milestone") {
         next.significance = null;
       }
