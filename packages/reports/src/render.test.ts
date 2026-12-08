@@ -45,6 +45,7 @@ function report(overrides: Partial<Vulnerability> = {}): Vulnerability {
     endpoint: "/login",
     method: "POST",
     cwe: "CWE-89",
+    cve: "CVE-2024-12345",
     code_locations: [{ file: "src/auth.ts", line: 10, end_line: 12 }],
     created_at: "2026-11-14T00:00:00.000Z",
     ...overrides,
@@ -52,40 +53,104 @@ function report(overrides: Partial<Vulnerability> = {}): Vulnerability {
 }
 
 describe("renderVulnerabilityMarkdown", () => {
-  it("includes every report field and the CVSS table", () => {
+  it("follows the vulnerability assessment report template", () => {
     const markdown = renderVulnerabilityMarkdown(report());
 
-    expect(markdown).toContain("# 登录接口 SQL 注入");
-    expect(markdown).toContain("**严重度**: critical");
-    expect(markdown).toContain("**CVSS v3.1**: 9.8");
-    expect(markdown).toContain("**端点**: `POST /login`");
-    expect(markdown).toContain("**CWE**: CWE-89");
-    expect(markdown).toContain("## 描述");
-    expect(markdown).toContain("## 安全影响");
-    expect(markdown).toContain("## 技术分析");
-    expect(markdown).toContain("## PoC");
-    expect(markdown).toContain("## 证据");
-    expect(markdown).toContain("## 修复建议");
-    expect(markdown).toContain("## 前提假设");
-    expect(markdown).toContain("## 反证");
-    expect(markdown).toContain("## 严重度变化条件");
-    expect(markdown).toContain("| 攻击向量 (AV) | 网络 (N) |");
-    expect(markdown).toContain("| 影响范围 (S) | 不变 (U) |");
-    expect(markdown).toContain("`src/auth.ts:10-12`");
+    expect(markdown.startsWith("# 漏洞安全评估报告\n")).toBe(true);
+    for (const heading of [
+      "## 1. 漏洞基本信息",
+      "## 2. 漏洞概述",
+      "## 3. 受影响资产及影响说明",
+      "## 4. 漏洞成因分析",
+      "### 4.1 根本原因",
+      "### 4.2 相关技术分析",
+      "## 5. 漏洞验证过程（PoC）",
+      "### 5.1 验证环境",
+      "### 5.2 复现步骤",
+      "## 6. 安全风险分析",
+      "### 6.1 可利用性",
+      "## 7. 修复建议",
+      "## 8. 参考资料",
+    ]) {
+      expect(markdown).toContain(heading);
+    }
     expect(markdown.endsWith("\n")).toBe(true);
   });
 
-  it("marks missing optional content as not provided", () => {
+  it("renders the basic info table with type, level and CVSS", () => {
+    const markdown = renderVulnerabilityMarkdown(report());
+
+    expect(markdown).toContain("| 漏洞名称 | 登录接口 SQL 注入 |");
+    expect(markdown).toContain("| 漏洞编号 | sql-injection |");
+    expect(markdown).toContain("| 漏洞类型 | SQL 注入 |");
+    expect(markdown).toContain("| 风险等级 | 严重 |");
+    expect(markdown).toContain("| CVSS 评分 | CVSS 3.1: 9.8 |");
+    // 时间按模板格式化为 UTC `YYYY-MM-DD HH:mm:ss`。
+    expect(markdown).toContain("| 发现时间 | 2026-11-14 00:00:00 |");
+  });
+
+  it("derives exploitability from the CVSS breakdown and lists references", () => {
+    const markdown = renderVulnerabilityMarkdown(report());
+
+    expect(markdown).toContain("- 所需权限：无需权限 (N)");
+    expect(markdown).toContain("- 利用复杂度：低 (L)");
+    expect(markdown).toContain("- 是否需要用户交互：无需交互 (N)");
+    expect(markdown).toContain("- CWE 编号：CWE-89");
+    expect(markdown).toContain("- CVE 编号：CVE-2024-12345");
+  });
+
+  it("includes the PoC code and key code location", () => {
+    const markdown = renderVulnerabilityMarkdown(report());
+    expect(markdown).toContain("```\ncurl");
+    expect(markdown).toContain("`src/auth.ts:10-12`");
+  });
+
+  it("omits list items whose content is blank", () => {
     const markdown = renderVulnerabilityMarkdown(
-      report({ assumptions: "", counterevidence: "", severity_change_conditions: "" }),
+      report({
+        assumptions: "",
+        severity_change_conditions: "",
+        cve: undefined,
+      }),
     );
-    expect(markdown).toContain("_未提供_");
-    expect(markdown).not.toContain("**CVE**");
+    expect(markdown).not.toContain("_未提供_");
+    // 空项整条省略。
+    expect(markdown).not.toContain("漏洞触发条件：");
+    expect(markdown).not.toContain("测试前置条件：");
+    expect(markdown).not.toContain("严重度变化条件：");
+    // 未提供 CVE 时参考资料只剩 CWE。
+    expect(markdown).not.toContain("CVE 编号");
+    expect(markdown).toContain("- CWE 编号：CWE-89");
+  });
+
+  it("drops an entire section when all its content is blank", () => {
+    const markdown = renderVulnerabilityMarkdown(
+      report({
+        description: "",
+        impact: "",
+        remediation_steps: "",
+        cwe: undefined,
+        cve: undefined,
+      }),
+    );
+    // 概述仅有空白 → 整段省略。
+    expect(markdown).not.toContain("## 2. 漏洞概述");
+    // 修复建议为空 → 整段省略。
+    expect(markdown).not.toContain("## 7. 修复建议");
+    // 参考资料为空 → 整段省略。
+    expect(markdown).not.toContain("## 8. 参考资料");
+    // 基本信息表始终保留（名称、编号、风险等级、时间必有）。
+    expect(markdown).toContain("## 1. 漏洞基本信息");
   });
 
   it("uses a longer fence when the PoC contains backticks", () => {
     const markdown = renderVulnerabilityMarkdown(report({ poc_script_code: "echo ```inside```" }));
     expect(markdown).toContain("````\necho ```inside```\n````");
+  });
+
+  it("escapes markdown-significant characters in table cells", () => {
+    const markdown = renderVulnerabilityMarkdown(report({ title: "a|b" }));
+    expect(markdown).toContain("| 漏洞名称 | a\\|b |");
   });
 });
 
@@ -181,7 +246,8 @@ describe("writeVulnerabilityArtifacts", () => {
     });
 
     const markdown = await readFile(join(vulnDir, "sql-injection.md"), "utf8");
-    expect(markdown).toContain("# 登录接口 SQL 注入");
+    expect(markdown).toContain("# 漏洞安全评估报告");
+    expect(markdown).toContain("| 漏洞名称 | 登录接口 SQL 注入 |");
     const json = JSON.parse(await readFile(join(runDir, "vulnerabilities.json"), "utf8"));
     expect(json.vulnerabilities).toHaveLength(1);
     const csv = await readFile(join(runDir, "vulnerabilities.csv"), "utf8");

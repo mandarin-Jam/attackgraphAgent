@@ -2,8 +2,9 @@ import { mkdir, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { TASK_RUN_DIRS, type TaskRunPaths, taskRunPaths, writeTextAtomic } from "./artifacts.js";
 import { compareBySeverity } from "./cvss.js";
+import { cvssMetricEntries } from "./cvss-labels.js";
+import { SEVERITY_LABELS, vulnerabilityTypeLabel } from "./report-labels.js";
 import {
-  type CvssBreakdown,
   type Vulnerability,
   VulnerabilityListSchema,
   vulnerabilityFilename,
@@ -14,113 +15,158 @@ import {
  * and CSV indexes written into the run directory.
  */
 
-const NOT_PROVIDED = "_未提供_";
-
-const ATTACK_VECTOR_LABELS: Record<CvssBreakdown["attack_vector"], string> = {
-  N: "网络 (N)",
-  A: "相邻网络 (A)",
-  L: "本地 (L)",
-  P: "物理 (P)",
-};
-
-const COMPLEXITY_LABELS: Record<CvssBreakdown["attack_complexity"], string> = {
-  L: "低 (L)",
-  H: "高 (H)",
-};
-
-const PRIVILEGES_LABELS: Record<CvssBreakdown["privileges_required"], string> = {
-  N: "无需权限 (N)",
-  L: "低权限 (L)",
-  H: "高权限 (H)",
-};
-
-const INTERACTION_LABELS: Record<CvssBreakdown["user_interaction"], string> = {
-  N: "无需交互 (N)",
-  R: "需要交互 (R)",
-};
-
-const SCOPE_LABELS: Record<CvssBreakdown["scope"], string> = {
-  U: "不变 (U)",
-  C: "改变 (C)",
-};
-
-const CIA_LABELS: Record<"H" | "L" | "N", string> = {
-  H: "高 (H)",
-  L: "低 (L)",
-  N: "无 (N)",
-};
-
 /** Fence long enough that the embedded code cannot close it early. */
 function codeFence(code: string): string {
   const longest = Math.max(0, ...[...code.matchAll(/`+/g)].map((match) => match[0].length));
   return "`".repeat(Math.max(3, longest + 1));
 }
 
-function section(title: string, body: string): string {
-  return `## ${title}\n\n${body.trim().length === 0 ? NOT_PROVIDED : body.trim()}\n`;
+/** 表格单元格里的 Markdown 特例字符（`|` 会切断表格、换行会打断行）。 */
+function mdCell(value: string): string {
+  return value
+    .replace(/[\\|]/g, (char) => `\\${char}`)
+    .replace(/\r?\n/g, " ")
+    .trim();
 }
 
-/** One report as a standalone, deliverable Markdown document. */
-export function renderVulnerabilityMarkdown(report: Vulnerability): string {
-  const fence = codeFence(report.poc_script_code);
-  const lines: string[] = [];
+/** 表格一行：`| 字段 | 内容 |`。 */
+function tableRow(label: string, value: string): string {
+  return `| ${label} | ${mdCell(value)} |`;
+}
 
-  lines.push(`# ${report.title}`, "");
-  lines.push(`- **ID**: \`${report.id}\``);
-  lines.push(`- **严重度**: ${report.severity}`);
-  if (report.cvss_score !== undefined) {
-    lines.push(`- **CVSS v3.1**: ${report.cvss_score.toFixed(1)}`);
-  }
-  lines.push(`- **置信度**: ${report.confidence}`);
-  lines.push(`- **修复成本**: ${report.fix_effort}`);
-  lines.push(`- **目标**: ${report.target}`);
-  if (report.endpoint !== undefined) {
-    const method = report.method === undefined ? "" : `${report.method} `;
-    lines.push(`- **端点**: \`${method}${report.endpoint}\``);
-  }
-  if (report.cwe !== undefined) lines.push(`- **CWE**: ${report.cwe}`);
-  if (report.cve !== undefined) lines.push(`- **CVE**: ${report.cve}`);
-  lines.push(`- **创建时间**: ${report.created_at}`, "");
+/** 列表项（仅当值非空时返回，空值直接省略）。 */
+function listItemIf(label: string, value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : `- ${label}：${trimmed}`;
+}
 
-  lines.push(section("描述", report.description));
-  lines.push(section("安全影响", report.impact));
-  lines.push(section("技术分析", report.technical_analysis));
-  lines.push(
-    section(
-      "PoC",
-      `${report.poc_description.trim()}\n\n${fence}\n${report.poc_script_code}\n${fence}`,
-    ),
+/** 收集非空列表项；返回空数组表示该分组整体无内容。 */
+function listItems(entries: ReadonlyArray<[string, string]>): string[] {
+  return entries
+    .map(([label, value]) => listItemIf(label, value))
+    .filter((item): item is string => item !== null);
+}
+
+function codeLocationText(location: Vulnerability["code_locations"][number]): string {
+  if (location.line === undefined) return location.file;
+  return location.end_line === undefined
+    ? `${location.file}:${location.line}`
+    : `${location.file}:${location.line}-${location.end_line}`;
+}
+
+/** 格式化时间为模板要求的 `YYYY-MM-DD HH:mm:ss`（无法解析时回退原值）。 */
+function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return (
+    `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ` +
+    `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`
   );
-  lines.push(section("证据", report.evidence));
-  lines.push(section("修复建议", report.remediation_steps));
-  lines.push(section("前提假设", report.assumptions));
-  lines.push(section("反证", report.counterevidence));
-  lines.push(section("严重度变化条件", report.severity_change_conditions));
+}
 
-  const cvss = report.cvss_breakdown;
-  lines.push("## CVSS 3.1 指标", "");
-  lines.push("| 指标 | 取值 |", "| --- | --- |");
-  lines.push(`| 攻击向量 (AV) | ${ATTACK_VECTOR_LABELS[cvss.attack_vector]} |`);
-  lines.push(`| 攻击复杂度 (AC) | ${COMPLEXITY_LABELS[cvss.attack_complexity]} |`);
-  lines.push(`| 所需权限 (PR) | ${PRIVILEGES_LABELS[cvss.privileges_required]} |`);
-  lines.push(`| 用户交互 (UI) | ${INTERACTION_LABELS[cvss.user_interaction]} |`);
-  lines.push(`| 影响范围 (S) | ${SCOPE_LABELS[cvss.scope]} |`);
-  lines.push(`| 机密性 (C) | ${CIA_LABELS[cvss.confidentiality]} |`);
-  lines.push(`| 完整性 (I) | ${CIA_LABELS[cvss.integrity]} |`);
-  lines.push(`| 可用性 (A) | ${CIA_LABELS[cvss.availability]} |`, "");
+/** 单份漏洞安全评估报告（独立可交付的 Markdown 文档）；缺内容的板块整体省略。 */
+export function renderVulnerabilityMarkdown(report: Vulnerability): string {
+  const lines: string[] = [];
+  const cvssLabel =
+    report.cvss_score === undefined ? "" : `CVSS 3.1: ${report.cvss_score.toFixed(1)}`;
+  const request = [report.method, report.endpoint].filter(Boolean).join(" ");
 
-  if (report.code_locations.length > 0) {
-    lines.push("## 代码位置", "");
-    for (const location of report.code_locations) {
-      const range =
-        location.line === undefined
-          ? ""
-          : location.end_line === undefined
-            ? `:${location.line}`
-            : `:${location.line}-${location.end_line}`;
-      lines.push(`- \`${location.file}${range}\``);
-    }
-    lines.push("");
+  // 板块分隔：连续 push 若干块时，块与块之间保持一个空行。
+  const pushBlock = (block: string[]): void => {
+    if (block.length === 0) return;
+    if (lines.length > 0) lines.push("");
+    lines.push(...block);
+  };
+
+  lines.push("# 漏洞安全评估报告");
+
+  const basic: string[] = ["## 1. 漏洞基本信息", "", "| 字段 | 内容 |", "| --- | --- |"];
+  basic.push(tableRow("漏洞名称", report.title));
+  basic.push(tableRow("漏洞编号", report.id));
+  const typeLabel = vulnerabilityTypeLabel(report.cwe);
+  if (typeLabel !== "") basic.push(tableRow("漏洞类型", typeLabel));
+  basic.push(tableRow("风险等级", SEVERITY_LABELS[report.severity] ?? report.severity));
+  if (cvssLabel !== "") basic.push(tableRow("CVSS 评分", cvssLabel));
+  basic.push(tableRow("发现时间", formatTimestamp(report.created_at)));
+  pushBlock(basic);
+
+  const overview: string[] = ["## 2. 漏洞概述", ""];
+  const overviewParts: string[] = [];
+  if (report.description.trim() !== "") overviewParts.push(report.description.trim());
+  if (report.impact.trim() !== "") overviewParts.push(`**安全影响**：${report.impact.trim()}`);
+  if (overviewParts.length > 0) {
+    overview.push(overviewParts.join("\n\n"));
+    pushBlock(overview);
+  }
+
+  const assetItems = listItems([
+    ["目标资产", report.target],
+    ["涉及端点", request],
+    ["影响说明", report.impact],
+  ]);
+  if (assetItems.length > 0) {
+    pushBlock(["## 3. 受影响资产及影响说明", "", ...assetItems]);
+  }
+
+  const cause: string[] = [];
+  if (report.technical_analysis.trim() !== "") {
+    cause.push("### 4.1 根本原因", "", report.technical_analysis.trim(), "");
+  }
+  const keyCode = report.code_locations
+    .map((location) => `\`${codeLocationText(location)}\``)
+    .join("、");
+  const techItems = listItems([
+    ["漏洞触发条件", report.assumptions],
+    ["涉及组件", keyCode],
+    ["关键代码或配置", keyCode],
+    ["安全机制缺失", report.technical_analysis],
+  ]);
+  if (techItems.length > 0) cause.push("### 4.2 相关技术分析", "", ...techItems);
+  if (cause.length > 0) pushBlock(["## 4. 漏洞成因分析", "", ...cause]);
+
+  const verify: string[] = [];
+  const envItems = listItems([
+    ["测试目标", report.target],
+    ["测试方式", request],
+    ["测试前置条件", report.assumptions],
+  ]);
+  if (envItems.length > 0) verify.push("### 5.1 验证环境", "", ...envItems, "");
+  const steps: string[] = [];
+  const pocDescription = report.poc_description.trim();
+  if (pocDescription !== "") steps.push(pocDescription, "");
+  steps.push("执行以下 PoC：", "");
+  const fence = codeFence(report.poc_script_code);
+  steps.push(fence, report.poc_script_code, fence);
+  if (report.evidence.trim() !== "") {
+    steps.push("", "观察响应，确认漏洞证据：", "", report.evidence.trim());
+  }
+  verify.push("### 5.2 复现步骤", "", ...steps);
+  if (verify.length > 0) pushBlock(["## 5. 漏洞验证过程（PoC）", "", ...verify]);
+
+  const metrics = new Map(
+    cvssMetricEntries(report.cvss_breakdown).map((entry) => [entry.key, entry.value]),
+  );
+  const exploitItems = listItems([
+    ["利用前置条件", report.assumptions],
+    ["所需权限", metrics.get("PR") ?? ""],
+    ["利用复杂度", metrics.get("AC") ?? ""],
+    ["是否需要用户交互", metrics.get("UI") ?? ""],
+    ["严重度变化条件", report.severity_change_conditions],
+  ]);
+  if (exploitItems.length > 0) {
+    pushBlock(["## 6. 安全风险分析", "", "### 6.1 可利用性", "", ...exploitItems]);
+  }
+
+  if (report.remediation_steps.trim() !== "") {
+    pushBlock(["## 7. 修复建议", "", report.remediation_steps.trim()]);
+  }
+
+  const references: string[] = [];
+  if (report.cwe !== undefined) references.push(`- CWE 编号：${report.cwe}`);
+  if (report.cve !== undefined) references.push(`- CVE 编号：${report.cve}`);
+  if (references.length > 0) {
+    pushBlock(["## 8. 参考资料", "", ...references]);
   }
 
   return `${lines.join("\n").trimEnd()}\n`;
