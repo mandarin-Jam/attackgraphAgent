@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AttackgraphError,
@@ -7,6 +7,7 @@ import {
   type GraphProjection,
 } from "@attackgraph/shared";
 import { z } from "zod";
+import { writeFileAtomic } from "./atomic-write.js";
 import { structuralFingerprint } from "./layout.js";
 import type { LayoutResult } from "./types.js";
 
@@ -146,9 +147,14 @@ export class LayoutCache {
 
 /**
  * `layout/<chain>.json` cache under one run directory. Reads treat missing or
- * corrupt files as cache misses; writes are atomic (tmp file + rename).
+ * corrupt files as cache misses; writes are serialized per chain and atomic
+ * (unique tmp file + retrying rename), so overlapping layout requests cannot
+ * corrupt the file or fail on a transient Windows file lock.
  */
 export class FileLayoutCache {
+  /** Per-chain write queue so concurrent layout requests cannot race on one file. */
+  private readonly tails = new Map<string, Promise<void>>();
+
   constructor(readonly root: string) {}
 
   pathFor(chain: string): string {
@@ -179,11 +185,20 @@ export class FileLayoutCache {
 
   async write(layout: LayoutResult): Promise<string> {
     const path = this.pathFor(layout.chain);
-    await mkdir(this.root, { recursive: true });
-
-    const tmp = `${path}.${process.pid}.tmp`;
-    await writeFile(tmp, serializeLayout(layout), "utf8");
-    await rename(tmp, path);
+    const data = serializeLayout(layout);
+    const run = (): Promise<void> => writeFileAtomic(path, data);
+    const previous = this.tails.get(layout.chain) ?? Promise.resolve();
+    const operation = previous.then(run, run);
+    const settled = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.tails.set(layout.chain, settled);
+    try {
+      await operation;
+    } finally {
+      if (this.tails.get(layout.chain) === settled) this.tails.delete(layout.chain);
+    }
     return path;
   }
 

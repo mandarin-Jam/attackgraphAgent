@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 const layout: LayoutResult = {
-  chain: "root",
+  chain: "composer",
   revision: 3,
   fingerprint: "fp",
   width: 900,
@@ -55,12 +55,12 @@ describe("applyPositionOverrides", () => {
 describe("user positions file", () => {
   it("round-trips and ignores foreign or corrupt files", async () => {
     const store = new FileUserPositionStore(root);
-    const positions = await store.set("root", "U1", { x: 42, y: 84 });
+    const positions = await store.set("composer", "U1", { x: 42, y: 84 });
     expect(positions).toEqual({ U1: { x: 42, y: 84 } });
-    expect(await store.read("root")).toEqual({ U1: { x: 42, y: 84 } });
+    expect(await store.read("composer")).toEqual({ U1: { x: 42, y: 84 } });
 
-    const text = await readFile(join(root, "root.user.json"), "utf8");
-    expect(text).toBe(serializeUserPositions("root", { U1: { x: 42, y: 84 } }));
+    const text = await readFile(join(root, "composer.user.json"), "utf8");
+    expect(text).toBe(serializeUserPositions("composer", { U1: { x: 42, y: 84 } }));
     expect(parseUserPositionsJson(text, "other")).toEqual({});
 
     await writeFile(join(root, "broken.user.json"), "{", "utf8");
@@ -70,11 +70,11 @@ describe("user positions file", () => {
   it("serializes concurrent position writes", async () => {
     const store = new FileUserPositionStore(root);
     await Promise.all([
-      store.set("root", "U1", { x: 10, y: 20 }),
-      store.set("root", "U2", { x: 30, y: 40 }),
+      store.set("composer", "U1", { x: 10, y: 20 }),
+      store.set("composer", "U2", { x: 30, y: 40 }),
     ]);
 
-    expect(await store.read("root")).toEqual({
+    expect(await store.read("composer")).toEqual({
       U1: { x: 10, y: 20 },
       U2: { x: 30, y: 40 },
     });
@@ -82,10 +82,10 @@ describe("user positions file", () => {
 
   it("rejects non-finite and out-of-range coordinates", async () => {
     const store = new FileUserPositionStore(root);
-    await expect(store.set("root", "U1", { x: Number.NaN, y: 0 })).rejects.toMatchObject({
+    await expect(store.set("composer", "U1", { x: Number.NaN, y: 0 })).rejects.toMatchObject({
       code: "VALIDATION_ERROR",
     });
-    await expect(store.set("root", "U1", { x: 0, y: 2_000_000 })).rejects.toMatchObject({
+    await expect(store.set("composer", "U1", { x: 0, y: 2_000_000 })).rejects.toMatchObject({
       code: "VALIDATION_ERROR",
     });
   });

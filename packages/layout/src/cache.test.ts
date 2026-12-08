@@ -156,6 +156,20 @@ describe("FileLayoutCache", () => {
     expect(await cache.read("task")).toEqual(second);
   });
 
+  it("serializes concurrent writes to the same chain", async () => {
+    const root = await tempDir();
+    const cache = new FileLayoutCache(root);
+    const first = await sampleLayout();
+    const layouts = Array.from({ length: 8 }, (_, index) => ({
+      ...first,
+      revision: index + 1,
+    }));
+
+    await Promise.all(layouts.map((layout) => cache.write(layout)));
+
+    expect(await cache.read("task")).toEqual(layouts.at(-1));
+  });
+
   it("treats a corrupt cache file as a miss", async () => {
     const root = await tempDir();
     const cache = new FileLayoutCache(root);

@@ -1,7 +1,8 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AttackgraphError, ChainNameSchema, formatZodError } from "@attackgraph/shared";
 import { z } from "zod";
+import { writeFileAtomic } from "./atomic-write.js";
 import type { LayoutResult } from "./types.js";
 
 /** Persisted operator drag positions, keyed by node id. */
@@ -117,10 +118,6 @@ export class FileUserPositionStore {
   }
 
   private async write(chain: string, positions: UserPositions): Promise<void> {
-    const path = this.pathFor(chain);
-    await mkdir(this.root, { recursive: true });
-    const tmp = `${path}.${process.pid}.tmp`;
-    await writeFile(tmp, serializeUserPositions(chain, positions), "utf8");
-    await rename(tmp, path);
+    await writeFileAtomic(this.pathFor(chain), serializeUserPositions(chain, positions));
   }
 }
