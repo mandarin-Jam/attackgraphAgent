@@ -7,6 +7,8 @@ import {
   type MailboxCursor,
   type MailboxMessage,
   MailboxMessageSchema,
+  StoredMailboxMessageSchema,
+  USER_PARTICIPANT_ID,
 } from "@attackgraph/shared";
 
 /**
@@ -23,6 +25,12 @@ export interface MailboxOptions {
   now?: () => Date;
 }
 
+export interface MailboxParticipant {
+  id: string;
+  /** Optional chain match, used for chain-addressed messages. */
+  chain?: string;
+}
+
 export interface MailboxRead {
   messages: MailboxMessage[];
   cursor: number;
@@ -32,6 +40,10 @@ export interface MailboxRead {
 
 interface CursorFile {
   [agent: string]: number;
+}
+
+function orphanCursorKey(agent: string): string {
+  return `${agent}:orphans`;
 }
 
 export class Mailbox {
@@ -62,7 +74,7 @@ export class Mailbox {
       const seq = (existing.lastSeq ?? 0) + 1;
       const message: MailboxMessage = MailboxMessageSchema.parse({
         ...parsed,
-        id: randomUUID(),
+        id: parsed.id ?? randomUUID(),
         seq,
         createdAt: this.now().toISOString(),
       });
@@ -98,7 +110,7 @@ export class Mailbox {
         corrupted += 1;
         continue;
       }
-      const result = MailboxMessageSchema.safeParse(value);
+      const result = StoredMailboxMessageSchema.safeParse(value);
       if (!result.success) {
         corrupted += 1;
         continue;
@@ -131,12 +143,46 @@ export class Mailbox {
     await writeFile(this.cursorsPath, `${JSON.stringify(cursors, null, 2)}\n`, "utf8");
   }
 
-  /** Messages addressed to `agent` that it has not consumed yet. */
-  async pendingFor(agent: string): Promise<MailboxRead> {
+  /** Messages addressed to `agent` (by id or chain) that it has not consumed yet. */
+  async pendingFor(target: string | MailboxParticipant): Promise<MailboxRead> {
+    const participant: MailboxParticipant = typeof target === "string" ? { id: target } : target;
     const cursors = await this.readCursors();
-    const cursor = cursors[agent] ?? 0;
+    const cursor = cursors[participant.id] ?? 0;
     const { messages, corrupted } = await this.readAll();
-    const pending = messages.filter((message) => message.seq > cursor && message.to === agent);
+    const pending = messages.filter((message) => {
+      if (message.seq <= cursor) return false;
+      if (message.from === participant.id) return false;
+      if (message.to === participant.id) return true;
+      if (participant.chain === undefined || participant.chain.length === 0) return false;
+      return message.to === participant.chain || message.toChain === participant.chain;
+    });
+    return { messages: pending, cursor, corrupted };
+  }
+
+  /**
+   * Messages addressed to chains that no longer have an active agent. Root
+   * consumes these with an independent cursor so its main cursor cannot skip
+   * them. Operator replies are never adopted.
+   */
+  async pendingOrphans(
+    agent: string,
+    activeChain: (chain: string) => boolean,
+  ): Promise<MailboxRead> {
+    const cursors = await this.readCursors();
+    const cursor = cursors[orphanCursorKey(agent)] ?? 0;
+    const { messages, corrupted } = await this.readAll();
+    const pending = messages.filter((message) => {
+      if (message.seq <= cursor) return false;
+      if (message.from === agent) return false;
+      if (message.to === agent) return false;
+      if (message.to === USER_PARTICIPANT_ID) return false;
+      if (message.toChain === undefined || message.toChain.length === 0) return false;
+      // A target that acknowledged the message already handled it; do not
+      // hand it to root afterwards just because the target has finished.
+      if ((cursors[message.to] ?? 0) >= message.seq) return false;
+      if ((cursors[message.toChain] ?? 0) >= message.seq) return false;
+      return activeChain(message.toChain) !== true;
+    });
     return { messages: pending, cursor, corrupted };
   }
 
@@ -148,6 +194,11 @@ export class Mailbox {
       cursors[agent] = seq;
       await this.writeCursors(cursors);
     });
+  }
+
+  /** Advance the orphan cursor for `agent`; separate from its main cursor. */
+  async acknowledgeOrphans(agent: string, seq: number): Promise<void> {
+    await this.acknowledge(orphanCursorKey(agent), seq);
   }
 
   /** Mark every message currently in the log as read for `agent`. */

@@ -19,25 +19,92 @@ function client(overrides: Partial<ChatClient> = {}): ChatClient {
 const REF: ChatReference = { chain: "root", nodeId: "N2", title: "登录接口" };
 
 describe("ChatPanel", () => {
-  it("renders the message history", async () => {
-    const api = client({
-      messages: vi.fn(async () => ({
-        messages: [
-          {
-            id: "m1",
-            from: "sub-1",
-            to: "root",
-            kind: "result",
-            body: "已确认 SQL 注入",
-            createdAt: "2026-12-01T00:00:00.000Z",
-          },
-        ],
-      })),
-    });
+  const HISTORY = [
+    {
+      id: "m1",
+      from: "user",
+      to: "root",
+      kind: "request",
+      body: "检查 /admin 越权",
+      fromName: "操作者",
+      createdAt: "2026-12-01T00:00:00.000Z",
+    },
+    {
+      id: "m2",
+      from: "sub-1",
+      to: "root",
+      kind: "request",
+      body: "已确认 SQL 注入",
+      fromRole: "task",
+      createdAt: "2026-12-01T00:00:01.000Z",
+    },
+    {
+      id: "m3",
+      from: "root",
+      to: "user",
+      kind: "reply",
+      body: "已收到，先做侦察",
+      fromRole: "composer",
+      createdAt: "2026-12-01T00:00:02.000Z",
+    },
+    {
+      id: "m4",
+      from: "sub-1",
+      to: "root",
+      kind: "inform",
+      body: "目录扫描完成",
+      fromRole: "task",
+      createdAt: "2026-12-01T00:00:03.000Z",
+    },
+  ];
+
+  it("hides agent-to-agent traffic by default and shows operator messages", async () => {
+    const api = client({ messages: vi.fn(async () => ({ messages: HISTORY })) });
 
     render(<ChatPanel taskId="t1" api={api} references={[]} onRemoveReference={vi.fn()} />);
-    expect(await screen.findByText("已确认 SQL 注入")).toBeTruthy();
-    expect(screen.getByText("结果")).toBeTruthy();
+
+    expect(await screen.findByText("检查 /admin 越权")).toBeTruthy();
+    expect(screen.getByText("已收到，先做侦察")).toBeTruthy();
+    expect(screen.queryByText("已确认 SQL 注入")).toBeNull();
+    expect(screen.queryByText("目录扫描完成")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "消息过滤" })).toHaveProperty(
+      "value",
+      "conversation",
+    );
+  });
+
+  it("can switch to all messages or a single kind", async () => {
+    const api = client({ messages: vi.fn(async () => ({ messages: HISTORY })) });
+
+    render(<ChatPanel taskId="t1" api={api} references={[]} onRemoveReference={vi.fn()} />);
+    await screen.findByText("检查 /admin 越权");
+
+    const filter = screen.getByRole("combobox", { name: "消息过滤" });
+    fireEvent.change(filter, { target: { value: "all" } });
+    expect(screen.getByText("已确认 SQL 注入")).toBeTruthy();
+    expect(screen.getByText("目录扫描完成")).toBeTruthy();
+
+    fireEvent.change(filter, { target: { value: "inform" } });
+    expect(screen.queryByText("检查 /admin 越权")).toBeNull();
+    expect(screen.getByText("目录扫描完成")).toBeTruthy();
+  });
+
+  it("renders a placeholder when the filter hides everything", async () => {
+    const api = client({ messages: vi.fn(async () => ({ messages: HISTORY.slice(1, 2) })) });
+
+    render(<ChatPanel taskId="t1" api={api} references={[]} onRemoveReference={vi.fn()} />);
+    expect(await screen.findByText("当前过滤条件下没有消息。")).toBeTruthy();
+  });
+
+  it("collapses fan-out copies of one operator message", async () => {
+    const grouped = [
+      { ...HISTORY[0]!, groupId: "g1", to: "root" },
+      { ...HISTORY[0]!, id: "m1b", groupId: "g1", to: "root.recon", body: "检查 /admin 越权" },
+    ];
+    const api = client({ messages: vi.fn(async () => ({ messages: grouped })) });
+    render(<ChatPanel taskId="t1" api={api} references={[]} onRemoveReference={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByText("检查 /admin 越权")).toHaveLength(1));
   });
 
   it("shows pending references as chips and can drop them", () => {
@@ -76,7 +143,6 @@ describe("ChatPanel", () => {
     await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
     expect(postMessage).toHaveBeenCalledWith("t1", {
       from: "user",
-      to: "root",
       kind: "request",
       body: "检查 /admin 越权",
       refs: ["root/N2"],

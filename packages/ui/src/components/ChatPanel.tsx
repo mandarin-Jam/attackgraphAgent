@@ -22,13 +22,19 @@ export interface ChatMessage {
   body: string;
   refs?: string[];
   createdAt: string;
+  /** Mailbox metadata used by the filter; absent for plain user-facing rows. */
+  fromRole?: string;
+  fromName?: string;
+  toName?: string;
+  /** Fan-out group: one operator message delivered to several chains. */
+  groupId?: string;
 }
 
 export interface ChatClient {
   messages(taskId: string, agent?: string): Promise<{ messages: ChatMessage[] }>;
   postMessage(
     taskId: string,
-    input: { from: string; to: string; kind: string; body: string; refs?: string[] },
+    input: { from: string; kind: string; body: string; refs?: string[] },
   ): Promise<unknown>;
 }
 
@@ -45,9 +51,51 @@ export interface ChatPanelProps {
 
 const KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
   request: "指令",
-  result: "结果",
   reply: "回复",
+  inform: "通知",
 });
+
+const FILTER_LABELS: Readonly<Record<ChatFilter, string>> = Object.freeze({
+  conversation: "仅对话",
+  request: "指令",
+  inform: "通知",
+  all: "全部",
+});
+
+export type ChatFilter = "conversation" | "request" | "inform" | "all";
+
+/** True when a message involves the operator (sent by them or addressed to them). */
+export function isUserFacingMessage(message: ChatMessage): boolean {
+  return message.from === "user" || message.to === "user";
+}
+
+/** Chat-panel filter: hide agent-to-agent traffic unless the operator asks for it. */
+export function filterChatMessages(
+  messages: readonly ChatMessage[],
+  filter: ChatFilter,
+): ChatMessage[] {
+  switch (filter) {
+    case "all":
+      return [...messages];
+    case "conversation":
+      return messages.filter(isUserFacingMessage);
+    case "request":
+      return messages.filter((message) => message.kind === "request");
+    case "inform":
+      return messages.filter((message) => message.kind === "inform");
+  }
+}
+
+/** Collapse a fan-out delivery (same groupId) into one chat bubble. */
+export function collapseGroupedMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+  const seen = new Set<string>();
+  return messages.filter((message) => {
+    if (message.groupId === undefined) return true;
+    if (seen.has(message.groupId)) return false;
+    seen.add(message.groupId);
+    return true;
+  });
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -55,6 +103,7 @@ function messageOf(error: unknown): string {
 
 export function ChatPanel({ taskId, api, references, onRemoveReference, onSent }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [filter, setFilter] = useState<ChatFilter>("conversation");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,11 +142,16 @@ export function ChatPanel({ taskId, api, references, onRemoveReference, onSent }
     return () => window.clearInterval(timer);
   }, [api, taskId]);
 
+  const visibleMessages = useMemo(
+    () => collapseGroupedMessages(filterChatMessages(messages, filter)),
+    [messages, filter],
+  );
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: ref identity is stable
   useEffect(() => {
     const list = listRef.current;
     if (list !== null) list.scrollTop = list.scrollHeight;
-  }, [messages]);
+  }, [visibleMessages]);
 
   const canSend = useMemo(() => draft.trim() !== "" && !sending, [draft, sending]);
 
@@ -109,7 +163,6 @@ export function ChatPanel({ taskId, api, references, onRemoveReference, onSent }
     void api
       .postMessage(taskId, {
         from: "user",
-        to: "root",
         kind: "request",
         body,
         ...(references.length === 0
@@ -132,7 +185,27 @@ export function ChatPanel({ taskId, api, references, onRemoveReference, onSent }
   const header = (
     <div className="ide-section-header chat-panel-header">
       <span className="ide-section-title">对话</span>
-      {messages.length > 0 && <span className="ide-section-badge">{messages.length}</span>}
+      {visibleMessages.length > 0 && (
+        <span
+          className="ide-section-badge"
+          title={`显示 ${visibleMessages.length} / 共 ${messages.length}`}
+        >
+          {visibleMessages.length}
+        </span>
+      )}
+      <select
+        className="chat-filter"
+        aria-label="消息过滤"
+        title="过滤对话区消息"
+        value={filter}
+        onChange={(event) => setFilter(event.target.value as ChatFilter)}
+      >
+        {(Object.keys(FILTER_LABELS) as ChatFilter[]).map((value) => (
+          <option key={value} value={value}>
+            {FILTER_LABELS[value]}
+          </option>
+        ))}
+      </select>
     </div>
   );
 
@@ -143,11 +216,13 @@ export function ChatPanel({ taskId, api, references, onRemoveReference, onSent }
       <div className="chat-messages" ref={listRef}>
         {messages.length === 0 ? (
           <p className="empty-hint">还没有消息。在画布上右键节点可引用到此处。</p>
+        ) : visibleMessages.length === 0 ? (
+          <p className="empty-hint">当前过滤条件下没有消息。</p>
         ) : (
-          messages.map((message) => (
+          visibleMessages.map((message) => (
             <article className={`chat-message chat-message-${message.kind}`} key={message.id}>
               <header>
-                <span className="chat-message-from">{message.from}</span>
+                <span className="chat-message-from">{message.fromName ?? message.from}</span>
                 <span className="chat-message-kind">
                   {KIND_LABELS[message.kind] ?? message.kind}
                 </span>

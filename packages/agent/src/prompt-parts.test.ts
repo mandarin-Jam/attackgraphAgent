@@ -8,7 +8,7 @@ import {
 
 const BASE = {
   systemDescription: "你在评估一个 Web 应用。",
-  toolRules: "run_command 执行一条命令。",
+  toolRules: "exec_command 执行一条命令。",
   commRules: COMMON_COMM_RULES,
   roleDefinition: roleDefinitionFor("task"),
 };
@@ -38,31 +38,26 @@ describe("composePrompt", () => {
 });
 
 describe("roleDefinitionFor", () => {
-  it("separates the three roles", () => {
-    const root = roleDefinitionFor("root");
+  it("distinguishes the composer and task roles", () => {
+    const composer = roleDefinitionFor("composer");
     const task = roleDefinitionFor("task");
-    const user = roleDefinitionFor("user");
-    expect(new Set([root, task, user]).size).toBe(3);
+    expect(composer).not.toBe(task);
   });
 
-  it("tells root not to supervise", () => {
-    expect(roleDefinitionFor("root")).toContain("不监督");
+  it("tells the composer not to supervise", () => {
+    expect(roleDefinitionFor("composer")).toContain("不监督");
   });
 
-  it("describes both root canvases without fixing a schedule", () => {
-    const root = roleDefinitionFor("root");
-    expect(root).toContain("编排图");
-    expect(root).toContain("反馈图");
-    // How to build the canvases is root's call, so no hard-coded timing rule.
-    expect(root).toContain("自行决定");
+  it("describes both composer canvases without fixing a schedule", () => {
+    const composer = roleDefinitionFor("composer");
+    expect(composer).toContain("编排图");
+    expect(composer).toContain("反馈图");
+    // How to build the canvases is the composer's call, so no hard-coded timing rule.
+    expect(composer).toContain("自行决定");
   });
 
   it("tells task agents to decide on their own", () => {
     expect(roleDefinitionFor("task")).toContain("全权代理");
-  });
-
-  it("keeps the user agent free of execution duties", () => {
-    expect(roleDefinitionFor("user")).toContain("不执行任务");
   });
 });
 

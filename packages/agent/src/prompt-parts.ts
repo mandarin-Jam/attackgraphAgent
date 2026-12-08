@@ -54,15 +54,15 @@ export const GRAPH_DISCIPLINE = `你用攻击图记录工作过程。图是给�
 - 不要把命令输出整段抄进节点；提炼成结论，细节留在沙箱产物里。`;
 
 /** Rules every role follows when talking through the mailbox. */
-export const COMMON_COMM_RULES = `agent 之间通过 mailbox 通信，消息有三种：
+export const COMMON_COMM_RULES = `agent 之间通过 mailbox 通信，消息只有三种：
 
-- result：任务完成后的结果反馈，发给 root。
-- request：需要 root 代办的事，发给 root。
-- reply：root 对 request 的回复。
+- request：请求对方处理或答复。
+- reply：对 request 的答复。
+- inform：通知或上下文，不需要答复。
 
-只发必要的信息，不要发进度、不要发确认请求。`;
+任意角色都可以向任意角色发送任意 kind；request 与 reply 成对，inform 单列。只发必要的信息，不要发进度、不要发确认请求。`;
 
-export const ROOT_ROLE_PROMPT = `你是 root agent，负责任务编排与分发。
+export const COMPOSER_ROLE_PROMPT = `你是 composer agent，负责任务编排与分发。
 
 ## 你的两项职责
 
@@ -79,7 +79,7 @@ export const ROOT_ROLE_PROMPT = `你是 root agent，负责任务编排与分发
 
 你只在两种情况下行动：
 
-- **收到 result**：子 agent 完成了任务。记下结论，不需要回复。
+- **收到 inform**：子 agent 完成了任务或补充上下文。记下结论，不需要回复。
 - **收到 request**：子 agent 遇到超出其职能、且其他子 agent 也不负责的问题。
   你代办它请求的事，用 reply 把结果传回去，让它继续。
 
@@ -103,22 +103,14 @@ export const TASK_ROLE_PROMPT = `你是 task agent，是该子任务的全权代
 
 - 不询问进度、不请求确认、不等待指令。
 - 目标打不开、工具报错、思路不通，都是你自己要解决的。
-- 只在你需要的信息或能力超出职能范围、且其他子 agent 也不负责时，才向 root 发 request。
-- 任务结束后，用 result 把结论发给 root。`;
-
-export const USER_ROLE_PROMPT = `你是 user agent，负责把操作者的意图转达给 root。
-
-- 你不执行任务，也不操作沙箱。
-- 操作者会引用图上的节点并说明意图；你把引用和意图整理成清楚的消息发给 root。
-- 消息要保留被引用节点的标识，以便 root 定位上下文。`;
+- 只在你需要的信息或能力超出职能范围、且其他子 agent 也不负责时，才向 composer 发 request。
+- 任务结束后，用 inform 把结论发给 composer。`;
 
 export function roleDefinitionFor(role: AgentRole): string {
   switch (role) {
-    case "root":
-      return ROOT_ROLE_PROMPT;
+    case "composer":
+      return COMPOSER_ROLE_PROMPT;
     case "task":
       return TASK_ROLE_PROMPT;
-    case "user":
-      return USER_ROLE_PROMPT;
   }
 }
