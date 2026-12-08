@@ -25,9 +25,9 @@ describe("Mailbox", () => {
       fromName: "用户通信代理",
       fromRole: "proxy",
       fromChain: "",
-      to: "root",
-      toName: "root",
-      toChain: "root",
+      to: "composer",
+      toName: "composer",
+      toChain: "composer",
       kind: "request",
       body: "旧消息",
       refs: [],
@@ -37,7 +37,7 @@ describe("Mailbox", () => {
       ...legacy,
       id: "legacy-2",
       seq: 2,
-      from: "root",
+      from: "composer",
       fromRole: "composer",
       to: "user-proxy",
       toName: "用户通信代理",
@@ -50,16 +50,21 @@ describe("Mailbox", () => {
     );
 
     const { messages } = await mailbox.readAll();
-    expect(messages[0]).toMatchObject({ from: "user", to: "root", body: "旧消息" });
+    expect(messages[0]).toMatchObject({ from: "user", to: "composer", body: "旧消息" });
     expect(messages[0]?.fromRole).toBeUndefined();
-    expect(messages[1]).toMatchObject({ from: "root", to: "user", body: "旧回复" });
+    expect(messages[1]).toMatchObject({ from: "composer", to: "user", body: "旧回复" });
   });
 
   it("assigns monotonic seq numbers", async () => {
-    const first = await mailbox.append({ from: "sub-1", to: "root", kind: "inform", body: "完成" });
+    const first = await mailbox.append({
+      from: "sub-1",
+      to: "composer",
+      kind: "inform",
+      body: "完成",
+    });
     const second = await mailbox.append({
       from: "sub-2",
-      to: "root",
+      to: "composer",
       kind: "inform",
       body: "完成",
     });
@@ -68,11 +73,11 @@ describe("Mailbox", () => {
   });
 
   it("returns only unread messages addressed to the agent", async () => {
-    await mailbox.append({ from: "sub-1", to: "root", kind: "inform", body: "A 完成" });
-    await mailbox.append({ from: "sub-2", to: "root", kind: "request", body: "需要 X" });
-    await mailbox.append({ from: "root", to: "sub-2", kind: "reply", body: "这是 X" });
+    await mailbox.append({ from: "sub-1", to: "composer", kind: "inform", body: "A 完成" });
+    await mailbox.append({ from: "sub-2", to: "composer", kind: "request", body: "需要 X" });
+    await mailbox.append({ from: "composer", to: "sub-2", kind: "reply", body: "这是 X" });
 
-    const forRoot = await mailbox.pendingFor("root");
+    const forRoot = await mailbox.pendingFor("composer");
     expect(forRoot.messages.map((message) => message.body)).toEqual(["A 完成", "需要 X"]);
 
     const forSub2 = await mailbox.pendingFor("sub-2");
@@ -82,30 +87,30 @@ describe("Mailbox", () => {
   it("does not resend acknowledged messages", async () => {
     const first = await mailbox.append({
       from: "sub-1",
-      to: "root",
+      to: "composer",
       kind: "inform",
       body: "完成",
     });
-    const before = await mailbox.pendingFor("root");
+    const before = await mailbox.pendingFor("composer");
     expect(before.messages).toHaveLength(1);
 
-    await mailbox.acknowledge("root", first.seq);
-    const after = await mailbox.pendingFor("root");
+    await mailbox.acknowledge("composer", first.seq);
+    const after = await mailbox.pendingFor("composer");
     expect(after.messages).toEqual([]);
   });
 
   it("never moves a cursor backwards", async () => {
-    await mailbox.append({ from: "sub-1", to: "root", kind: "inform", body: "一" });
+    await mailbox.append({ from: "sub-1", to: "composer", kind: "inform", body: "一" });
     const second = await mailbox.append({
       from: "sub-2",
-      to: "root",
+      to: "composer",
       kind: "inform",
       body: "二",
     });
-    await mailbox.acknowledge("root", second.seq);
-    await mailbox.acknowledge("root", 1);
+    await mailbox.acknowledge("composer", second.seq);
+    await mailbox.acknowledge("composer", 1);
     const cursors = await mailbox.readCursors();
-    expect(cursors.root).toBe(second.seq);
+    expect(cursors.composer).toBe(second.seq);
   });
 
   it("skips corrupted lines instead of throwing", async () => {
@@ -116,19 +121,26 @@ describe("Mailbox", () => {
           id: "a",
           seq: 1,
           from: "sub-1",
-          to: "root",
+          to: "composer",
           kind: "inform",
           body: "好",
           refs: [],
           createdAt: "2026-12-01T00:00:00.000Z",
         }),
         "{ not json",
-        JSON.stringify({ id: "b", seq: 2, from: "sub-2", to: "root", kind: "bogus", body: "x" }),
+        JSON.stringify({
+          id: "b",
+          seq: 2,
+          from: "sub-2",
+          to: "composer",
+          kind: "bogus",
+          body: "x",
+        }),
         JSON.stringify({
           id: "c",
           seq: 3,
           from: "sub-2",
-          to: "root",
+          to: "composer",
           kind: "inform",
           body: "也好",
           refs: [],
@@ -138,15 +150,15 @@ describe("Mailbox", () => {
       "utf8",
     );
 
-    const pending = await mailbox.pendingFor("root");
+    const pending = await mailbox.pendingFor("composer");
     expect(pending.corrupted).toBe(2);
     expect(pending.messages.map((message) => message.body)).toEqual(["好", "也好"]);
   });
 
   it("keeps the conversation history for the chat panel", async () => {
-    await mailbox.append({ from: "user", to: "root", kind: "request", body: "检查越权" });
-    await mailbox.append({ from: "root", to: "user", kind: "reply", body: "已安排" });
-    await mailbox.append({ from: "sub-1", to: "root", kind: "inform", body: "无越权" });
+    await mailbox.append({ from: "user", to: "composer", kind: "request", body: "检查越权" });
+    await mailbox.append({ from: "composer", to: "user", kind: "reply", body: "已安排" });
+    await mailbox.append({ from: "sub-1", to: "composer", kind: "inform", body: "无越权" });
 
     const history = await mailbox.history("user");
     expect(history).toHaveLength(2);
@@ -155,7 +167,7 @@ describe("Mailbox", () => {
   it("keeps a caller-supplied message id", async () => {
     const message = await mailbox.append({
       id: "m-fixed",
-      from: "root",
+      from: "composer",
       to: "sub-1",
       kind: "request",
       body: "检查",
@@ -165,63 +177,38 @@ describe("Mailbox", () => {
 
   it("matches chain-addressed messages and never echoes the sender", async () => {
     await mailbox.append({
-      from: "root",
-      to: "root.recon",
-      toChain: "root.recon",
+      from: "composer",
+      to: "composer.recon",
+      toChain: "composer.recon",
       kind: "request",
       body: "按 chain 投递",
     });
     await mailbox.append({ from: "sub-1", to: "sub-1", kind: "inform", body: "自说自话" });
 
-    const pending = await mailbox.pendingFor({ id: "sub-1", chain: "root.recon" });
+    const pending = await mailbox.pendingFor({ id: "sub-1", chain: "composer.recon" });
     expect(pending.messages.map((message) => message.body)).toEqual(["按 chain 投递"]);
   });
 
-  it("tracks orphan delivery with an independent cursor", async () => {
+  it("delivers a chain-addressed message only to its owning participant", async () => {
     await mailbox.append({
       from: "sub-2",
       to: "sub-1",
-      toChain: "root.recon",
+      toChain: "composer.recon",
       kind: "request",
-      body: "子 agent 已结束",
-    });
-    await mailbox.append({
-      from: "root",
-      to: "user",
-      toChain: "",
-      kind: "inform",
-      body: "给操作者",
+      body: "交给 recon",
     });
 
-    const active = await mailbox.pendingOrphans("root", () => true);
-    expect(active.messages).toEqual([]);
-
-    const orphans = await mailbox.pendingOrphans("root", () => false);
-    expect(orphans.messages.map((message) => message.body)).toEqual(["子 agent 已结束"]);
-
-    const last = orphans.messages[0];
-    await mailbox.acknowledgeOrphans("root", last?.seq ?? 0);
-    expect((await mailbox.pendingOrphans("root", () => false)).messages).toEqual([]);
-  });
-
-  it("does not orphan a message the target already acknowledged", async () => {
-    const message = await mailbox.append({
-      from: "sub-2",
-      to: "sub-1",
-      toChain: "root.recon",
-      kind: "request",
-      body: "已被子 agent 处理",
-    });
-    await mailbox.acknowledge("sub-1", message.seq);
-
-    expect((await mailbox.pendingOrphans("root", () => false)).messages).toEqual([]);
+    const recon = await mailbox.pendingFor({ id: "sub-1", chain: "composer.recon" });
+    expect(recon.messages.map((message) => message.body)).toEqual(["交给 recon"]);
+    // composer 不在该 chain 上，不应看到这条消息。
+    expect((await mailbox.pendingFor({ id: "composer", chain: "composer" })).messages).toEqual([]);
   });
 
   it("acknowledgeAll marks everything read", async () => {
-    await mailbox.append({ from: "sub-1", to: "root", kind: "inform", body: "一" });
-    await mailbox.append({ from: "sub-2", to: "root", kind: "inform", body: "二" });
-    const seq = await mailbox.acknowledgeAll("root");
+    await mailbox.append({ from: "sub-1", to: "composer", kind: "inform", body: "一" });
+    await mailbox.append({ from: "sub-2", to: "composer", kind: "inform", body: "二" });
+    const seq = await mailbox.acknowledgeAll("composer");
     expect(seq).toBe(2);
-    expect((await mailbox.pendingFor("root")).messages).toEqual([]);
+    expect((await mailbox.pendingFor("composer")).messages).toEqual([]);
   });
 });

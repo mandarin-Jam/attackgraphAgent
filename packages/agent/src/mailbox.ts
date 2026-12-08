@@ -8,7 +8,6 @@ import {
   type MailboxMessage,
   MailboxMessageSchema,
   StoredMailboxMessageSchema,
-  USER_PARTICIPANT_ID,
 } from "@attackgraph/shared";
 
 /**
@@ -23,6 +22,8 @@ export interface MailboxOptions {
   /** Directory that holds `mailbox.jsonl` and `cursors.json`. */
   dir: string;
   now?: () => Date;
+  /** 每次成功追加消息后回调，用于把对话推送到 UI 事件流。 */
+  onAppend?: (message: MailboxMessage) => void;
 }
 
 export interface MailboxParticipant {
@@ -42,15 +43,12 @@ interface CursorFile {
   [agent: string]: number;
 }
 
-function orphanCursorKey(agent: string): string {
-  return `${agent}:orphans`;
-}
-
 export class Mailbox {
   readonly dir: string;
   readonly logPath: string;
   readonly cursorsPath: string;
   private readonly now: () => Date;
+  private readonly onAppend: ((message: MailboxMessage) => void) | undefined;
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(options: MailboxOptions) {
@@ -58,6 +56,7 @@ export class Mailbox {
     this.logPath = join(options.dir, "mailbox.jsonl");
     this.cursorsPath = join(options.dir, "cursors.json");
     this.now = options.now ?? (() => new Date());
+    this.onAppend = options.onAppend;
   }
 
   private run<T>(task: () => Promise<T>): Promise<T> {
@@ -80,6 +79,7 @@ export class Mailbox {
       });
       await mkdir(dirname(this.logPath), { recursive: true });
       await appendFile(this.logPath, `${JSON.stringify(message)}\n`, "utf8");
+      this.onAppend?.(message);
       return message;
     });
   }
@@ -160,31 +160,9 @@ export class Mailbox {
   }
 
   /**
-   * Messages addressed to chains that no longer have an active agent. Root
-   * consumes these with an independent cursor so its main cursor cannot skip
-   * them. Operator replies are never adopted.
+   * Messages addressed to a chain nobody owns. Every message now has a named
+   * recipient whose cursor advances on delivery, so there is no orphan path.
    */
-  async pendingOrphans(
-    agent: string,
-    activeChain: (chain: string) => boolean,
-  ): Promise<MailboxRead> {
-    const cursors = await this.readCursors();
-    const cursor = cursors[orphanCursorKey(agent)] ?? 0;
-    const { messages, corrupted } = await this.readAll();
-    const pending = messages.filter((message) => {
-      if (message.seq <= cursor) return false;
-      if (message.from === agent) return false;
-      if (message.to === agent) return false;
-      if (message.to === USER_PARTICIPANT_ID) return false;
-      if (message.toChain === undefined || message.toChain.length === 0) return false;
-      // A target that acknowledged the message already handled it; do not
-      // hand it to root afterwards just because the target has finished.
-      if ((cursors[message.to] ?? 0) >= message.seq) return false;
-      if ((cursors[message.toChain] ?? 0) >= message.seq) return false;
-      return activeChain(message.toChain) !== true;
-    });
-    return { messages: pending, cursor, corrupted };
-  }
 
   /** Advance one agent's cursor to `seq`, never backwards. */
   async acknowledge(agent: string, seq: number): Promise<void> {
@@ -194,11 +172,6 @@ export class Mailbox {
       cursors[agent] = seq;
       await this.writeCursors(cursors);
     });
-  }
-
-  /** Advance the orphan cursor for `agent`; separate from its main cursor. */
-  async acknowledgeOrphans(agent: string, seq: number): Promise<void> {
-    await this.acknowledge(orphanCursorKey(agent), seq);
   }
 
   /** Mark every message currently in the log as read for `agent`. */

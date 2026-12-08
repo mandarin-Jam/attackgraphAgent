@@ -7,8 +7,8 @@ import { z } from "zod";
 /**
  * User-managed skill packs, read from `~/.config/attackgraph/skills`. A skill
  * is a `SKILL.md` file with YAML frontmatter: the catalog (name/description) is
- * visible to the root agent, while the body is injected only into the spawned
- * subagent's system prompt.
+ * visible to the composer agent, while the body is injected only into the spawned
+ * task agent's system prompt.
  */
 
 export const SKILL_FILE = "SKILL.md";
@@ -18,7 +18,7 @@ const SKILL_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 const SkillFrontmatterSchema = z.strictObject({
   name: z.string().regex(SKILL_NAME_PATTERN, "技能名必须为小写字母、数字或连字符"),
-  /** Root catalog selection summary; full trigger details belong in the body. */
+  /** Composer catalog selection summary; full trigger details belong in the body. */
   description: z.string().trim().min(1).max(SKILL_DESCRIPTION_MAX),
   tools: z.array(z.string().min(1).max(100)).max(64).optional(),
 });
@@ -29,7 +29,7 @@ export interface SkillSummary {
 }
 
 export interface AgentSkill extends SkillSummary {
-  /** Full prompt section injected into the spawned subagent. */
+  /** Full prompt section injected into the spawned task agent. */
   body: string;
   /** Recommended action tools; advisory only, never a runtime allowlist. */
   tools?: readonly string[];
@@ -116,7 +116,7 @@ export function loadSkills(dir: string): AgentSkill[] {
   return skills;
 }
 
-/** Immutable catalog shared by the root prompt and the `create_agent` tool. */
+/** Immutable catalog shared by the composer prompt and the `create_agent` tool. */
 export class SkillRegistry implements SkillCatalog {
   private readonly skills: readonly AgentSkill[];
   private readonly byName: ReadonlyMap<string, AgentSkill>;

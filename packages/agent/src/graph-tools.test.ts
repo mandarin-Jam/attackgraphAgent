@@ -11,7 +11,7 @@ import {
 } from "./graph-tools.js";
 
 class MemoryStore implements GraphToolStore {
-  readonly chain = "root";
+  readonly chain = "composer";
   readonly agent = "tester";
   private readonly log = new EventLog({ chain: this.chain, agent: this.agent });
 
@@ -48,17 +48,29 @@ describe("graph_add", () => {
     expect(projection.edges[0]).toMatchObject({ from: "A1", to: "F1" });
   });
 
-  it("honors explicit ids and skips ids already in use", async () => {
+  it("assigns ids per type and continues the per-type counter", async () => {
     const { service } = setup();
     const first = await service.add({
-      nodes: [{ id: "scan", type: "action", status: "success", title: "扫描" }],
+      nodes: [{ type: "action", status: "success", title: "扫描" }],
     });
     const second = await service.add({
       nodes: [{ type: "action", status: "running", title: "利用" }],
     });
 
-    expect(first.ids).toEqual(["scan"]);
-    expect(second.ids).toEqual(["A1"]);
+    expect(first.ids).toEqual(["A1"]);
+    expect(second.ids).toEqual(["A2"]);
+  });
+
+  it("ignores a model-supplied id and always assigns its own", async () => {
+    const { service } = setup();
+    const result = await service
+      .add({
+        // 旧提示词可能仍让模型带 id；服务端必须以 400 拒绝而不是悄悄接受。
+        nodes: [{ id: "scan", type: "action", status: "success", title: "扫描" } as never],
+      })
+      .catch((error: unknown) => error);
+
+    expect(result).toBeInstanceOf(Error);
   });
 
   it("suspends an older running node when a new running node starts", async () => {
@@ -112,13 +124,27 @@ describe("graph_add", () => {
     ).rejects.toThrow(/chain does not match/);
   });
 
-  it("rejects refs on non-communication nodes", async () => {
+  it("rejects refs on types that do not allow them (e.g. action)", async () => {
     const { service } = setup();
     await expect(
       service.add({
         nodes: [{ type: "action", status: "success", title: "x", refs: ["other/N1"] }],
       }),
     ).rejects.toThrow(/refs are only allowed/);
+  });
+
+  it("allows refs on intent and verification nodes", async () => {
+    const { store, service } = setup();
+    await service.add({
+      nodes: [
+        { type: "fact", status: "success", title: "发现 443" },
+        { type: "intent", status: "success", title: "探测 TLS", refs: ["F1"] },
+        { type: "verification", status: "success", title: "验证 TLS", refs: ["I1"] },
+      ],
+    });
+    const nodes = store.projection().nodes;
+    expect(nodes.find((n) => n.id === "I1")?.refs).toEqual(["F1"]);
+    expect(nodes.find((n) => n.id === "V1")?.refs).toEqual(["I1"]);
   });
 
   it("is idempotent for a retried batch with the same client_event_id", async () => {
@@ -145,12 +171,12 @@ describe("graph_update", () => {
     await service.add({
       nodes: [{ type: "action", status: "running", title: "利用" }],
     });
-    const result = await service.update({ id: "A1", status: "success", lines: ["拿到 shell"] });
+    const result = await service.update({ id: "A1", status: "success", title: "利用完成" });
 
     expect(result).toMatchObject({ revision: 2, changed: true, duplicates: 0 });
     expect(store.projection().nodes[0]).toMatchObject({
       status: "success",
-      lines: ["拿到 shell"],
+      title: "利用完成",
     });
   });
 
@@ -281,8 +307,8 @@ describe("graph_status", () => {
 
   it("computes status from a projection independently", () => {
     const projection: GraphProjection = {
-      chain: "root",
-      title: "root",
+      chain: "composer",
+      title: "composer",
       agent: "a",
       revision: 2,
       nodes: [

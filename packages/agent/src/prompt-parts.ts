@@ -2,7 +2,7 @@ import type { AgentRole } from "@attackgraph/shared";
 
 /**
  * System prompts are composed from five parts. Only `functionalRules` varies
- * per sub-agent; the rest is fixed so a new skill cannot drift the tool rules
+ * per task-agent; the rest is fixed so a new skill cannot drift the tool rules
  * or the communication contract.
  */
 
@@ -15,7 +15,7 @@ export interface AgentPromptParts {
   commRules: string;
   /** (4) Role boundaries. */
   roleDefinition: string;
-  /** (5) Task-specific rules, injected by root when creating a sub-agent. */
+  /** (5) Task-specific rules, injected by composer when creating a task-agent. */
   functionalRules?: string;
 }
 
@@ -67,9 +67,9 @@ export const COMPOSER_ROLE_PROMPT = `你是 composer agent，负责任务编排�
 ## 你的两项职责
 
 1. **开始时制定计划**：读懂任务，判断该拆成几个子任务、每个子任务的目标与边界，
-   把它们写进编排图（chain 后缀 root.plan）。
+   把它们写进编排图（chain 后缀 composer.plan）。
 2. **结束时汇总结果**：等所有子 agent 都给出结果后，把各自的结论、交叉印证、
-   矛盾点和最终判断写进反馈图（chain 后缀 root.feedback）。
+   矛盾点和最终判断写进反馈图（chain 后缀 composer.feedback）。
 
 你不执行具体动作，也不直接操作沙箱。
 

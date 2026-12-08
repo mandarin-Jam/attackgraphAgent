@@ -205,6 +205,59 @@ describe("SingleAgentLoop", () => {
   });
 });
 
+describe("SingleAgentLoop reply guard", () => {
+  it("retries once with the nudge when the run answered only the graph", async () => {
+    const port = new FakeRunPort(async () => success());
+    let checks = 0;
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      replyGuard: async () => {
+        checks += 1;
+        // pre-retry check → nudge; post-run check → answered.
+        return checks === 1 ? "请直接回答操作者" : undefined;
+      },
+    });
+    const result = await loop.start();
+
+    expect(result.status).toBe("completed");
+    expect(port.calls).toHaveLength(2);
+    expect(port.calls[1]?.prompt).toBe("请直接回答操作者");
+    expect(result.error).toBeUndefined();
+  });
+
+  it("flags REPLY_MISSING when the nudged run still answered only the graph", async () => {
+    const port = new FakeRunPort(async () => success());
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      replyGuard: async () => "请直接回答操作者",
+    });
+
+    const result = await loop.start();
+
+    // At most one retry: two model runs, then a reported outcome (not a loop).
+    expect(port.calls).toHaveLength(2);
+    expect(result.status).toBe("completed");
+    expect(result.error?.code).toBe("REPLY_MISSING");
+  });
+
+  it("does not retry when the run already answered or the guard declines", async () => {
+    const port = new FakeRunPort(async () => success());
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      replyGuard: async () => undefined,
+    });
+
+    const result = await loop.start();
+
+    expect(port.calls).toHaveLength(1);
+    expect(result.status).toBe("completed");
+    expect(result.error).toBeUndefined();
+  });
+});
+
 describe("createPauseAwareFilter", () => {
   const args = () => ({
     modelData: { input: [], instructions: "BASE" },
@@ -272,18 +325,18 @@ describe("SDK wiring", () => {
     expect(agent.instructions).toContain("task-chain");
   });
 
-  it("adds the cross-chain receipt requirement for subagents", () => {
+  it("does not require a cross-chain receipt for taskAgents", () => {
     const agent = createTaskAgent({
       name: "auth 子任务",
-      chain: "root.auth",
-      parentChain: "root",
+      chain: "composer.auth",
+      composerChain: "composer",
       targets: ["https://example.com"],
       model: "gpt-4.1",
       store: new MemoryStore(),
     });
 
-    expect(agent.instructions).toContain("跨链回执");
-    expect(agent.instructions).toContain("`root`");
+    expect(agent.instructions).not.toContain("跨链回执");
+    expect(agent.instructions).toContain("子 Agent 边界");
   });
 
   it("adds report tools when a report store is provided", () => {

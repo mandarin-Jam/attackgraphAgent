@@ -56,7 +56,7 @@ export class AgentPresence {
   }
 
   resolve(target: string): CommunicationParticipant | undefined {
-    if (target === "root") {
+    if (target === "composer") {
       const composer = [...this.agents.values()].find((agent) => agent.role === "composer");
       if (composer !== undefined) return composer;
     }
@@ -152,9 +152,6 @@ export interface MessageDeliveryFilterOptions {
   agentId: string;
   chain: string;
   store: GraphToolStore;
-  /** Root fallback for messages addressed to finished subagents. */
-  includeOrphans?: boolean;
-  activeChain?: (chain: string) => boolean;
 }
 
 function clip(value: string, max: number): string {
@@ -169,8 +166,9 @@ function isOperatorMessage(message: MailboxMessage): boolean {
   return message.from === USER_PARTICIPANT_ID;
 }
 
-function needsReceipt(kind: MailboxMessage["kind"]): boolean {
-  return kind === "request" || kind === "reply";
+/** `inform` 只注入上下文：不打断推理、不建节点、不产生回执。 */
+function isNotice(kind: MailboxMessage["kind"]): boolean {
+  return kind === "inform";
 }
 
 /**
@@ -181,6 +179,145 @@ function needsReceipt(kind: MailboxMessage["kind"]): boolean {
 export type FilterWithFinalize = CallModelInputFilter & {
   finalize?: () => Promise<void>;
 };
+
+export interface OperatorPending {
+  /** The latest model turn was delivered an operator request. */
+  pending: boolean;
+  /** Any turn of this run was delivered an operator request (latched). */
+  waiting?: boolean;
+}
+
+/**
+ * Wrap message delivery so the runtime learns, per model turn, whether the
+ * operator was waiting on this turn. The final turn is the only one that
+ * decides a run's answer: earlier turns are superseded by whatever the last
+ * turn did.
+ */
+export function createOperatorTurnFilter(
+  options: MessageDeliveryFilterOptions & { onTurn?: (pending: OperatorPending) => void },
+): FilterWithFinalize {
+  const inner = createMessageDeliveryFilter(options);
+  // Latched for the run: once the operator was delivered, later turns still
+  // count as "the operator is waiting" until a reply is written.
+  let waiting = false;
+  const wrapper: FilterWithFinalize = async (args) => {
+    const modelData = await inner(args);
+    const pending = deliverToOperator(modelData.instructions ?? "");
+    if (pending) waiting = true;
+    options.onTurn?.({ pending, waiting });
+    return modelData;
+  };
+  wrapper.finalize = inner.finalize;
+  return wrapper;
+}
+
+/** True when this turn's injected instructions carry an operator request. */
+export function deliverToOperator(instructions: string): boolean {
+  // Anchored to the delivery header: the graph context may repeat similar wording.
+  return /## 待处理通信[^\n]*\n其中 \d+ 条来自操作者/.test(instructions);
+}
+
+/**
+ * Final-run oracle: detect that the operator was waiting during this run, no
+ * chat reply was written, and the final turn produced no text.
+ *
+ * `waiting` is latched by `createOperatorTurnFilter`, not the last-turn flag:
+ * a retry consumes the operator message, yet the run still owes an answer.
+ * Answering means either an explicit `communicate(target: user)` or any text
+ * in the final turn — graph evidence alone does not count.
+ */
+export function createOperatorReplyGuard(options: {
+  mailbox: Mailbox;
+  agentId: string;
+  /** Operator messages at or below this seq predate the run. */
+  baselineSeq: () => number;
+  waiting: () => boolean;
+  finalTurn: () => Promise<string | undefined>;
+}): () => Promise<string | undefined> {
+  return async () => {
+    if (!options.waiting()) return undefined;
+    const { messages } = await options.mailbox.readAll();
+    const baseline = options.baselineSeq();
+    const replied = messages.some(
+      (message) =>
+        message.from === options.agentId &&
+        message.to === USER_PARTICIPANT_ID &&
+        message.seq > baseline,
+    );
+    if (replied) return undefined;
+    const text = await finalTurnText(options.finalTurn);
+    return text === undefined ? OPERATOR_REPLY_NUDGE : undefined;
+  };
+}
+
+/** Final assistant text if the turn produced any; `undefined` otherwise. */
+async function finalTurnText(
+  finalTurn: () => Promise<string | undefined>,
+): Promise<string | undefined> {
+  const body = await finalTurn();
+  if (body === undefined) return undefined;
+  let items: unknown;
+  try {
+    items = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(items)) return undefined;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index] as { type?: unknown; role?: unknown; content?: unknown } | null;
+    if (item === null || typeof item !== "object") continue;
+    if (item.type !== "message" || item.role !== "assistant") continue;
+    const content = Array.isArray(item.content) ? item.content : [];
+    const text = content
+      .map((part) =>
+        typeof part === "object" &&
+        part !== null &&
+        (part as { type?: unknown }).type === "output_text"
+          ? String((part as { text?: unknown }).text ?? "")
+          : "",
+      )
+      .join("")
+      .trim();
+    if (text.length > 0) return text;
+  }
+  return undefined;
+}
+
+/**
+ * Append the missing chat reply for the latest operator request. Called
+ * deterministically at run end (never by the model), so a graph-only turn still
+ * leaves a visible answer in the chat panel.
+ */
+export async function appendOperatorFallbackReply(options: {
+  mailbox: Mailbox;
+  agentId: string;
+  agentName: string;
+  chain: string;
+  refs?: readonly string[];
+}): Promise<MailboxMessage> {
+  return options.mailbox.append({
+    id: randomUUID(),
+    from: options.agentId,
+    fromName: options.agentName,
+    fromChain: options.chain,
+    fromRole: "composer",
+    to: USER_PARTICIPANT_ID,
+    toName: "操作者",
+    kind: "reply",
+    body: FALLBACK_REPLY_BODY,
+    refs: [...new Set(options.refs ?? [])].slice(0, 8),
+  });
+}
+
+export const FALLBACK_REPLY_BODY =
+  "我已完成本轮的图维护，但还没有在对话里给出结论。请在右侧画布查看本轮记录，或补充问题，我会据此继续。";
+
+/**
+ * Injected before a run retries because the operator was answered only on the
+ * graph. This is a reminder appended to the existing turn, not a new task.
+ */
+export const OPERATOR_REPLY_NUDGE =
+  "操作者在对话区提出了问题，但本轮只更新了攻击图，没有给出可见的文字答复。请先用 2–5 句话直接回答操作者（结论、依据、下一步），再继续其它动作；如果确实需要回执，调用 communicate（target: user，kind: reply）。";
 
 export function createMessageDeliveryFilter(
   options: MessageDeliveryFilterOptions,
@@ -213,28 +350,32 @@ export function createMessageDeliveryFilter(
   const filter = (async ({ modelData }: { modelData: ModelInputData }): Promise<ModelInputData> => {
     await settle(true);
     const direct = await options.mailbox.pendingFor(participant);
-    const orphanRead =
-      options.includeOrphans === true
-        ? await options.mailbox.pendingOrphans(options.agentId, options.activeChain ?? (() => true))
-        : undefined;
-
-    const merged = new Map<string, MailboxMessage>();
-    for (const message of direct.messages) merged.set(message.id, message);
-    for (const message of orphanRead?.messages ?? []) {
-      if (!merged.has(message.id)) merged.set(message.id, message);
-    }
-    const records = [...merged.values()].sort((left, right) => left.seq - right.seq);
-    if (records.length === 0) return modelData;
-    const messages = records;
+    if (direct.messages.length === 0) return modelData;
+    const messages = [...direct.messages].sort((left, right) => left.seq - right.seq);
 
     const links = new GraphToolService(options.store);
-    const currentlyRunning = options.store
-      .projection()
-      .nodes.filter((node) => node.status === "running");
+    const operatorCount = messages.filter(isOperatorMessage).length;
+    const noticeCount = messages.filter((message) => isNotice(message.kind)).length;
+    const interruptions = messages.filter((message) => !isNotice(message.kind));
+    // inform 只是上下文：只有真正需要处理的 request/reply 才挂起当前推理。
+    const currentlyRunning =
+      interruptions.length === 0
+        ? []
+        : options.store.projection().nodes.filter((node) => node.status === "running");
     for (const node of currentlyRunning) {
       await links.update({ id: node.id, status: "suspended" });
     }
-    const operatorCount = messages.filter(isOperatorMessage).length;
+    // 通信节点是旁路：挂到本 agent 在这个 chain 上最新的推理节点之后。
+    // `nodes` 已按创建顺序排列，因此从后往前找最近的、非通信、未归档节点。
+    const nodes = options.store.projection().nodes;
+    let anchor: string | undefined;
+    for (let index = nodes.length - 1; index >= 0; index -= 1) {
+      const node = nodes[index];
+      if (node === undefined) continue;
+      if (node.archived === true || node.type === "communication") continue;
+      anchor = node.id;
+      break;
+    }
     const ordered = [
       ...messages.filter(isOperatorMessage),
       ...messages.filter((message) => !isOperatorMessage(message)),
@@ -244,26 +385,17 @@ export function createMessageDeliveryFilter(
     for (const message of ordered) {
       const operator = isOperatorMessage(message);
       const kind = message.kind;
-      const receipt = needsReceipt(kind);
       const content = message.body;
       const fromName = message.fromName ?? message.from;
       const fromChain = message.fromChain ?? "";
       const refs = message.refs.length > 0 ? message.refs : operator ? [] : [fromChain];
-      if (refs.length === 0 && !operator) {
-        throw new AttackgraphError("VALIDATION_ERROR", "通信消息缺少来源引用", {
-          message: message.id,
-        });
-      }
+      // inform 是纯上下文：不建节点，也不占用 suspendedIds 的恢复名额。
+      const notice = isNotice(kind);
       const node =
-        refs.length === 0
+        notice || refs.length === 0
           ? undefined
           : await links.link({
-              title:
-                kind === "request"
-                  ? `通信请求：${fromName}`
-                  : kind === "reply"
-                    ? `通信回执：${fromName}`
-                    : `通信通知：${fromName}`,
+              title: kind === "request" ? `通信请求：${fromName}` : `通信回复：${fromName}`,
               lines: [
                 `类型：${kind}`,
                 `消息：${clip(content, 1900)}`,
@@ -271,11 +403,10 @@ export function createMessageDeliveryFilter(
               ],
               status: "running",
               refs,
-              // request/inform are the sender's message and belong to the
-              // inference chain; reply is the receipt for the message this
-              // agent is handling and anchors to the node it interrupted.
               communicationKind: kind,
-              client_event_id: receipt ? `msg:${message.id}:receipt` : `msg:${message.id}:in`,
+              // 没有记录的边，画布上就是一个孤岛；从锚点连一条边把它留在链上。
+              ...(anchor === undefined ? {} : { after: anchor, connectFrom: anchor }),
+              client_event_id: `msg:${message.id}:in`,
             });
       if (node !== undefined) communicationIds.push(node.id);
       blocks.push(
@@ -288,20 +419,17 @@ export function createMessageDeliveryFilter(
               "  立即按其中要求调整执行轨迹；与现有计划冲突时以该指令为准。",
               "  若需要回复或确认，先调用 communicate（target: user，kind: reply，refs 使用上面的来源引用），再继续其他动作，不要等任务结束。",
               ...(node === undefined
-                ? ["  本消息没有图引用，未创建通信节点。"]
+                ? ["  本条为通知/无图引用：未创建通信节点，也不会打断正在进行的推理。"]
                 : [
                     `  处理完后把通信节点 ${node.id} 置为 success；被挂起的节点由运行时恢复，不要立即新建同义节点。`,
-                    receipt
-                      ? "  request/reply 已按 kind 创建回执节点。"
-                      : "  inform 仅为通知，不产生回执。",
                   ]),
             ].join("\n")
           : [
-              `- 来自 ${fromName}（${kind}，节点 ${node?.id}）`,
+              `- 来自 ${fromName}（${kind}${node === undefined ? "，通知" : `，节点 ${node.id}`}）`,
               `  ${clip(content, 2000)}`,
-              receipt
-                ? `  处理：已创建回执；request 视为需要处理/答复，reply 作为对 request 的答复。处理完后把节点 ${node?.id} 置为 success。`
-                : `  处理：inform 仅为通知/上下文，不产生回执。处理完后把节点 ${node?.id} 置为 success。`,
+              node === undefined
+                ? "  处理：inform 仅为上下文，不打断当前推理，无需回执；如确实需要答复再自行调用 communicate。"
+                : `  处理：request 需要处理/答复；reply 是对你先前请求的答复。处理完后把节点 ${node?.id} 置为 success。是否回复由你决定（communicate，kind: reply）。`,
             ].join("\n"),
       );
     }
@@ -309,22 +437,26 @@ export function createMessageDeliveryFilter(
     if (direct.messages.length > 0) {
       const directMax = maxSeq(direct.messages);
       await options.mailbox.acknowledge(options.agentId, directMax);
-      // Also mark the chain so root's orphan scan can tell that a finished
+      // Also mark the chain so composer's orphan scan can tell that a finished
       // agent already handled chain-addressed messages.
       if (options.chain.length > 0) await options.mailbox.acknowledge(options.chain, directMax);
-    }
-    if (orphanRead !== undefined && orphanRead.messages.length > 0) {
-      await options.mailbox.acknowledgeOrphans(options.agentId, maxSeq(orphanRead.messages));
     }
     focus = {
       communicationIds,
       suspendedIds: currentlyRunning.map((node) => node.id),
     };
 
-    const header =
-      operatorCount === 0
-        ? `## 待处理通信（${messages.length}）`
-        : `## 待处理通信（${messages.length}）\n其中 ${operatorCount} 条来自操作者，优先级最高：先按操作者指令调整执行轨迹，再处理其他通信。`;
+    const header = [
+      `## 待处理通信（${messages.length}）`,
+      ...(operatorCount === 0
+        ? []
+        : [
+            `其中 ${operatorCount} 条来自操作者，优先级最高：先按操作者指令调整执行轨迹，再处理其他通信。`,
+          ]),
+      ...(noticeCount === 0
+        ? []
+        : [`其中 ${noticeCount} 条是 inform 通知，仅作上下文参考，不影响当前推理。`]),
+    ].join("\n");
     const block = `${header}\n${blocks.join("\n")}`;
     return {
       ...modelData,

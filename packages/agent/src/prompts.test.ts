@@ -3,16 +3,18 @@ import {
   buildSystemPrompt,
   buildTaskResumePrompt,
   buildTaskStartPrompt,
+  composeSections,
   GRAPH_DISCIPLINE,
   PROHIBITIONS,
   RECORDING_RULES,
-  SUMMARY_RULES,
+  ROUND_PROTOCOL,
 } from "./prompts.js";
 
 const base = {
   taskName: "example.com 外部评估",
   targets: ["https://example.com", "10.0.0.0/24"],
   chain: "example",
+  mailbox: true,
 };
 
 describe("buildSystemPrompt", () => {
@@ -25,15 +27,15 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("{chain}");
   });
 
-  it("includes recording, discipline, summary, and prohibition rules", () => {
+  it("includes recording, discipline, and prohibition rules", () => {
     const prompt = buildSystemPrompt(base);
     expect(prompt).toContain("## 何时记录");
     expect(prompt).toContain("graph_update");
     expect(prompt).toContain("client_event_id");
-    expect(prompt).toContain("graph_summary");
-    expect(prompt).toContain("里程碑");
     expect(prompt).toContain("## 禁止项");
     expect(prompt).toContain("不虚构");
+    // 总结章节已移除。
+    expect(prompt).not.toContain("## 任务总结与阶段软检查");
   });
 
   it("lists MCP tools when provided", () => {
@@ -47,7 +49,7 @@ describe("buildSystemPrompt", () => {
     expect(buildSystemPrompt(base)).not.toContain("## MCP 工具");
   });
 
-  it("lets the root choose orchestration by task nature and user instruction", () => {
+  it("lets the composer choose orchestration by task nature and user instruction", () => {
     const prompt = buildSystemPrompt(base);
     expect(prompt).toContain("多 Agent 编排（按任务性质决定）");
     expect(prompt).toContain("优先服从用户指令");
@@ -56,12 +58,35 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("communication + refs");
   });
 
-  it("requires running-first progress updates", () => {
+  it("drops progress-visibility rules and orders node sections before discipline", () => {
     const prompt = buildSystemPrompt(base);
-    expect(prompt).toContain("进度可见性");
+    expect(prompt).not.toContain("进度可见性");
+    // 绘图纪律中的 running-first 仍保留。
     expect(prompt).toContain("running 先行");
-    expect(prompt).toContain("连续两次工具调用没有更新图");
-    expect(prompt).toContain("不要预判结果");
+
+    // 顺序：节点类型 → 节点状态 → 绘图纪律 → 何时记录。
+    const typeAt = prompt.indexOf("## 节点类型");
+    const statusAt = prompt.indexOf("## 节点状态");
+    const disciplineAt = prompt.indexOf("## 绘图纪律");
+    const recordingAt = prompt.indexOf("## 何时记录");
+    expect(typeAt).toBeGreaterThanOrEqual(0);
+    expect(typeAt).toBeLessThan(statusAt);
+    expect(statusAt).toBeLessThan(disciplineAt);
+    expect(disciplineAt).toBeLessThan(recordingAt);
+  });
+
+  it("mandates per-round graph maintenance while leaving actions to agent judgement", () => {
+    const prompt = buildSystemPrompt(base);
+    expect(prompt).toContain("每轮固定流程");
+    expect(prompt).toContain("强制图维护");
+    expect(prompt).toContain("图维护本身是强制的");
+    // 维护动作由 agent 自主决定，而不是强制调用特定工具
+    expect(prompt).toContain("由你结合本轮推理自主判断");
+    expect(prompt).toContain("不要求调用任何一个");
+    // 健康检查要点仍在
+    expect(prompt).toContain("孤立节点");
+    // 明确「强制的是维护，不是必须新增/修改节点」
+    expect(prompt).toContain('不是"必须新增/修改节点"');
   });
 
   it("lists the concrete node types and makes operator instructions top priority", () => {
@@ -82,22 +107,21 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("回复 user");
   });
 
-  it("requires a parent-chain receipt from subagents", () => {
+  it("omits the cross-chain receipt mandate (UI handles parent/child navigation)", () => {
     expect(buildSystemPrompt(base)).not.toContain("跨链回执");
-    const subagent = buildSystemPrompt({
+    const taskAgent = buildSystemPrompt({
       ...base,
-      chain: "root.auth",
-      parentChain: "root",
+      chain: "composer.auth",
+      composerChain: "composer",
     });
 
-    expect(subagent).toContain("跨链回执（强制");
-    expect(subagent).toContain("`root`");
-    expect(subagent).toContain("graph_link");
-    expect(subagent).toContain("没有创建回执节点不得结束任务");
-    expect(subagent).not.toContain("你负责协调");
+    // 子 Agent 边界仍在，但不再强制回执。
+    expect(taskAgent).toContain("子 Agent 边界");
+    expect(taskAgent).not.toContain("跨链回执");
+    expect(taskAgent).not.toContain("没有创建回执节点不得结束任务");
   });
 
-  it("shows the root skill catalog without the skill body", () => {
+  it("shows the composer skill catalog without the skill body", () => {
     const prompt = buildSystemPrompt({
       ...base,
       skillCatalog: [{ name: "web-recon", description: "侦察" }],
@@ -108,34 +132,34 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("## 技能：web-recon");
   });
 
-  it("keeps generic subagents available when no skills are installed", () => {
+  it("keeps generic taskAgents available when no skills are installed", () => {
     const prompt = buildSystemPrompt({ ...base, skillCatalog: [] });
-    expect(prompt).toContain("仍可创建不指定 skill 的通用 subagent");
+    expect(prompt).toContain("仍可创建不指定 skill 的通用 task agent");
     expect(prompt).not.toContain("不要调用 create_agent");
   });
 
-  it("injects the skill body only for subagents", () => {
+  it("injects the skill body only for taskAgents", () => {
     const skill = {
       name: "web-recon",
       description: "侦察",
       body: "先读取首页。",
       tools: ["exec_command"],
     };
-    const root = buildSystemPrompt({ ...base, skillCatalog: [skill] });
-    expect(root).not.toContain("先读取首页。");
+    const composer = buildSystemPrompt({ ...base, skillCatalog: [skill] });
+    expect(composer).not.toContain("先读取首页。");
 
-    const subagent = buildSystemPrompt({
+    const taskAgent = buildSystemPrompt({
       ...base,
-      chain: "root.recon",
-      parentChain: "root",
+      chain: "composer.recon",
+      composerChain: "composer",
       skill,
     });
-    expect(subagent).toContain("## 技能：web-recon");
-    expect(subagent).toContain("先读取首页。");
-    expect(subagent).toContain("推荐工具（语义建议，不限制其他可用工具）：exec_command");
-    expect(subagent).toContain("没有 create_agent");
-    expect(subagent).not.toContain("create_agent：派生");
-    expect(subagent).not.toContain("可用技能（create_agent 可选装配）");
+    expect(taskAgent).toContain("## 技能：web-recon");
+    expect(taskAgent).toContain("先读取首页。");
+    expect(taskAgent).toContain("推荐工具（语义建议，不限制其他可用工具）：exec_command");
+    expect(taskAgent).toContain("没有 create_agent");
+    expect(taskAgent).not.toContain("create_agent：派生");
+    expect(taskAgent).not.toContain("可用技能（create_agent 可选装配）");
   });
 
   it("renders the image tool catalog as exec_command guidance", () => {
@@ -161,8 +185,27 @@ describe("buildSystemPrompt", () => {
     expect(buildSystemPrompt(base)).toBe(buildSystemPrompt(base));
   });
 
+  it("omits the duplicated tool-usage section (tool descriptions live on the tools)", () => {
+    const prompt = buildSystemPrompt(base);
+    expect(prompt).not.toContain("## 工具使用");
+    // 沙箱/镜像工具与 MCP 工具仍由提示词描述（运行时动态，工具定义不自带）。
+    const withSandbox = buildSystemPrompt({
+      ...base,
+      toolCatalog: [{ name: "nmap", description: "端口与服务扫描" }],
+      mcpTools: [{ name: "files_read_file", description: "[files] Read a file" }],
+    });
+    expect(withSandbox).toContain("## 镜像工具（通过 exec_command 调用）");
+    expect(withSandbox).toContain("## MCP 工具");
+  });
+
+  it("mentions the three ref-usage rules in the graph discipline", () => {
+    expect(GRAPH_DISCIPLINE).toContain("communication 节点引用通信双方");
+    expect(GRAPH_DISCIPLINE).toContain("intent 节点引用参照过信息的事实节点");
+    expect(GRAPH_DISCIPLINE).toContain("verification 节点引用对应的意图节点");
+  });
+
   it("keeps the shared rule sections non-empty", () => {
-    for (const section of [GRAPH_DISCIPLINE, RECORDING_RULES, SUMMARY_RULES, PROHIBITIONS]) {
+    for (const section of [GRAPH_DISCIPLINE, ROUND_PROTOCOL, RECORDING_RULES, PROHIBITIONS]) {
       expect(section.length).toBeGreaterThan(50);
     }
   });
@@ -189,14 +232,16 @@ describe("buildTaskStartPrompt", () => {
     expect(prompt).toContain("/workspace");
   });
 
-  it("includes the web CTF workflow and anti-fabrication rule", () => {
+  it("omits the removed Web CTF playbook and points to the system flow", () => {
     const prompt = buildTaskStartPrompt(taskPrompt);
-    expect(prompt).toContain("Web CTF 工作流");
-    expect(prompt).toContain("编排：先判断任务性质与用户指令");
-    expect(prompt).toContain("简单或强依赖的任务可由 root 直接执行");
-    expect(prompt).toContain("graph_status");
-    expect(prompt).toContain("不得猜测或伪造结果");
-    expect(prompt).toContain("graph_summary");
+    // Web CTF 工作流已移除。
+    expect(prompt).not.toContain("Web CTF 工作流");
+    expect(prompt).not.toContain("编排：先判断任务性质与用户指令");
+    // 固定图维护流程属于系统层，任务提示词只引用而不重复。
+    expect(prompt).toContain("每轮固定流程");
+    expect(prompt).not.toContain("先创建 running 的 intent");
+    // 编排意图仍通过 flow-pointer 传达。
+    expect(prompt).toContain("create_agent 分派");
   });
 
   it("includes task-specific context in both prompts", () => {
@@ -231,8 +276,30 @@ describe("buildTaskStartPrompt", () => {
     expect(prompt).toContain("不会保留");
     expect(prompt).toContain("事件与报告也会保留");
     expect(prompt).toContain("/workspace 中的文件会保留");
-    expect(prompt).toContain("graph_status");
     expect(prompt).toContain("按任务性质和用户指令决定");
     expect(prompt).toContain("不要重复已记录的步骤");
+    // (D) 固定流程引用系统层，不再内联 graph_status 步骤。
+    expect(prompt).toContain("每轮固定流程");
+  });
+
+  it("tells a waiting task to act on the operator instruction instead of self-driving", () => {
+    const prompt = buildTaskResumePrompt({ ...taskPrompt, awaitingInstruction: true });
+    expect(prompt).toContain("等待状态，不会自行推进");
+    expect(prompt).toContain("据此完成后续动作");
+    expect(prompt).toContain("不要自行扩展");
+    expect(prompt).not.toContain("按任务性质和用户指令决定");
+    // 普通暂停/重启恢复仍沿用原措辞。
+    expect(buildTaskResumePrompt(taskPrompt)).not.toContain("等待状态，不会自行推进");
+  });
+});
+
+describe("composeSections", () => {
+  it("joins non-empty sections in order, dropping blanks", () => {
+    const text = composeSections([
+      { id: "a", body: "## A\nfirst" },
+      { id: "b", body: "   " },
+      { id: "c", body: "## C\nthird" },
+    ]);
+    expect(text).toBe("## A\nfirst\n\n## C\nthird");
   });
 });

@@ -6,7 +6,7 @@ import {
   EdgeAddSchema,
   type GraphProjection,
   LinesSchema,
-  NodeAddSchema,
+  NodeAddInputSchema,
   NodeIdSchema,
   NodeStatusSchema,
   RefsSchema,
@@ -38,7 +38,7 @@ const AgentArgSchema = z.string().min(1).max(200).optional();
 
 const GraphAddInputSchema = z.strictObject({
   chain: ChainArgSchema,
-  nodes: z.array(NodeAddSchema).max(64).optional(),
+  nodes: z.array(NodeAddInputSchema).max(64).optional(),
   edges: z.array(EdgeAddSchema).max(128).optional(),
   agent: AgentArgSchema,
   client_event_id: ClientEventIdSchema.optional(),
@@ -49,8 +49,6 @@ const GraphUpdateInputSchema = z.strictObject({
   id: NodeIdSchema,
   status: NodeStatusSchema.optional(),
   title: TitleSchema.optional(),
-  lines: LinesSchema.optional(),
-  refs: RefsSchema.optional(),
   agent: AgentArgSchema,
   client_event_id: ClientEventIdSchema.optional(),
 });
@@ -73,6 +71,10 @@ const GraphLinkInputSchema = z.strictObject({
   refs: RefsSchema.min(1),
   /** request/inform stay in the main chain; reply anchors to the interrupted node. */
   communicationKind: CommunicationKindSchema.optional(),
+  /** 旁路挂载点：通信节点排在接收方最新推理节点之后。 */
+  after: NodeIdSchema.optional(),
+  /** 从该推理节点连一条边到通信节点，让通信节点留在链上可见。 */
+  connectFrom: NodeIdSchema.optional(),
   agent: AgentArgSchema,
   client_event_id: ClientEventIdSchema.optional(),
 });
@@ -276,7 +278,7 @@ export class GraphToolService {
     const agent = input.agent ?? this.store.agent;
 
     for (const node of input.nodes ?? []) {
-      const id = node.id ?? nextNodeId(used, node.type);
+      const id = nextNodeId(used, node.type);
       if (used.has(id)) {
         throw new AttackgraphError("VALIDATION_ERROR", `duplicate node id: ${id}`, { id });
       }
@@ -302,18 +304,10 @@ export class GraphToolService {
   async update(input: z.input<typeof GraphUpdateInputSchema>): Promise<UpdateResult> {
     input = GraphUpdateInputSchema.parse(input);
     this.assertChain(input.chain);
-    const existing = this.store.projection().nodes.find((node) => node.id === input.id);
-    if (input.refs !== undefined && input.refs.length > 0 && existing?.type !== "communication") {
-      throw new AttackgraphError("VALIDATION_ERROR", "refs 只能写在 communication 节点", {
-        id: input.id,
-      });
-    }
     const data = {
       id: input.id,
       ...(input.status === undefined ? {} : { status: input.status }),
       ...(input.title === undefined ? {} : { title: input.title }),
-      ...(input.lines === undefined ? {} : { lines: input.lines }),
-      ...(input.refs === undefined ? {} : { refs: input.refs }),
     };
     const agent = input.agent ?? this.store.agent;
     const events: NewEventInput[] =
@@ -373,10 +367,18 @@ export class GraphToolService {
           ...(input.communicationKind === undefined
             ? {}
             : { communicationKind: input.communicationKind }),
+          ...(input.after === undefined ? {} : { after: input.after }),
         },
         agent,
       },
     ];
+    if (input.connectFrom !== undefined) {
+      events.push({
+        op: "edge.add",
+        data: { from: input.connectFrom, to: id, kind: status },
+        agent,
+      });
+    }
     const outcome = await this.append(events, input.client_event_id);
     return { revision: outcome.revision, id, duplicates: outcome.duplicates ?? 0 };
   }
@@ -414,21 +416,21 @@ export class GraphToolService {
       tool({
         name: "graph_add",
         description:
-          "记录动作/探索/疑点/证据节点与推理链边。开始步骤时先创建 running 节点，完成后再用 graph_update 收尾；禁止把进行中的工作直接写成 success。title 是画布上唯一可见的文本，写成一句话结论；细节放 lines。",
+          "记录动作/探索/疑点/证据节点与推理链边。开始步骤时先创建 running 节点，完成后再用 graph_update 收尾；禁止把进行中的工作直接写成 success。title 是画布上唯一可见的文本，写成一句话结论；细节放 lines。节点编号由服务端分配并在返回的 ids 中给出（按数组顺序），edges 必须引用这些返回的编号，不要自己编造或猜测 id。",
         parameters: GraphAddInputSchema,
         execute: async (input) => json(await this.add(input)),
       }),
       tool({
         name: "graph_update",
         description:
-          "工具返回后立即推进节点状态、标题、lines 或 refs。类型不可修改；必须用于收尾 running 节点。结论变化时同步改 title。",
+          "工具返回后立即推进节点状态或标题。节点类型与创建时的 lines/refs 均不可修改：语义变化时新建节点。必须用于收尾 running 节点。",
         parameters: GraphUpdateInputSchema,
         execute: async (input) => json(await this.update(input)),
       }),
       tool({
         name: "graph_summary",
         description:
-          "任务收尾：原子创建里程碑总结节点，并把任务前沿（或 node_ids 指定节点）连到总结。",
+          "任务收尾：原子创建里程碑总结节点，并自动连到最新的推理节点。不要传 node_ids，除非确实需要指向特定节点。",
         parameters: GraphSummaryInputSchema,
         execute: async (input) => json(await this.summary(input)),
       }),

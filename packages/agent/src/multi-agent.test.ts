@@ -5,9 +5,9 @@ import type { GraphAppendOutcome, GraphToolStore } from "./graph-tools.js";
 import {
   CREATE_AGENT_TOOL,
   MultiAgentCoordinator,
-  type SubAgentExecutionContext,
-  type SubAgentExecutor,
-  type SubAgentOutcome,
+  type TaskAgentExecutionContext,
+  type TaskAgentExecutor,
+  type TaskAgentOutcome,
 } from "./multi-agent.js";
 
 class MemoryStore implements GraphToolStore {
@@ -15,7 +15,7 @@ class MemoryStore implements GraphToolStore {
   readonly agent: string;
   private readonly log: EventLog;
 
-  constructor(chain = "root", agent = "lead") {
+  constructor(chain = "composer", agent = "lead") {
     this.chain = chain;
     this.agent = agent;
     this.log = new EventLog({ chain, agent });
@@ -31,21 +31,21 @@ class MemoryStore implements GraphToolStore {
   }
 }
 
-class FakeExecutor implements SubAgentExecutor {
-  readonly contexts: SubAgentExecutionContext[] = [];
-  private readonly handler: (context: SubAgentExecutionContext) => Promise<SubAgentOutcome>;
+class FakeExecutor implements TaskAgentExecutor {
+  readonly contexts: TaskAgentExecutionContext[] = [];
+  private readonly handler: (context: TaskAgentExecutionContext) => Promise<TaskAgentOutcome>;
 
-  constructor(handler: (context: SubAgentExecutionContext) => Promise<SubAgentOutcome>) {
+  constructor(handler: (context: TaskAgentExecutionContext) => Promise<TaskAgentOutcome>) {
     this.handler = handler;
   }
 
-  run(context: SubAgentExecutionContext): Promise<SubAgentOutcome> {
+  run(context: TaskAgentExecutionContext): Promise<TaskAgentOutcome> {
     this.contexts.push(context);
     return this.handler(context);
   }
 }
 
-function setup(handler: (context: SubAgentExecutionContext) => Promise<SubAgentOutcome>) {
+function setup(handler: (context: TaskAgentExecutionContext) => Promise<TaskAgentOutcome>) {
   const store = new MemoryStore();
   const executor = new FakeExecutor(handler);
   const coordinator = new MultiAgentCoordinator({
@@ -57,7 +57,7 @@ function setup(handler: (context: SubAgentExecutionContext) => Promise<SubAgentO
 }
 
 describe("MultiAgentCoordinator", () => {
-  it("runs a subagent on a derived chain and links the result", async () => {
+  it("runs a task agent on a derived chain and links the result", async () => {
     const { store, executor, coordinator } = setup(async (context) => ({
       status: "completed",
       output: "发现 443",
@@ -69,17 +69,17 @@ describe("MultiAgentCoordinator", () => {
     expect(record).toMatchObject({
       id: "sub-1",
       name: "Recon Agent",
-      chain: "root.recon-agent",
+      chain: "composer.recon-agent",
       status: "completed",
       output: "发现 443",
-      refs: ["root.recon-agent", "root.recon-agent/N1"],
+      refs: ["composer.recon-agent", "composer.recon-agent/N1"],
       createdAt: "2026-05-06T07:08:09.000Z",
       completedAt: "2026-05-06T07:08:09.000Z",
     });
     expect(executor.contexts[0]).toMatchObject({
-      chain: "root.recon-agent",
+      chain: "composer.recon-agent",
       agent: "Recon Agent",
-      parent: { chain: "root", agent: "lead" },
+      parent: { chain: "composer", agent: "lead" },
       task: "扫描目标",
     });
 
@@ -88,7 +88,7 @@ describe("MultiAgentCoordinator", () => {
     expect(projection.nodes[0]).toMatchObject({
       type: "communication",
       status: "success",
-      refs: ["root.recon-agent", "root.recon-agent/N1"],
+      refs: ["composer.recon-agent", "composer.recon-agent/N1"],
     });
     expect(projection.nodes[0]?.lines).toContain("结果：发现 443");
     expect(coordinator.list()).toHaveLength(1);
@@ -108,7 +108,7 @@ describe("MultiAgentCoordinator", () => {
       coordinator.create({ name: "web2", task: "任务", chain: "recon-web" }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(
-      coordinator.create({ name: "root", task: "任务", chain: "root" }),
+      coordinator.create({ name: "composer", task: "任务", chain: "composer" }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 
@@ -124,11 +124,11 @@ describe("MultiAgentCoordinator", () => {
     const first = await coordinator.create({ name: "recon", task: "a" });
     const second = await coordinator.create({ name: "recon", task: "b" });
 
-    expect(first.chain).toBe("root.recon");
-    expect(second.chain).toBe("root.recon-2");
+    expect(first.chain).toBe("composer.recon");
+    expect(second.chain).toBe("composer.recon-2");
   });
 
-  it("runs any number of subagents concurrently", async () => {
+  it("runs any number of taskAgents concurrently", async () => {
     let release: (() => void) | undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -165,7 +165,7 @@ describe("MultiAgentCoordinator", () => {
     }
   });
 
-  it("re-reads a dynamic signal so pause/resume does not block new subagents", async () => {
+  it("re-reads a dynamic signal so pause/resume does not block new taskAgents", async () => {
     const store = new MemoryStore();
     let controller = new AbortController();
     const coordinator = new MultiAgentCoordinator({
@@ -212,7 +212,7 @@ describe("MultiAgentCoordinator", () => {
     expect(new Set(base.projection().nodes.map((node) => node.id)).size).toBe(3);
   });
 
-  it("records a failed subagent and rethrows the error", async () => {
+  it("records a failed task agent and rethrows the error", async () => {
     const { store, coordinator } = setup(async () => {
       throw new Error("模型不可用");
     });
@@ -225,7 +225,7 @@ describe("MultiAgentCoordinator", () => {
     expect(coordinator.list()[0]).toMatchObject({ status: "error", error: "模型不可用" });
   });
 
-  it("maps paused subagents to a partial communication node", async () => {
+  it("maps paused taskAgents to a partial communication node", async () => {
     const { store, coordinator } = setup(async () => ({
       status: "paused",
       output: "已暂停",
@@ -287,7 +287,7 @@ describe("MultiAgentCoordinator", () => {
     const { coordinator } = setup(async () => ({ status: "completed" }));
     const definition = coordinator.tool();
     expect(definition.name).toBe(CREATE_AGENT_TOOL);
-    expect(definition.description).toContain("subagent");
+    expect(definition.description).toContain("task agent");
     expect(typeof definition.parameters).toBe("object");
   });
 });

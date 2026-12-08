@@ -12,18 +12,18 @@ function clipLine(value: string, max = MAX_COMMUNICATION_LINE): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
 }
 
-export type SubAgentStatus = "running" | "completed" | "paused" | "cancelled" | "error";
+export type TaskAgentStatus = "running" | "completed" | "paused" | "cancelled" | "error";
 
-export interface SubAgentRequest {
+export interface TaskAgentRequest {
   name: string;
   task: string;
-  /** Optional skill pack; when set it is injected into the subagent prompt. */
+  /** Optional skill pack; when set it is injected into the task agent prompt. */
   skill?: string;
   chain?: string;
   model?: string;
 }
 
-export interface SubAgentExecutionContext {
+export interface TaskAgentExecutionContext {
   id: string;
   chain: string;
   agent: string;
@@ -34,8 +34,8 @@ export interface SubAgentExecutionContext {
   parent: { chain: string; agent: string };
 }
 
-export interface SubAgentOutcome {
-  status: Exclude<SubAgentStatus, "running">;
+export interface TaskAgentOutcome {
+  status: Exclude<TaskAgentStatus, "running">;
   output?: string;
   error?: string;
   /** Extra refs (e.g. `chain/node`) to cite from the parent chain. */
@@ -43,16 +43,16 @@ export interface SubAgentOutcome {
   serializedState?: string;
 }
 
-export interface SubAgentExecutor {
-  run(context: SubAgentExecutionContext): Promise<SubAgentOutcome>;
+export interface TaskAgentExecutor {
+  run(context: TaskAgentExecutionContext): Promise<TaskAgentOutcome>;
 }
 
-export interface SubAgentRecord {
+export interface TaskAgentRecord {
   id: string;
   name: string;
   chain: string;
   task: string;
-  status: SubAgentStatus;
+  status: TaskAgentStatus;
   output?: string;
   error?: string;
   refs: string[];
@@ -62,7 +62,7 @@ export interface SubAgentRecord {
 
 export interface MultiAgentCoordinatorOptions {
   parentStore: GraphToolStore;
-  executor: SubAgentExecutor;
+  executor: TaskAgentExecutor;
   /** When provided, an explicitly requested skill name must exist. */
   skills?: SkillCatalog;
   /** A signal or a getter for the current signal; the getter survives pause/resume. */
@@ -81,7 +81,7 @@ function slug(value: string): string {
 }
 
 function nodeStatusFor(
-  status: Exclude<SubAgentStatus, "running">,
+  status: Exclude<TaskAgentStatus, "running">,
 ): "success" | "fail" | "partial" | "abandoned" {
   switch (status) {
     case "completed":
@@ -96,17 +96,17 @@ function nodeStatusFor(
 }
 
 /**
- * AGT-6: multi-agent coordination. Each subagent runs on an independent chain;
+ * AGT-6: multi-agent coordination. Each task agent runs on an independent chain;
  * when it finishes, the parent chain gets a `communication` node whose refs
- * point at the subagent chain (and any nodes it reported).
+ * point at the task agent chain (and any nodes it reported).
  */
 export class MultiAgentCoordinator {
   readonly parentStore: GraphToolStore;
-  private readonly executor: SubAgentExecutor;
+  private readonly executor: TaskAgentExecutor;
   private readonly skills: SkillCatalog | undefined;
   private readonly signal: AbortSignal | (() => AbortSignal) | undefined;
   private readonly now: () => Date;
-  private readonly agents = new Map<string, SubAgentRecord>();
+  private readonly agents = new Map<string, TaskAgentRecord>();
   private readonly chains = new Set<string>();
   private readonly links: GraphToolService;
   private linkTail: Promise<void> = Promise.resolve();
@@ -121,7 +121,7 @@ export class MultiAgentCoordinator {
     this.links = new GraphToolService(options.parentStore);
   }
 
-  list(): SubAgentRecord[] {
+  list(): TaskAgentRecord[] {
     return [...this.agents.values()];
   }
 
@@ -129,13 +129,13 @@ export class MultiAgentCoordinator {
     return [...this.agents.values()].filter((agent) => agent.status === "running").length;
   }
 
-  /** Create (and await) one subagent. Used by the `create_agent` tool. */
-  async create(request: SubAgentRequest): Promise<SubAgentRecord> {
+  /** Create (and await) one task agent. Used by the `create_agent` tool. */
+  async create(request: TaskAgentRequest): Promise<TaskAgentRecord> {
     if (request.name.trim().length === 0) {
-      throw new AttackgraphError("VALIDATION_ERROR", "subagent 名称不能为空");
+      throw new AttackgraphError("VALIDATION_ERROR", "task agent 名称不能为空");
     }
     if (request.task.trim().length === 0) {
-      throw new AttackgraphError("VALIDATION_ERROR", "subagent 任务不能为空");
+      throw new AttackgraphError("VALIDATION_ERROR", "task agent 任务不能为空");
     }
     const skill =
       request.skill === undefined
@@ -143,13 +143,13 @@ export class MultiAgentCoordinator {
         : (this.skills ?? EMPTY_SKILL_CATALOG).require(request.skill.trim());
     const signal = typeof this.signal === "function" ? this.signal() : this.signal;
     if (signal?.aborted === true) {
-      throw new AttackgraphError("AGENT_ERROR", "父任务已取消，不能创建 subagent");
+      throw new AttackgraphError("AGENT_ERROR", "父任务已取消，不能创建 task agent");
     }
 
     this.sequence += 1;
     const id = `sub-${this.sequence}`;
     const chain = this.allocateChain(request.chain, request.name);
-    const record: SubAgentRecord = {
+    const record: TaskAgentRecord = {
       id,
       name: request.name.trim(),
       chain,
@@ -218,8 +218,8 @@ export class MultiAgentCoordinator {
   /** SDK tool definition with `name`/`task`/`chain`/`model` parameters. */
   tool(): FunctionTool<unknown, ToolInputParameters, unknown> {
     const schema = z.strictObject({
-      name: z.string().min(1).max(64).describe("subagent 名称，用于节点标题与 chain 派生"),
-      task: z.string().min(1).max(8000).describe("交给 subagent 的完整任务说明"),
+      name: z.string().min(1).max(64).describe("task agent 名称，用于节点标题与 chain 派生"),
+      task: z.string().min(1).max(8000).describe("交给 task agent 的完整任务说明"),
       skill: z
         .string()
         .min(1)
@@ -227,19 +227,19 @@ export class MultiAgentCoordinator {
         .optional()
         .describe("可选：从系统提示词的技能目录中选择技能名；没有匹配技能时省略"),
       chain: ChainNameSchema.optional().describe("可选：显式指定独立 chain 名"),
-      model: z.string().min(1).max(200).optional().describe("可选：覆盖 subagent 模型"),
+      model: z.string().min(1).max(200).optional().describe("可选：覆盖 task agent 模型"),
     });
 
     return tool({
       name: CREATE_AGENT_TOOL,
       description:
-        "root 在任务包含可独立阶段或需要专业技能时使用。创建一个独立 subagent 执行子任务；skill 可选，指定时把该技能正文注入 subagent 的系统提示词，省略时启动通用执行 agent。subagent 拥有自己的 chain；完成后父 chain 会收到一个带 refs 的 communication 节点，子 chain 也会创建回指父 chain 的 communication 回执，从而支持双向跳转。",
+        "composer 在任务包含可独立阶段或需要专业技能时使用。创建一个独立 task agent 执行子任务；skill 可选，指定时把该技能正文注入 task agent 的系统提示词，省略时启动通用执行 agent。task agent 拥有自己的 chain；完成后父 chain 会收到一个带 refs 的 communication 节点。",
       parameters: schema,
       execute: async (input) => JSON.stringify(await this.create(input)),
     });
   }
 
-  /** Serialize result links so parallel subagents cannot allocate the same node id. */
+  /** Serialize result links so parallel taskAgents cannot allocate the same node id. */
   private link(input: Parameters<GraphToolService["link"]>[0]): Promise<LinkResult> {
     const run = () => this.links.link(input);
     const operation = this.linkTail.then(run, run);

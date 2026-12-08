@@ -12,7 +12,7 @@ import {
   createCreateAgentTool,
   createTaskAgent,
   type GraphToolStore,
-  LoopSubAgentExecutor,
+  LoopTaskAgentExecutor,
   MultiAgentCoordinator,
   SdkAgentRunner,
   SingleAgentLoop,
@@ -145,9 +145,9 @@ function setup(steps: readonly Step[]) {
 }
 
 describe("fake-model integration (AGT-8)", () => {
-  it("runs a root and a generic subagent on independent chains", async () => {
-    const rootStore = new MemoryGraphStore("root", "root");
-    const stores = new Map<string, MemoryGraphStore>([["root", rootStore]]);
+  it("runs a composer and a generic task agent on independent chains", async () => {
+    const composerStore = new MemoryGraphStore("composer", "composer");
+    const stores = new Map<string, MemoryGraphStore>([["composer", composerStore]]);
     const model = new ScriptedModel([
       {
         calls: [
@@ -195,7 +195,7 @@ describe("fake-model integration (AGT-8)", () => {
       { text: "主任务完成" },
     ]);
     const provider: ModelProvider = { getModel: () => model };
-    const executor = new LoopSubAgentExecutor({
+    const executor = new LoopTaskAgentExecutor({
       task: { targets: ["https://example.com"] },
       model: "fake-model",
       modelProvider: provider,
@@ -205,40 +205,38 @@ describe("fake-model integration (AGT-8)", () => {
         return store;
       },
     });
-    const coordinator = new MultiAgentCoordinator({ parentStore: rootStore, executor });
+    const coordinator = new MultiAgentCoordinator({ parentStore: composerStore, executor });
     const rootAgent = createTaskAgent({
-      name: "root",
-      chain: rootStore.chain,
+      name: "composer",
+      chain: composerStore.chain,
       targets: ["https://example.com"],
       model: "fake-model",
-      store: rootStore,
+      store: composerStore,
       skillCatalog: [],
       extraTools: [createCreateAgentTool(coordinator)],
     });
     const loop = new SingleAgentLoop({
       runner: new SdkAgentRunner(rootAgent, { modelProvider: provider, tracingDisabled: true }),
       prompt: "开始评估",
-      projection: () => rootStore.projection(),
+      projection: () => composerStore.projection(),
     });
 
     const result = await loop.start();
 
     expect(result.status).toBe("completed");
+    // 跨链回执已移除：task agent 链只保留自身产物（无自动 communication 节点）。
     expect(
       stores
-        .get("root.recon")
+        .get("composer.recon")
         ?.projection()
         .nodes.map((node) => node.type),
-    ).toEqual(["fact", "communication"]);
-    expect(stores.get("root.recon")?.projection().nodes[1]).toMatchObject({
-      refs: ["root"],
-      status: "success",
-    });
-    expect(rootStore.projection().nodes.map((node) => node.type)).toEqual([
+    ).toEqual(["fact"]);
+    // 父链由 create_agent 写入一条指向子链的 communication 结果节点（UI 跳转依据）。
+    expect(composerStore.projection().nodes.map((node) => node.type)).toEqual([
       "communication",
       "fact",
     ]);
-    expect(rootStore.projection().nodes[0]?.refs).toEqual(["root.recon"]);
+    expect(composerStore.projection().nodes[0]?.refs).toEqual(["composer.recon"]);
     expect(JSON.stringify(model.requests)).toContain("子任务完成");
   });
 

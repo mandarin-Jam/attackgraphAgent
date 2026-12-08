@@ -21,8 +21,8 @@ function projection(
   const first = list[0];
   if (first !== undefined) list[0] = { ...first, type: "communication" };
   return {
-    chain: "root",
-    title: "root",
+    chain: "composer",
+    title: "composer",
     agent: "tester",
     revision: nodes,
     nodes: list,
@@ -40,7 +40,7 @@ describe("formatGraphContext", () => {
     const status = graphStatus(projection(3, { running: 1 }));
     const text = formatGraphContext(status);
 
-    expect(text).toContain("chain: root | revision: 3");
+    expect(text).toContain("chain: composer | revision: 3");
     expect(text).toContain("running: 1");
     expect(text).toContain("当前 running 节点");
     expect(text).toContain("跨 chain 引用");
@@ -70,12 +70,21 @@ describe("formatGraphContext", () => {
 });
 
 describe("buildCheckpoint", () => {
-  it("asks the agent to judge whether an action is worth recording", () => {
+  it("enforces per-round graph maintenance but leaves actions to the agent", () => {
     const text = buildCheckpoint(graphStatus(projection(1)));
-    expect(text).toContain("软提醒");
-    expect(text).toContain("是否改变了攻击状态");
+    expect(text).toContain("每轮图维护检查点（强制图维护");
+    expect(text).toContain("强制的是");
+    expect(text).toContain("不是");
+    // 动作以示例形式给出，由 agent 自选
     expect(text).toContain("graph_update");
+    expect(text).toContain("graph_add");
+    expect(text).toContain("graph_observe");
+  });
+
+  it("flags an unhealthy graph (no running node) as needing attention", () => {
+    const text = buildCheckpoint(graphStatus(projection(1)));
     expect(text).toContain("当前没有 running 节点");
+    expect(text).toContain("发现问题");
   });
 
   it("lists unresolved checks before finishing", () => {
@@ -103,7 +112,7 @@ describe("createGraphContextFilter", () => {
 
     expect(output.instructions).toContain("BASE PROMPT");
     expect(output.instructions).toContain("当前图上下文");
-    expect(output.instructions).toContain("记录检查点");
+    expect(output.instructions).toContain("每轮图维护检查点");
     expect(output.input).toEqual([]);
   });
 

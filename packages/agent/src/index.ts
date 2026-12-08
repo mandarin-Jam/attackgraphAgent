@@ -12,4 +12,4 @@ export { composePrompt, roleDefinitionFor } from "./prompt-parts.js";
 export * from "./prompts.js";
 export * from "./report-tools.js";
 export * from "./skills.js";
-export * from "./sub-agent-executor.js";
+export * from "./task-agent-executor.js";

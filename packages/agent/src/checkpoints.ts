@@ -98,17 +98,34 @@ ${problems.length === 0 ? "当前检查未发现问题；如任务结果已明�
 这一步不会阻塞；但不要用编造内容通过检查。`;
   }
 
-  const progress =
-    status.counts.running === 0
-      ? "\n\n当前没有 running 节点。如果任务仍在推进，先 graph_add 一个 running 节点，或恢复 suspended 节点；不要在没有进行中节点时连续执行工具。"
-      : "";
-  return `## 记录检查点（软提醒）${progress}
-先判断这个动作是否值得记录：
-- 是否改变了攻击状态（会话/权限/凭据/文件/可达性）？
-- 是否产生了新的证据或线索？
-- 失败是否包含可复用信息？
-- 是否到达阶段边界或使用了其他 agent 的信息？
-如果答案都是否，不要为了记录而记录。若值得记录：新状态用 graph_add，同一件事的状态推进用 graph_update；未完成的节点用 running 并在完成后立即收尾。`;
+  const problems: string[] = [];
+  if (status.counts.running === 0 && status.counts.nodes > 0) {
+    problems.push("当前没有 running 节点（本轮若仍在推进，先 graph_add 或恢复一个 running 节点）");
+  }
+  if (status.isolated.length >= 1) {
+    problems.push(`${status.isolated.length} 个节点无连线（孤立节点，需补因果/时序边）`);
+  }
+  if (status.counts.suspended > 0) {
+    problems.push(`${status.counts.suspended} 个 suspended 节点未恢复或收尾`);
+  }
+
+  const heading =
+    problems.length === 0
+      ? "## 每轮图维护检查点（强制图维护｜动作自主）"
+      : "## 每轮图维护检查点（强制图维护｜当前图不健康，需先处理）";
+
+  const status$ =
+    problems.length === 0
+      ? "- 图健康检查：通过（无孤立节点、无悬空 suspended）。"
+      : `- 图健康检查：**发现问题** —— ${problems.join("；")}。`;
+
+  return `${heading}
+图维护与推理同等优先级：本轮结束前必须完成一次图维护——评估上图状态，并自行决定需要哪些调整。强制的是"完成这次维护"，不是"必须新增/修改节点"；具体动作由你按本轮推理判断，可能什么都不需要改。
+1. 上图已注入当前图状态；确认是否有孤立节点、残留 running、悬空 suspended、未落图的结论。
+2. 按评估结果自选动作：收尾用 graph_update（success/fail/partial + title/lines/refs）；新语义单元用 graph_add 连边；细化内容用 graph_update，长输出先 graph_observe 摘要。
+3. 若本轮确无新语义单元，可只更新当前 running 的 lines，或不做结构改动；不要为满足流程而堆砌节点。
+${status$}
+判定是否值得记录：攻击状态（会话/权限/凭据/文件/可达性）是否改变、是否产生新证据/线索、失败是否含可复用信息、是否到达阶段边界或用了其他 agent 的信息。不得记录未发生或未验证的内容；发现问题应据实修复后再继续推理。`;
 }
 
 /**

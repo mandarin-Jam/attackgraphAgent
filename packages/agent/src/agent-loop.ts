@@ -155,6 +155,19 @@ export interface AgentLoopResult extends AgentLoopSnapshot {
 export const DEFAULT_RESUME_PROMPT =
   "继续执行任务。先调用 graph_status 读取当前图上下文，从未完成的节点继续；不要重复已记录的步骤。";
 
+/**
+ * Run-end oracle injected by the runtime. Returns a prompt when the operator
+ * asked something this run did not answer in the chat; the loop then retries
+ * once so a graph-only turn gains a visible reply.
+ */
+export type ReplyGuard = () => Promise<string | undefined>;
+
+/** The run completed but the operator was answered only on the graph. */
+export interface AgentReplyMissing {
+  code: "REPLY_MISSING";
+  message: string;
+}
+
 export interface SingleAgentLoopOptions {
   runner: AgentRunPort;
   /** Initial task prompt for a fresh run. */
@@ -165,6 +178,8 @@ export interface SingleAgentLoopOptions {
   /** Extra model-input filter (composed with the graph context filter). */
   inputFilter?: CallModelInputFilter;
   resumePrompt?: string;
+  /** Retried at most once when it reports a missing operator reply. */
+  replyGuard?: ReplyGuard;
   onSnapshot?: (snapshot: AgentLoopSnapshot) => void;
 }
 
@@ -179,6 +194,7 @@ export class SingleAgentLoop {
   private readonly prompt: string;
   private readonly resumePrompt: string;
   private readonly baseFilter: CallModelInputFilter;
+  private readonly replyGuard: ReplyGuard | undefined;
   private readonly onSnapshot: ((snapshot: AgentLoopSnapshot) => void) | undefined;
 
   private status: LoopStatus = "idle";
@@ -191,6 +207,7 @@ export class SingleAgentLoop {
     this.prompt = options.prompt;
     this.control = options.control ?? new AgentControl();
     this.resumePrompt = options.resumePrompt ?? DEFAULT_RESUME_PROMPT;
+    this.replyGuard = options.replyGuard;
     this.onSnapshot = options.onSnapshot;
 
     const graphFilter =
@@ -266,9 +283,9 @@ export class SingleAgentLoop {
     this.emit();
 
     const inputFilter = createPauseAwareFilter(this.control, this.baseFilter);
-    try {
-      const outcome = await this.runner.run({
-        prompt,
+    const runOnce = (input: string): Promise<AgentRunOutcome> =>
+      this.runner.run({
+        prompt: input,
         serializedState: this.serializedState,
         inputFilter,
         signal: this.control.signal,
@@ -276,11 +293,29 @@ export class SingleAgentLoop {
         control: this.control,
       });
 
+    try {
+      let outcome = await runOnce(prompt);
+      // At most one retry: a graph-only turn is corrected once with a nudge, then
+      // reported rather than looped (the operator already has a fallback reply).
+      if (this.canRetryReply(outcome)) {
+        const nudge = await this.replyGuard?.();
+        if (nudge !== undefined) outcome = await runOnce(nudge);
+      }
+
       if (outcome.serializedState !== undefined) this.serializedState = outcome.serializedState;
       if (outcome.output !== undefined) this.output = outcome.output;
 
+      // A run that performed no model turn (aborted / ignored) never answered.
+      const answered = outcome.output !== undefined && outcome.output.length > 0;
       if (this.control.cancelled) return this.finish("cancelled");
       if (this.control.pauseRequested) return this.finish("paused");
+      if (!answered) return this.finish("completed");
+      if (await this.replyMissing()) {
+        return this.finish("completed", {
+          code: "REPLY_MISSING",
+          message: "本轮只更新了攻击图，未在对话区给出答复",
+        });
+      }
       return this.finish("completed");
     } catch (error) {
       if (this.control.cancelled) return this.finish("cancelled");
@@ -297,6 +332,25 @@ export class SingleAgentLoop {
           // Best effort: focus cleanup must not mask the run outcome.
         }
       }
+    }
+  }
+
+  private canRetryReply(outcome: AgentRunOutcome): boolean {
+    return (
+      this.replyGuard !== undefined &&
+      !this.control.cancelled &&
+      !this.control.pauseRequested &&
+      outcome.output !== undefined
+    );
+  }
+
+  /** Non-throwing guard check; only an explicit "answered only the graph" counts. */
+  private async replyMissing(): Promise<boolean> {
+    if (this.replyGuard === undefined) return false;
+    try {
+      return (await this.replyGuard()) !== undefined;
+    } catch {
+      return false;
     }
   }
 
@@ -369,12 +423,7 @@ export interface RunnerLike {
       signal: AbortSignal;
       callModelInputFilter: CallModelInputFilter;
     },
-  ) => Promise<{
-    finalOutput: unknown;
-    state: {
-      toString: () => string;
-    };
-  }>;
+  ) => Promise<unknown>;
 }
 
 export interface SdkAgentRunnerOptions {
@@ -389,6 +438,8 @@ export interface SdkAgentRunnerOptions {
  */
 export class SdkAgentRunner implements AgentRunPort {
   private readonly runner: RunnerLike;
+  /** Latest raw model turn; used by the reply guard to tell graph-only turns apart. */
+  private lastTurn: string | undefined;
 
   constructor(
     private readonly agent: Agent,
@@ -402,6 +453,11 @@ export class SdkAgentRunner implements AgentRunPort {
       }) as unknown as RunnerLike);
   }
 
+  /** JSON of the newest turn's items, or `undefined` when there is none. */
+  finalTurnText(): string | undefined {
+    return this.lastTurn;
+  }
+
   async run(request: AgentRunRequest): Promise<AgentRunOutcome> {
     let input: string | RunState<unknown, Agent> = request.prompt;
     if (request.serializedState !== undefined) {
@@ -410,15 +466,56 @@ export class SdkAgentRunner implements AgentRunPort {
       input = state as RunState<unknown, Agent>;
     }
 
-    const result = await this.runner.run(this.agent, input, {
+    const result = (await this.runner.run(this.agent, input, {
       maxTurns: request.maxTurns,
       signal: request.signal,
       callModelInputFilter: request.inputFilter,
-    });
+    })) as {
+      finalOutput: unknown;
+      state: { toString: () => string };
+      lastResponseId?: string | null;
+      history?: unknown[];
+      newItems?: unknown[];
+    };
+
+    this.lastTurn = serializeLastTurn(result);
+    // 模型输出不在这里流式外发：整段回复由 `communicate` 落到 mailbox，
+    // 对话区收到完整消息后再在本地做打字机式呈现。
     return {
       output: normalizeOutput(result.finalOutput),
       serializedState: result.state.toString(),
     };
+  }
+}
+
+/**
+ * Items after the last user message of the run; `undefined` when the result
+ * carries no history. The reply guard parses this to see the final answer.
+ */
+function serializeLastTurn(result: {
+  lastResponseId?: string | null;
+  history?: unknown[];
+  newItems?: unknown[];
+}): string | undefined {
+  const items = result.newItems ?? result.history;
+  if (!Array.isArray(items) || items.length === 0) return undefined;
+  let start = 0;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index] as { type?: unknown; role?: unknown } | null;
+    if (
+      item !== null &&
+      typeof item === "object" &&
+      item.type === "message" &&
+      item.role === "user"
+    ) {
+      start = index + 1;
+      break;
+    }
+  }
+  try {
+    return JSON.stringify(items.slice(start));
+  } catch {
+    return undefined;
   }
 }
 
@@ -439,14 +536,16 @@ export interface CreateTaskAgentOptions {
   /** Model name passed to the run port's provider. */
   model: string;
   store: GraphToolStore;
-  /** Parent chain for subagents; adds the mandatory cross-chain receipt rule. */
-  parentChain?: string;
-  /** Root-only skill catalog rendered into the system prompt. */
+  /** Parent chain for taskAgents; distinguishes composer vs task agent prompt. */
+  composerChain?: string;
+  /** Composer-only skill catalog rendered into the system prompt. */
   skillCatalog?: readonly SkillSummary[];
-  /** Subagent skill body injected verbatim into the system prompt. */
+  /** Task agent skill body injected verbatim into the system prompt. */
   skill?: AgentSkill;
   /** When set, the agent can archive, list, and read vulnerability reports. */
   reports?: ReportStore;
+  /** A mailbox is attached (communicate tool present); drives prompt tool list. */
+  mailbox?: boolean;
   language?: string;
   /** Extra action tools (shell) attached by the runtime. */
   extraTools?: readonly FunctionTool[];
@@ -464,7 +563,7 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
     taskName: options.name,
     targets: options.targets,
     chain: options.chain,
-    ...(options.parentChain === undefined ? {} : { parentChain: options.parentChain }),
+    ...(options.composerChain === undefined ? {} : { composerChain: options.composerChain }),
     ...(options.skillCatalog === undefined ? {} : { skillCatalog: options.skillCatalog }),
     ...(options.skill === undefined ? {} : { skill: options.skill }),
     ...(options.language === undefined ? {} : { language: options.language }),
@@ -472,6 +571,7 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
     ...(options.mcpToolCatalog === undefined || options.mcpToolCatalog.length === 0
       ? {}
       : { mcpTools: options.mcpToolCatalog }),
+    mailbox: options.mailbox === true,
   });
   return new Agent({
     name: options.name,
