@@ -23,8 +23,4 @@
 | 文档                                                       | 内容                       |
 | ---------------------------------------------------------- | -------------------------- |
 | [USAGE.md](USAGE.md)                                       | 安装、配置、界面与任务操作 |
-| [BUILD.md](BUILD.md)                                       | 开发环境、构建、打包与测试 |
-| [docs/architecture.md](docs/architecture.md)               | 整体架构与数据流           |
 | [docs/prompt-optimization.md](docs/prompt-optimization.md) | 提示词设计与优化           |
-| [IMPLEMENTATION.md](IMPLEMENTATION.md)                     | 实现细节                   |
-| [DESIGN.md](DESIGN.md)                                     | 设计说明                   |

@@ -23,7 +23,7 @@
 | **R4-a** root 监督强度 | **全权代理**：派发后不监督、不追问、不干预执行路径                   | §5.3 |
 | **R4-b** 通信时机      | **仅两种**：① 任务完成回传结果；② 能力上报（非领域内且他人也不负责） | §5.3 |
 | **R4-c** request 处理  | root 代办 → `reply` 回传 → 子 Agent 继续自主执行                     | §5.3 |
-| **R4-d** 消息类型      | 新增 `result` / `request` / `reply` 三型                             | §5.3 |
+| **R4-d** 消息类型      | `request` / `reply` 成对；`inform` 单独通知                         | §5.3 |
 
 **v1.3 修订摘要**（第三轮评审）：
 
@@ -107,7 +107,7 @@
 | 无资产模型                                                  | **新增 Asset 域**（域名集/API集/技术栈） |
 | 营销风 UI、hash 路由、单窗口多标签                          | **IDE 式工作台**、多窗口、顶部工具栏     |
 | `runs/` 由 cwd 决定                                         | **单工作区**（首次启动选目录，之后固定） |
-| 无文件编辑工具（只有 write_file 全量覆盖）                  | 新增 `edit_file` / `list_files`          |
+| 无独立文件编辑工具（文件读写统一走 `exec_command` shell）        | 不再新增 `edit_file` / `list_files`       |
 | `graph_observe`（`detections` 恒为 `[]`）                   | **删除**（虚假能力）                     |
 
 ---
@@ -132,7 +132,7 @@ AttackGraph-Setup-x64.exe   (或 .dmg / .AppImage)
 <首次启动时选定的目录>/          # 之后固定，存在 workspace.json 即可识别
 ├── .attackgraph/
 │   ├── workspace.json        # 工作区元信息（版本、创建时间、默认模型）
-│   ├── attackgraph.db        # 本工作区唯一的漏洞索引
+│   ├── attackgraph.db        # 全局漏洞库（按任务 ID 绑定，任务删除级联删除）
 │   └── config.yaml           # 模型/沙箱配置
 ├── tasks/
 │   ├── <task-id>/
@@ -268,7 +268,7 @@ graph TD
 | 菜单     | 菜单项                                                                                                    |
 | -------- | --------------------------------------------------------------------------------------------------------- |
 | **文件** | 新建任务… / 导入任务配置… / 打开工作区目录 / 导出任务报告 / 退出                                          |
-| **配置** | 模型配置（提供商 / API Key / base_url）/ 沙箱镜像 / 工具目录同步 / 技能包目录 / 漏洞索引重建 / 工作区设置 |
+| **配置** | 模型配置（提供商 / API Key / base_url）/ 沙箱镜像 / 技能包目录 / 工作区设置 |
 | **视图** | 显示·隐藏侧边栏 / 底部面板 / 对话区 / 全屏 / 重置布局                                                     |
 | **帮助** | 关于 / 快捷键列表 / 打开日志目录                                                                          |
 
@@ -537,7 +537,7 @@ interface NodeReference {
 
 > **决策 R4（全权代理）**：root 派发后**不监督、不追问、不干预**。子 Agent 全权代理任务直至结束。二者通信只有两种时机：① 任务完成后回传结果；② 遇到自身及他人均无法解决的信息获取障碍时上报，root 代办后回传结果。（详见 §5.3）
 
-> **决策 K2**：不提供 `web_search` 工具。Agent 需要外网信息时，在沙箱内用 `run_command` 调 `curl` / `wget` / 已有工具（nmap、nuclei 等）自行完成。理由：与「任务=一个容器」模型一致，所有出网行为都可在沙箱内审计，无需额外的宿主侧 API 链路。
+> **决策 K2**：不提供 `web_search` 工具。Agent 需要外网信息时，在沙箱内用 `exec_command` 调 `curl` / `wget` / 已有工具（nmap、nuclei 等）自行完成。理由：与「任务=一个容器」模型一致，所有出网行为都可在沙箱内审计，无需额外的宿主侧 API 链路。
 
 ### 5.2 System Prompt 五段式（计划书要求）
 
@@ -624,11 +624,11 @@ sequenceDiagram
 1. **避免监督开销**：如果 root 持续监督，每个子 Agent 每步都要向 root 汇报，root 变成瓶颈，也失去「并行独立作战」的意义。
 2. **保持子 Agent 自主性**：全权代理才能让子 Agent 发挥「自己想办法」的能力，符合计划书「taskagent 是实际任务完成者」。
 3. **上报门槛要高**：如果允许随时上报，子 Agent 会把困难都甩给 root；严格限定「非领域内 + 他人也不负责」，才能逼出真正的自主性。
-4. **汇总职责清晰**：反馈图由 root 撰写，它收到 result 才知道子任务的结论，自然会把汇总做在反馈图里。
+4. **汇总职责清晰**：反馈图由 root 撰写，它收到子 agent 的 inform/request 才知道子任务的结论，自然会把汇总做在反馈图里。
 
 #### Mailbox 实现
 
-**现状问题**：`agent-messages.jsonl` 每次模型调用全量重读解析（`communication.ts:118`，$O(n)$），单行损坏会让任务瘫痪（`communication.ts:80-90`）。
+**已实现**：`agent-messages.jsonl` 与 `AgentMessageBus` 已移除；所有 agent 共用 `<task>/messages/mailbox.jsonl`，按 cursor 增量读取，坏行跳过。
 
 **目标设计：**
 
@@ -648,7 +648,7 @@ sequenceDiagram
 | 写入     | 追加 + `fsync`，复用 `event-store.ts` 的原子写模式                |
 | 读取     | **只读游标之后的新行**，$O(新增量)$ 而非 $O(总量)$                |
 | 损坏行   | 跳过 + 记 warning，**不抛错**（当前抛错导致模型调用死循环）       |
-| 消息类型 | `result`（结果反馈）/ `request`（能力上报）/ `reply`（root 回传） |
+| 消息类型 | `request` / `reply` 成对；`inform` 单列通知 |
 | 阻塞语义 | `request` 使子 Agent 挂起等待 `reply`；完成后自动继续             |
 
 #### 消息结构
@@ -659,7 +659,7 @@ interface MailboxMessage {
   seq: number; // 单调递增，cursors 依据
   from: string; // agent id
   to: string;
-  kind: "result" | "request" | "reply";
+  kind: "request" | "reply" | "inform";
   body: string; // 自然语言
   refs?: string[]; // 可选：关联的图节点（"chain/node"）
   createdAt: string;
@@ -675,7 +675,7 @@ interface MailboxMessage {
 | **是否进图** | ✅ 就是图本身                          | ❌ 仅被 agent 转成 `communication` 节点后才进图 |
 | **谁写**     | 图工具                                 | `communication` 工具                            |
 
-> **关键**：消息本身不自动变成图节点。agent 决定「这条信息值不值得画进图」。反馈图里的 `fact` + `communication` 节点就是 root 对 `result` 消息的「提炼」。
+> **关键**：消息本身不自动变成图节点。agent 决定「这条信息值不值得画进图」。反馈图里的 `fact` + `communication` 节点就是 root 对收到消息的「提炼」。
 
 **决策 D1**：不新增 `message.send` 事件类型，消息只是传输层，沿用现有 `communication` 节点表达。
 
@@ -771,7 +771,7 @@ root 在每个任务里维护 **两个独立 chain**：
 派发之后，子 agent 全权代理自己的任务。你不监督、不追问、不干预执行路径。
 
 你只在两种情况下行动：
-- 收到 result：子 agent 完成了任务。记下结论，不需要回复。
+- 收到 inform：子 agent 完成了任务或补充上下文。记下结论，不需要回复。
 - 收到 request：子 agent 遇到超出其职能、且其他子 agent 也不负责的问题。
   你代办它请求的事，用 reply 把结果传回去，让它继续。
 
@@ -800,7 +800,7 @@ root 在每个任务里维护 **两个独立 chain**：
 - 不询问进度、不请求确认、不等待指令。
 - 目标打不开、工具报错、思路不通，都是你自己要解决的。
 - 只在你需要的信息或能力超出职能范围、且其他子 agent 也不负责时，才向 root 发 request。
-- 任务结束后，用 result 把结论发给 root。
+- 任务结束后，用 inform 把结论发给 root。
 ```
 
 > 注意 root 段里**没有**「必须在所有子 agent 结束后才能写反馈图」这类硬规定，
@@ -871,13 +871,8 @@ register_asset({
 | ------------- | --------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------- |
 | **多 Agent**  | `create_agent`                                                  | root 专属                                            | ✅ 保留                                                     |
 |               | `communication`                                                 | 全角色                                               | ⚠️ 改 mailbox 游标                                          |
-| **代码/文件** | `read_file`                                                     | 读工作区                                             | ✅ 保留                                                     |
-|               | `write_file`                                                    | 新建/全量写                                          | ✅ 保留                                                     |
-|               | `edit_file`                                                     | **新增**：基于 old/new 片段替换                      | ❌ 新增                                                     |
-|               | `list_files`                                                    | **新增**：目录树浏览                                 | ❌ 新增                                                     |
-| **沙箱**      | `run_command`                                                   | 一次性命令                                           | ✅ 保留                                                     |
-|               | `exec_command` / `write_stdin` / `read_output` / `stop_process` | 持久 PTY                                             | ✅ 保留                                                     |
-|               | `run_python`                                                    | **新增**：写脚本→执行→回读输出（封装 `run_command`） | ❌ 新增                                                     |
+| **代码/文件** | —                                                               | 文件读写统一走 `exec_command` 的 shell（cat/tee/base64） | ✅ 已统一                                                   |
+| **沙箱**      | `exec_command` / `write_stdin` / `read_output` / `stop_process` | 持久 exec 会话（唯一 shell 入口）                    | ✅ 保留                                                     |
 | **绘图**      | `graph_add` / `graph_update` / `graph_summary` / `graph_status` | ✅ 保留                                              | `graph_observe` **删除**（`detections` 恒为空，属虚假能力） |
 |               | `graph_link`                                                    | 跨链引用                                             | ✅ 保留                                                     |
 | **资产**      | `register_asset`                                                | **新增**                                             | ❌ 新增                                                     |
@@ -896,7 +891,7 @@ register_asset({
 | `graph_observe` 工具                      | `agent/src/graph-tools.ts`            | `detections` 恒为 `[]`，虚假能力 |
 | `POST /api/tasks/:id/chains/:chain/nodes` | `http.ts`                             | 建 note 用的                     |
 | `PUT .../nodes/:id/position` 的 note 限制 | `http.ts`                             | note 删除后简化                  |
-| `usage.pricingForModel`                   | `agent/src/usage.ts`                  | 死代码，且 `usd` 恒为 0          |
+| `usage` 用量统计（整文件）                | `agent/src/usage.ts`                  | 已移除 token/轮次/定价统计       |
 
 ---
 
@@ -1004,8 +999,8 @@ desktop 依赖 server / agent 的启动接口，不直接 import 内部实现
 | `attackgraph`（启动服务）                                 | desktop 主进程自动拉起                     |
 | `attackgraph --port` / `--runs-dir` / `--db` / `--ui-dir` | 改为 `workspace.json` 配置项 + 设置页面    |
 | `attackgraph task create --config`                        | 主窗口新建任务对话框（亦可从文件导入）     |
-| `attackgraph index scan`                                  | 服务启动时自动扫描；设置页提供手动重建按钮 |
-| `attackgraph tools sync`                                  | 设置页「同步工具目录」按钮                 |
+| `attackgraph index scan`                                  | 取消目录扫描：任务创建与 AI 产出漏洞时直接入库 |
+| `attackgraph tools sync`                                  | 取消同步：工具目录由沙箱镜像 `/opt/attackgraph/tools.json` 提供 |
 | `attackgraph config reset-api-key`                        | 设置页模型配置                             |
 | `attackgraph test`（内置靶场）                            | 开发构建保留为隐藏调试菜单，正式包不暴露   |
 | `attackgraph uninstall`                                   | 由安装器卸载程序接管                       |
@@ -1024,7 +1019,7 @@ desktop 依赖 server / agent 的启动接口，不直接 import 内部实现
 | ------------------------------------------------------------- | ------------------- |
 | 修复审计 P0 四项（CSRF、沙箱限额、run.json 容错、通信脏数据） | 安全基线达标        |
 | `pnpm lint:fix` 清理 248 处格式化                             | CI 绿灯             |
-| 删除 `graph_observe`、`usage.pricingForModel` 死代码          | 减少虚假能力        |
+| 删除 `graph_observe`、`usage` 用量统计死代码                  | 减少虚假能力        |
 | **新建 `packages/desktop` 骨架**（Electron 主进程 + 空窗口）  | 可启动的空壳        |
 | **新建 `packages/ui-next`**（IDE 布局骨架 + 主题 token）      | 可见 VS Code 式空壳 |
 
