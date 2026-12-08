@@ -35,12 +35,14 @@ export const MailboxMessageSchema = z.strictObject({
   to: z.string().min(1).max(128),
   kind: MessageKindSchema,
   body: z.string().min(1).max(MAX_MESSAGE_BODY),
-  /** Graph nodes backing this message, so root can cite them in the feedback canvas. */
+  /** Graph nodes backing this message, so composer can cite them in the feedback canvas. */
   refs: z.array(RefSchema).max(16).default([]),
   /** Set on `reply` to point at the `request` it answers. */
   replyTo: z.string().min(1).max(128).optional(),
   /** Fan-out group: one operator message delivered to several chains. */
   groupId: z.string().min(1).max(128).optional(),
+  /** Operator announcement (no `@agent`): delivered to every active agent. */
+  broadcast: z.boolean().optional(),
   /** Display/routing metadata for participants that are not live agents. */
   fromName: z.string().min(1).max(128).optional(),
   fromChain: z.string().max(256).optional(),
