@@ -15,15 +15,22 @@ describe("menuItemsFor", () => {
     expect(items.find((item) => item.action === "cancel")?.disabled).toBe(false);
   });
 
-  it("allows resume when pending or paused", () => {
-    for (const status of ["pending", "paused"]) {
+  it("allows resume when pending, paused, or completed", () => {
+    for (const status of ["pending", "paused", "completed"]) {
       expect(menuItemsFor(status).find((item) => item.action === "resume")?.disabled).toBe(false);
     }
   });
 
-  it("disables everything once the task is finished", () => {
-    for (const status of ["completed", "cancelled"]) {
-      expect(menuItemsFor(status).every((item) => item.disabled)).toBe(true);
+  it("keeps the cancel label", () => {
+    expect(menuItemsFor("running").find((item) => item.action === "cancel")?.label).toBe("取消");
+  });
+
+  it("keeps only delete enabled for terminal states", () => {
+    for (const status of ["cancelled", "archived"]) {
+      const enabled = menuItemsFor(status)
+        .filter((item) => !item.disabled)
+        .map((item) => item.action);
+      expect(enabled).toEqual(["delete"]);
     }
   });
 });
@@ -48,7 +55,7 @@ describe("TaskContextMenu", () => {
 
   it("renders one menuitem per action", () => {
     renderMenu();
-    expect(screen.getAllByRole("menuitem")).toHaveLength(3);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(5);
   });
 
   it("reports the chosen action and then closes", () => {
@@ -56,6 +63,12 @@ describe("TaskContextMenu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "暂停" }));
     expect(onSelect).toHaveBeenCalledWith("pause");
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("exposes deletion for any task", () => {
+    const { onSelect } = renderMenu({ status: "completed", items: menuItemsFor("completed") });
+    fireEvent.click(screen.getByRole("menuitem", { name: "删除" }));
+    expect(onSelect).toHaveBeenCalledWith("delete");
   });
 
   it("does not fire a disabled action", () => {

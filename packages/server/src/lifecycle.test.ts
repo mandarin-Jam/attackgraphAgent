@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TaskConfigFile } from "@attackgraph/shared";
+import type { TaskSpec } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EventSink } from "./event-hub.js";
 import type { TaskEvent } from "./task-service.js";
@@ -10,14 +10,11 @@ import { TaskService } from "./task-service.js";
 let root: string;
 let id: number;
 
-function config(): TaskConfigFile {
+function config(): TaskSpec {
   return {
-    version: 1,
-    task: {
-      name: "example.com",
-      targets: ["https://example.com"],
-      model: "provider/model",
-    },
+    name: "example.com",
+    targets: ["https://example.com"],
+    model: "provider/model",
   };
 }
 
@@ -55,7 +52,8 @@ describe("service startup recovery", () => {
       status: "paused",
       pauseReason: "restart",
     });
-    expect(records.find((record) => record.id === "task-2")?.status).toBe("cancelled");
+    // Cancel deletes the task; it must not reappear after a restart scan.
+    expect(records.find((record) => record.id === "task-2")).toBeUndefined();
     expect(records.find((record) => record.id === "task-3")?.status).toBe("pending");
   });
 
@@ -125,7 +123,7 @@ describe("service stop", () => {
       status: "paused",
       pauseReason: "restart",
     });
-    expect(tasks.getTask("task-2").status).toBe("cancelled");
+    expect(() => tasks.getTask("task-2")).toThrow(/task not found/);
     expect(closed).toBe(true);
     expect(tasks.hub.subscriberCount()).toBe(0);
   });

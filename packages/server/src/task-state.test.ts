@@ -73,19 +73,47 @@ describe("transitionTask", () => {
     expect(next).toMatchObject({ status: "cancelled", endedAt: NOW });
   });
 
-  it("rejects transitions outside the frozen state machine", () => {
-    expect(() => transitionTask(task(), "completed", { now: NOW })).toThrow(AttackgraphError);
-    expect(() => transitionTask(task({ status: "completed" }), "running", { now: NOW })).toThrow(
+  it("archives from any live state and records the end time", () => {
+    // cancelled is already terminal (the task is discarded), so it cannot archive.
+    for (const status of ["pending", "running", "paused", "completed"] as const) {
+      const next = transitionTask(task({ status }), "archived", { now: NOW });
+      expect(next).toMatchObject({ status: "archived", endedAt: NOW });
+    }
+  });
+
+  it("allows resuming a completed task but not an archived one", () => {
+    expect(transitionTask(task({ status: "completed" }), "running", { now: NOW }).status).toBe(
+      "running",
+    );
+    expect(() => transitionTask(task({ status: "archived" }), "running", { now: NOW })).toThrow(
       /cannot transition/,
     );
+  });
+
+  it("treats cancelled and archived as terminal", () => {
+    for (const terminal of ["cancelled", "archived"] as const) {
+      for (const to of ["running", "paused", "completed", "archived"] as const) {
+        if (terminal === to) continue;
+        expect(() => transitionTask(task({ status: terminal }), to, { now: NOW })).toThrow(
+          AttackgraphError,
+        );
+      }
+    }
+  });
+
+  it("rejects transitions outside the frozen state machine", () => {
+    expect(() => transitionTask(task(), "completed", { now: NOW })).toThrow(AttackgraphError);
     expect(() => transitionTask(task({ status: "cancelled" }), "running", { now: NOW })).toThrow(
+      AttackgraphError,
+    );
+    expect(() => transitionTask(task({ status: "archived" }), "archived", { now: NOW })).toThrow(
       AttackgraphError,
     );
   });
 
   it("exposes INVALID_STATE on rejected transitions", () => {
     try {
-      transitionTask(task({ status: "completed" }), "running", { now: NOW });
+      transitionTask(task({ status: "archived" }), "running", { now: NOW });
       throw new Error("expected transition to fail");
     } catch (error) {
       expect(error).toBeInstanceOf(AttackgraphError);
@@ -101,7 +129,7 @@ describe("recoverTaskAfterRestart", () => {
   });
 
   it("leaves non-running tasks untouched", () => {
-    for (const status of ["pending", "paused", "completed", "cancelled"] as const) {
+    for (const status of ["pending", "paused", "completed", "cancelled", "archived"] as const) {
       const record = task({ status });
       expect(recoverTaskAfterRestart(record, { now: NOW })).toBe(record);
     }

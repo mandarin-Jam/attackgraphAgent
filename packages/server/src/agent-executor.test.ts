@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -9,11 +9,12 @@ import type {
   SandboxExec,
   SandboxInspect,
 } from "@attackgraph/sandbox";
-import type { TaskConfigFile } from "@attackgraph/shared";
+import type { TaskSpec } from "@attackgraph/shared";
 import { RunContext } from "@openai/agents";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentTaskExecutor } from "./agent-executor.js";
 import { TaskService } from "./task-service.js";
+import { VulnIndex } from "./vuln-index.js";
 
 /**
  * SVC-3 runtime wiring: TaskService drives the Agent loop through the
@@ -24,13 +25,10 @@ import { TaskService } from "./task-service.js";
 let root: string;
 let service: TaskService | undefined;
 
-const baseConfig: TaskConfigFile = {
-  version: 1,
-  task: {
-    name: "runtime.example",
-    targets: ["https://example.com"],
-    model: "fake/model",
-  },
+const baseConfig: TaskSpec = {
+  name: "runtime.example",
+  targets: ["https://example.com"],
+  model: "fake/model",
 };
 
 async function waitFor(check: () => boolean, timeoutMs = 3000): Promise<void> {
@@ -74,16 +72,21 @@ class FakeExec implements SandboxExec {
 class FakeWorkspaceContainer implements SandboxContainer {
   readonly id = "container-workspace";
   readonly execCalls: Array<{ WorkingDir?: string }> = [];
+  stopCalls = 0;
+  removeCalls = 0;
+  catalogJson = JSON.stringify({ version: 1, tools: [] });
 
   async start(): Promise<unknown> {
     return undefined;
   }
 
   async stop(): Promise<unknown> {
+    this.stopCalls += 1;
     return undefined;
   }
 
   async remove(): Promise<unknown> {
+    this.removeCalls += 1;
     return undefined;
   }
 
@@ -99,6 +102,9 @@ class FakeWorkspaceContainer implements SandboxContainer {
     this.execCalls.push({
       ...(options.WorkingDir === undefined ? {} : { WorkingDir: options.WorkingDir }),
     });
+    if (options.Cmd?.some((arg) => arg.includes("/opt/attackgraph/tools.json"))) {
+      return new FakeExec(this.catalogJson);
+    }
     return new FakeExec("ok\n");
   }
 
@@ -219,8 +225,6 @@ describe("SVC-3 Agent runtime wiring", () => {
           ]);
           return {
             output: "assessment complete",
-            turns: 1,
-            usage: { inputTokens: 10, outputTokens: 5 },
           };
         },
       }),
@@ -255,8 +259,6 @@ describe("SVC-3 Agent runtime wiring", () => {
       runnerFactory: () => ({
         run: async () => ({
           output: "ok",
-          turns: 1,
-          usage: { inputTokens: 1, outputTokens: 1 },
         }),
       }),
     });
@@ -300,12 +302,12 @@ describe("SVC-3 Agent runtime wiring", () => {
         run: async (request) => {
           runs += 1;
           if (runs > 1) {
-            return { output: "resumed", turns: 1, usage: { inputTokens: 1, outputTokens: 1 } };
+            return { output: "resumed" };
           }
           while (!request.control.pauseRequested && !request.control.cancelled) {
             await new Promise((resolve) => setTimeout(resolve, 5));
           }
-          return { turns: 1, usage: { inputTokens: 1, outputTokens: 1 } };
+          return {};
         },
       }),
     });
@@ -324,6 +326,102 @@ describe("SVC-3 Agent runtime wiring", () => {
     await waitFor(() => service?.getTask(task.id).status === "completed");
   });
 
+  it("keeps the sandbox across pause and reuses it on resume", async () => {
+    const docker = new FakeWorkspaceDocker();
+    let runs = 0;
+    const executor = new AgentTaskExecutor({
+      docker,
+      runnerFactory: () => ({
+        run: async (request) => {
+          runs += 1;
+          while (runs === 1 && !request.control.pauseRequested && !request.control.cancelled) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+          return { output: "done" };
+        },
+      }),
+    });
+    service = new TaskService({ runsRoot: root, executor });
+    await service.init();
+    const task = await service.createTask({
+      name: "runtime.pause-keeps-sandbox",
+      targets: ["https://example.com"],
+      model: "fake/model",
+      sandbox: { image: "fake-sandbox:latest" },
+    });
+
+    await service.resumeTask(task.id);
+    await waitFor(() => service?.isExecuting(task.id) === true);
+    // Eager creation: the container exists before any tool call.
+    expect(docker.createCalls).toHaveLength(1);
+
+    await service.pauseTask(task.id);
+    await waitFor(() => service?.isExecuting(task.id) === false);
+    expect(service.getTask(task.id).status).toBe("paused");
+    expect(docker.container.removeCalls).toBe(0);
+
+    await service.resumeTask(task.id);
+    await waitFor(() => service?.getTask(task.id).status === "completed");
+    // `completed` summarizes and waits for instructions, so the container stays.
+    expect(docker.createCalls).toHaveLength(1);
+    expect(docker.container.removeCalls).toBe(0);
+
+    // Archive is the true end: it stops the session and releases the sandbox.
+    await service.archiveTask(task.id);
+    expect(service.getTask(task.id).status).toBe("archived");
+    expect(docker.container.removeCalls).toBe(1);
+  });
+
+  it("releases paused sandboxes on shutdown and rebuilds them on resume", async () => {
+    const docker = new FakeWorkspaceDocker();
+    let runs = 0;
+    const executor = new AgentTaskExecutor({
+      docker,
+      runnerFactory: () => ({
+        run: async (request) => {
+          runs += 1;
+          while (runs === 1 && !request.control.pauseRequested && !request.control.cancelled) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+          return { output: "done" };
+        },
+      }),
+    });
+    service = new TaskService({ runsRoot: root, executor });
+    await service.init();
+    const task = await service.createTask({
+      name: "runtime.shutdown",
+      targets: ["https://example.com"],
+      model: "fake/model",
+      sandbox: { image: "fake-sandbox:latest" },
+    });
+
+    await service.resumeTask(task.id);
+    await waitFor(() => service?.isExecuting(task.id) === true);
+    await service.pauseTask(task.id);
+    await waitFor(() => service?.isExecuting(task.id) === false);
+    expect(docker.createCalls).toHaveLength(1);
+    expect(docker.container.removeCalls).toBe(0);
+
+    // App exit: paused sandbox must be released, not leaked.
+    await service.stop();
+    service = undefined;
+    expect(docker.container.removeCalls).toBe(1);
+
+    // Next launch resume rebuilds container resources from scratch.
+    const restarted = new TaskService({ runsRoot: root, executor });
+    service = restarted;
+    await restarted.init();
+    await restarted.resumeTask(task.id);
+    await waitFor(() => restarted.getTask(task.id).status === "completed");
+    expect(docker.createCalls).toHaveLength(2);
+    // A completed run keeps its rebuilt container until the task is archived.
+    expect(docker.container.removeCalls).toBe(1);
+
+    await restarted.stop();
+    service = undefined;
+  });
+
   it("aborts a run that never reaches a checkpoint so pause settles", async () => {
     const executor = new AgentTaskExecutor({
       runnerFactory: () => ({
@@ -332,7 +430,7 @@ describe("SVC-3 Agent runtime wiring", () => {
             request.signal.addEventListener("abort", () => resolve(), { once: true });
           });
           request.signal.throwIfAborted();
-          return { turns: 1, usage: { inputTokens: 1, outputTokens: 1 } };
+          return {};
         },
       }),
     });
@@ -347,7 +445,7 @@ describe("SVC-3 Agent runtime wiring", () => {
     expect(service.getTask(task.id).status).toBe("paused");
   });
 
-  it("cancels the loop when the task is cancelled", async () => {
+  it("cancels the loop and discards the task", async () => {
     const executor = new AgentTaskExecutor({
       runnerFactory: () => ({
         run: async (request) => {
@@ -355,7 +453,7 @@ describe("SVC-3 Agent runtime wiring", () => {
             request.signal.addEventListener("abort", () => resolve(), { once: true });
           });
           request.signal.throwIfAborted();
-          return { turns: 1 };
+          return {};
         },
       }),
     });
@@ -365,35 +463,28 @@ describe("SVC-3 Agent runtime wiring", () => {
 
     await service.resumeTask(task.id);
     await waitFor(() => service?.isExecuting(task.id) === true);
-    const cancelled = await service.cancelTask(task.id);
-    expect(cancelled.status).toBe("cancelled");
+    await service.cancelTask(task.id);
+    // Cancel is terminal and discards the task: the loop stops and it is gone.
     await waitFor(() => service?.isExecuting(task.id) === false);
-    expect(service.getTask(task.id).status).toBe("cancelled");
+    expect(() => service?.getTask(task.id)).toThrow(/task not found/);
   });
 
   it("attaches multi-agent and sandbox tools to the runtime agent", async () => {
     let toolNames: string[] = [];
     let instructions = "";
     const docker = new FakeWorkspaceDocker();
-    const toolsFile = join(root, "tools.json");
-    await writeFile(
-      toolsFile,
-      JSON.stringify({
-        version: 1,
-        tools: [{ name: "image_echo", description: "Echo input from the image-declared toolset." }],
-      }),
-    );
+    docker.container.catalogJson = JSON.stringify({
+      version: 1,
+      tools: [{ name: "image_echo", description: "Echo input from the image-declared toolset." }],
+    });
     const executor = new AgentTaskExecutor({
       docker,
-      toolsFile,
       runnerFactory: (agent) => {
         toolNames = agent.tools.map((entry) => entry.name);
         instructions = typeof agent.instructions === "string" ? agent.instructions : "";
         return {
           run: async () => ({
             output: "done",
-            turns: 1,
-            usage: { inputTokens: 1, outputTokens: 1 },
           }),
         };
       },
@@ -401,13 +492,10 @@ describe("SVC-3 Agent runtime wiring", () => {
     service = new TaskService({ runsRoot: root, executor });
     await service.init();
     const task = await service.createTask({
-      version: 1,
-      task: {
-        name: "runtime.tools",
-        targets: ["https://example.com"],
-        model: "fake/model",
-        sandbox: { image: "fake-sandbox:latest" },
-      },
+      name: "runtime.tools",
+      targets: ["https://example.com"],
+      model: "fake/model",
+      sandbox: { image: "fake-sandbox:latest" },
     });
 
     await service.resumeTask(task.id);
@@ -416,9 +504,6 @@ describe("SVC-3 Agent runtime wiring", () => {
       expect.arrayContaining([
         "create_agent",
         "communicate",
-        "run_command",
-        "read_file",
-        "write_file",
         "exec_command",
         "write_stdin",
         "read_output",
@@ -428,7 +513,7 @@ describe("SVC-3 Agent runtime wiring", () => {
         "create_vulnerability_report",
       ]),
     );
-    // The host catalog is display only: it guides `run_command`, it does not
+    // The host catalog is display only: it guides `exec_command`, it does not
     // add a host-invokable typed tool.
     expect(toolNames).not.toContain("image_echo");
     expect(instructions).toContain("image_echo");
@@ -442,25 +527,22 @@ describe("SVC-3 Agent runtime wiring", () => {
       docker,
       runnerFactory: (agent) => ({
         run: async () => {
-          const tool = agent.tools.find((entry) => entry.name === "run_command") as
+          const tool = agent.tools.find((entry) => entry.name === "exec_command") as
             | InvokableTool
             | undefined;
-          if (tool === undefined) throw new Error("missing run_command");
+          if (tool === undefined) throw new Error("missing exec_command");
           await tool.invoke(new RunContext(), JSON.stringify({ command: "pwd" }));
-          return { output: "done", turns: 1, usage: { inputTokens: 1, outputTokens: 1 } };
+          return { output: "done" };
         },
       }),
     });
     service = new TaskService({ runsRoot: root, executor });
     await service.init();
     const task = await service.createTask({
-      version: 1,
-      task: {
-        name: "runtime.workspace",
-        targets: ["https://example.com"],
-        model: "fake/model",
-        sandbox: { image: "fake-sandbox:latest" },
-      },
+      name: "runtime.workspace",
+      targets: ["https://example.com"],
+      model: "fake/model",
+      sandbox: { image: "fake-sandbox:latest" },
     });
     taskId = task.id;
 
@@ -483,24 +565,82 @@ describe("SVC-3 Agent runtime wiring", () => {
     expect(docker.container.execCalls[0]?.WorkingDir).toBe("/workspace");
   });
 
-  it("reads the host tool catalog without mounting it into the container", async () => {
+  it("persists agent-created vulnerabilities into the database", async () => {
+    const index = new VulnIndex({ dbPath: join(root, "index.db") });
+    const executor = new AgentTaskExecutor({
+      runnerFactory: (agent) => ({
+        run: async () => {
+          const tool = agent.tools.find((entry) => entry.name === "create_vulnerability_report") as
+            | InvokableTool
+            | undefined;
+          if (tool === undefined) throw new Error("missing create_vulnerability_report");
+          await tool.invoke(
+            new RunContext(),
+            JSON.stringify({
+              title: "登录接口 SQL 注入",
+              description: "描述",
+              impact: "攻击者可读取任意数据。",
+              target: "https://example.com",
+              technical_analysis: "分析",
+              poc_description: "PoC",
+              poc_script_code: "curl",
+              remediation_steps: "参数化查询",
+              evidence: "证据",
+              assumptions: "",
+              counterevidence: "",
+              confidence: 0.9,
+              severity_change_conditions: "",
+              fix_effort: "low",
+              cvss_breakdown: {
+                attack_vector: "N",
+                attack_complexity: "L",
+                privileges_required: "N",
+                user_interaction: "N",
+                scope: "U",
+                confidentiality: "H",
+                integrity: "H",
+                availability: "N",
+              },
+              endpoint: "/login",
+              method: "POST",
+              cwe: "CWE-89",
+            }),
+          );
+          return { output: "done" };
+        },
+      }),
+    });
+    service = new TaskService({ runsRoot: root, executor, vulnIndex: index });
+    try {
+      await service.init();
+      const task = await service.createTask(baseConfig);
+      await service.resumeTask(task.id);
+      await waitFor(() => service?.getTask(task.id).status === "completed");
+
+      const listed = service.listVulnerabilities({ taskId: task.id });
+      expect(listed.total).toBe(1);
+      const detail = service.getVulnerability(listed.items[0]?.uid as string);
+      expect(detail.taskId).toBe(task.id);
+      expect(detail.vulnerability.title).toBe("登录接口 SQL 注入");
+    } finally {
+      index.close();
+    }
+  });
+
+  it("reads the tool catalog from the sandbox image", async () => {
     const docker = new FakeWorkspaceDocker();
-    const toolsFile = join(root, "tools.json");
+    docker.container.catalogJson = JSON.stringify({
+      version: 1,
+      tools: [{ name: "nmap", description: "端口扫描" }],
+    });
     let instructions = "";
-    await writeFile(
-      toolsFile,
-      JSON.stringify({ version: 1, tools: [{ name: "nmap", description: "端口扫描" }] }),
-    );
     const executor = new AgentTaskExecutor({
       docker,
-      toolsFile,
       runnerFactory: (agent) => {
         instructions = typeof agent.instructions === "string" ? agent.instructions : "";
         return {
           run: async () => ({
             output: "done",
-            turns: 1,
-            usage: { inputTokens: 1, outputTokens: 1 },
           }),
         };
       },
@@ -508,37 +648,51 @@ describe("SVC-3 Agent runtime wiring", () => {
     service = new TaskService({ runsRoot: root, executor });
     await service.init();
     const task = await service.createTask({
-      version: 1,
-      task: {
-        name: "runtime.catalog",
-        targets: ["https://example.com"],
-        model: "fake/model",
-        sandbox: { image: "fake-sandbox:latest" },
-      },
+      name: "runtime.catalog",
+      targets: ["https://example.com"],
+      model: "fake/model",
+      sandbox: { image: "fake-sandbox:latest" },
     });
 
     await service.resumeTask(task.id);
     await waitFor(() => service?.getTask(task.id).status === "completed");
 
-    // Reading the catalog must not require starting the sandbox or adding a bind.
-    expect(docker.createCalls).toHaveLength(0);
+    // The sandbox container is created eagerly at task start; the catalog is
+    // read from the image at /opt/attackgraph/tools.json.
+    expect(docker.createCalls).toHaveLength(1);
     expect(instructions).toContain("`nmap`：端口扫描");
   });
 
-  it("completes runs with many turns", async () => {
+  it("lists staged attachments in the agent prompt", async () => {
+    const docker = new FakeWorkspaceDocker();
+    let prompt = "";
     const executor = new AgentTaskExecutor({
+      docker,
       runnerFactory: () => ({
-        run: async () => ({ turns: 9_999, usage: { inputTokens: 1, outputTokens: 1 } }),
+        run: async (request) => {
+          prompt = request.prompt;
+          return { output: "done" };
+        },
       }),
     });
     service = new TaskService({ runsRoot: root, executor });
     await service.init();
-    const task = await service.createTask(baseConfig);
+    const task = await service.createTask({
+      name: "runtime.attachments",
+      targets: ["https://example.com"],
+      model: "fake/model",
+      sandbox: { image: "fake-sandbox:latest" },
+    });
+    await service.attachFiles({
+      taskId: task.id,
+      files: [{ name: "creds.txt", content: "user:admin", encoding: "utf8" }],
+    });
 
-    await service.resumeTask(task.id);
+    // createTask only registers the record; attach first, then start the loop.
+    await service.startTask(task.id);
     await waitFor(() => service?.getTask(task.id).status === "completed");
-    const record = service.getTask(task.id);
-    expect(record.outcome).toBe("success");
-    await waitFor(() => service?.isExecuting(task.id) === false);
+
+    expect(prompt).toContain("## 附件");
+    expect(prompt).toContain("/workspace/attachments/creds.txt");
   });
 });

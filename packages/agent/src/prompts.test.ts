@@ -36,6 +36,17 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("不虚构");
   });
 
+  it("lists MCP tools when provided", () => {
+    const withMcp = {
+      ...base,
+      mcpTools: [{ name: "files_read_file", description: "[files] Read a file" }],
+    };
+    const prompt = buildSystemPrompt(withMcp);
+    expect(prompt).toContain("## MCP 工具");
+    expect(prompt).toContain("`files_read_file`");
+    expect(buildSystemPrompt(base)).not.toContain("## MCP 工具");
+  });
+
   it("lets the root choose orchestration by task nature and user instruction", () => {
     const prompt = buildSystemPrompt(base);
     expect(prompt).toContain("多 Agent 编排（按任务性质决定）");
@@ -53,7 +64,7 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("不要预判结果");
   });
 
-  it("lists the concrete node types and makes user-proxy instructions top priority", () => {
+  it("lists the concrete node types and makes operator instructions top priority", () => {
     const prompt = buildSystemPrompt(base);
     for (const type of [
       "intent",
@@ -67,8 +78,8 @@ describe("buildSystemPrompt", () => {
       expect(prompt).toContain(`\`${type}\``);
     }
     expect(prompt).not.toContain("`note`（");
-    expect(prompt).toContain("用户代理转交的通信是最高优先级指令");
-    expect(prompt).toContain("回复 user-proxy");
+    expect(prompt).toContain("操作者转交的通信是最高优先级指令");
+    expect(prompt).toContain("回复 user");
   });
 
   it("requires a parent-chain receipt from subagents", () => {
@@ -108,7 +119,7 @@ describe("buildSystemPrompt", () => {
       name: "web-recon",
       description: "侦察",
       body: "先读取首页。",
-      tools: ["run_command"],
+      tools: ["exec_command"],
     };
     const root = buildSystemPrompt({ ...base, skillCatalog: [skill] });
     expect(root).not.toContain("先读取首页。");
@@ -121,13 +132,13 @@ describe("buildSystemPrompt", () => {
     });
     expect(subagent).toContain("## 技能：web-recon");
     expect(subagent).toContain("先读取首页。");
-    expect(subagent).toContain("推荐工具（语义建议，不限制其他可用工具）：run_command");
+    expect(subagent).toContain("推荐工具（语义建议，不限制其他可用工具）：exec_command");
     expect(subagent).toContain("没有 create_agent");
     expect(subagent).not.toContain("create_agent：派生");
     expect(subagent).not.toContain("可用技能（create_agent 可选装配）");
   });
 
-  it("renders the image tool catalog as run_command guidance", () => {
+  it("renders the image tool catalog as exec_command guidance", () => {
     const prompt = buildSystemPrompt({
       ...base,
       toolCatalog: [
@@ -135,7 +146,7 @@ describe("buildSystemPrompt", () => {
         { name: "jq", description: "JSON 过滤" },
       ],
     });
-    expect(prompt).toContain("## 镜像工具（通过 run_command 调用）");
+    expect(prompt).toContain("## 镜像工具（通过 exec_command 调用）");
     expect(prompt).toContain("`nmap`：端口与服务扫描");
     expect(prompt).toContain("`jq`：JSON 过滤");
     expect(buildSystemPrompt(base)).not.toContain("## 镜像工具");
@@ -166,7 +177,6 @@ const taskPrompt = {
 describe("buildTaskStartPrompt", () => {
   it("lists only the enabled capabilities", () => {
     const prompt = buildTaskStartPrompt(taskPrompt);
-    expect(prompt).toContain("run_command");
     expect(prompt).toContain("exec_command");
     expect(prompt).toContain("nmap、ffuf、nuclei");
 
@@ -174,8 +184,8 @@ describe("buildTaskStartPrompt", () => {
       ...taskPrompt,
       capabilities: { shell: true },
     });
-    expect(shellOnly).toContain("run_command");
-    expect(shellOnly).not.toContain("exec_command");
+    expect(shellOnly).toContain("exec_command");
+    expect(shellOnly).not.toContain("长任务与交互式工具");
     expect(prompt).toContain("/workspace");
   });
 
@@ -198,6 +208,22 @@ describe("buildTaskStartPrompt", () => {
     expect(buildTaskStartPrompt(withDescription)).toContain("LEVIT2.example");
     expect(buildTaskResumePrompt(withDescription)).toContain("LEVIT2.example");
     expect(buildTaskStartPrompt(taskPrompt)).not.toContain("## 任务说明");
+  });
+
+  it("lists staged attachments with their container paths", () => {
+    const withFiles = {
+      ...taskPrompt,
+      attachments: [
+        { name: "payload.txt", containerPath: "/workspace/attachments/payload.txt", bytes: 2048 },
+        { name: "dump.bin", containerPath: "/workspace/attachments/dump.bin" },
+      ],
+    };
+    const prompt = buildTaskStartPrompt(withFiles);
+    expect(prompt).toContain("## 附件");
+    expect(prompt).toContain("`/workspace/attachments/payload.txt`（2.0 KB）");
+    expect(prompt).toContain("`/workspace/attachments/dump.bin`");
+    expect(buildTaskResumePrompt(withFiles)).toContain("/workspace/attachments/payload.txt");
+    expect(buildTaskStartPrompt(taskPrompt)).not.toContain("## 附件");
   });
 
   it("resume prompt warns that containers and processes are recreated", () => {

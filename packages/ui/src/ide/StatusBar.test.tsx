@@ -18,8 +18,9 @@ describe("StatusBar", () => {
       ["pending", "待开始"],
       ["running", "运行中"],
       ["paused", "已暂停"],
-      ["completed", "已完成"],
+      ["completed", "已总结"],
       ["cancelled", "已取消"],
+      ["archived", "已归档"],
     ];
     for (const [raw, label] of cases) {
       const { unmount } = render(

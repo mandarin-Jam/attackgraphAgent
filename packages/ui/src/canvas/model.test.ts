@@ -109,7 +109,7 @@ describe("buildFlowGraph", () => {
     });
     expect(flow.nodes.every((item) => item.data.dimmed === false)).toBe(true);
     expect(flow.totalEdges).toBe(2);
-    expect(flow.edges.map((edge) => edge.id)).toEqual(["N1->N2", "N2->N3"]);
+    expect(flow.edges.map((edge) => edge.id)).toEqual(["N1->N2#0", "N2->N3#1"]);
     const first = flow.edges[0];
     const second = flow.edges[1];
     expect(first?.type).toBe("routedEdge");

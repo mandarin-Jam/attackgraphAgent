@@ -50,6 +50,85 @@ describe("createIpcBridge", () => {
     ]);
   });
 
+  it("forwards attachment uploads to the service", async () => {
+    const attachFiles = vi.fn(async () => [
+      { name: "a.txt", bytes: 1, containerPath: "/workspace/attachments/a.txt" },
+    ]);
+    const { createIpcBridge } = await import("./ipc.js");
+    const bridge = createIpcBridge({ service: { ...(service() as object), attachFiles } as never });
+
+    const files = [{ name: "a.txt", content: "x", encoding: "utf8" as const }];
+    await expect(
+      bridge.invoke("attackgraph:tasks:attach", { taskId: "t-1", files }),
+    ).resolves.toEqual({
+      taskId: "t-1",
+      attachments: [{ name: "a.txt", bytes: 1, containerPath: "/workspace/attachments/a.txt" }],
+    });
+    expect(attachFiles).toHaveBeenCalledWith({ taskId: "t-1", files });
+  });
+
+  it("routes the archive channel to the service", async () => {
+    const archiveTask = vi.fn(async (id: string) => ({ id, status: "archived" }));
+    const { createIpcBridge } = await import("./ipc.js");
+    const bridge = createIpcBridge({
+      service: { ...(service() as object), archiveTask } as never,
+    });
+    await expect(bridge.invoke("attackgraph:tasks:archive", { taskId: "t-1" })).resolves.toEqual({
+      id: "t-1",
+      status: "archived",
+    });
+    expect(archiveTask).toHaveBeenCalledWith("t-1");
+  });
+
+  it("creates without starting when start:false, then starts on request", async () => {
+    const created = { id: "t-9", status: "pending" };
+    const startTask = vi.fn(async () => ({ id: "t-9", status: "running" }));
+    const createTask = vi.fn(async () => created);
+    const { createIpcBridge } = await import("./ipc.js");
+    const bridge = createIpcBridge({
+      service: { ...(service() as object), createTask, startTask } as never,
+    });
+
+    const spec = { name: "n", targets: ["a"], model: "m" };
+    await expect(
+      bridge.invoke("attackgraph:tasks:create", { spec, start: false }),
+    ).resolves.toEqual(created);
+    expect(createTask).toHaveBeenCalledWith(spec);
+    expect(startTask).not.toHaveBeenCalled();
+
+    await expect(
+      bridge.invoke("attackgraph:tasks:start", { taskId: "t-9" }),
+    ).resolves.toMatchObject({ status: "running" });
+  });
+
+  it("still accepts a bare task spec and starts it", async () => {
+    const created = { id: "t-9", status: "pending" };
+    const startTask = vi.fn(async () => ({ id: "t-9", status: "running" }));
+    const { createIpcBridge } = await import("./ipc.js");
+    const bridge = createIpcBridge({
+      service: {
+        ...(service() as object),
+        createTask: vi.fn(async () => created),
+        startTask,
+      } as never,
+    });
+
+    await bridge.invoke("attackgraph:tasks:create", {
+      name: "n",
+      targets: ["a"],
+      model: "m",
+    } as never);
+    expect(startTask).toHaveBeenCalledWith("t-9");
+  });
+
+  it("rejects attachment uploads without a files array", async () => {
+    const { createIpcBridge } = await import("./ipc.js");
+    const bridge = createIpcBridge({ service: service() });
+    await expect(
+      bridge.invoke("attackgraph:tasks:attach", { taskId: "t-1" } as never),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
   it("rejects config access when no store is provided", async () => {
     const { createIpcBridge } = await import("./ipc.js");
     const bridge = createIpcBridge({ service: service() });
@@ -64,6 +143,33 @@ describe("createIpcBridge", () => {
     await expect(bridge.invoke("attackgraph:nope" as never, undefined as never)).rejects.toThrow(
       /未知的 IPC 通道/,
     );
+  });
+
+  it("appends, lists, and clears application logs", async () => {
+    const { AppLogger } = await import("./app-logger.js");
+    const { createIpcBridge } = await import("./ipc.js");
+    const logger = new AppLogger();
+    const bridge = createIpcBridge({ service: service(), logger });
+
+    const record = {
+      id: "ui-1",
+      at: "2026-12-06T10:00:00.000Z",
+      level: "warn" as const,
+      scope: "ipc",
+      message: "桥接超时",
+      source: "ui" as const,
+    };
+    await expect(bridge.invoke("attackgraph:logs:append", record)).resolves.toEqual({
+      accepted: true,
+    });
+    await expect(
+      bridge.invoke("attackgraph:logs:list", { level: "warn" } as never),
+    ).resolves.toMatchObject([{ id: "ui-1", level: "warn" }]);
+
+    await expect(bridge.invoke("attackgraph:logs:clear", undefined as never)).resolves.toEqual({
+      cleared: true,
+    });
+    await expect(bridge.invoke("attackgraph:logs:list", {} as never)).resolves.toEqual([]);
   });
 
   it("reads the live config store for model discovery", async () => {

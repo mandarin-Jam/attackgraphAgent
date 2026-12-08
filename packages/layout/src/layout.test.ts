@@ -5,9 +5,10 @@ import {
   DEFAULT_LAYOUT_OPTIONS,
   ELK_VERSION,
   fixedNodeMeasurement,
+  LAYOUT_ALGORITHM_VERSION,
   layoutGraph,
 } from "./layout.js";
-import { BODY_PADDING_Y, HEADER_HEIGHT, NODE_MIN_WIDTH, TITLE_LINE_HEIGHT } from "./measure.js";
+import { NODE_HEIGHT, NODE_WIDTH } from "./measure.js";
 
 function node(id: string, overrides: Partial<GraphNode> = {}): GraphNode {
   return {
@@ -74,11 +75,7 @@ describe("layoutGraph", () => {
     expect(result.revision).toBe(7);
     expect(result.nodes.map((value) => value.id)).toEqual(["N1", "N2", "N3"]);
     expect(
-      result.nodes.every(
-        (value) =>
-          value.width === NODE_MIN_WIDTH &&
-          value.height === HEADER_HEIGHT + BODY_PADDING_Y * 2 + TITLE_LINE_HEIGHT,
-      ),
+      result.nodes.every((value) => value.width === NODE_WIDTH && value.height === NODE_HEIGHT),
     ).toBe(true);
 
     const [first, second, third] = result.nodes;
@@ -109,7 +106,7 @@ describe("layoutGraph", () => {
     await expect(layoutGraph(projection([]))).resolves.toEqual({
       chain: "task",
       revision: 7,
-      fingerprint: "nodes=;edges=",
+      fingerprint: `v=${LAYOUT_ALGORITHM_VERSION};nodes=;edges=`,
       width: 0,
       height: 0,
       nodes: [],
@@ -135,5 +132,83 @@ describe("layoutGraph", () => {
         expect(section.start.x).toBe(Math.round(section.start.x * 100) / 100);
       }
     }
+  });
+});
+
+describe("horizontal forest", () => {
+  it("packs isolated nodes beside the tree instead of stacking them", async () => {
+    // Note: these C* nodes are NOT communication nodes, so they stay unanchored.
+    const result = await layoutGraph(
+      projection([node("N1"), node("N2"), node("C1"), node("C2")], [edge("N1", "N2")]),
+    );
+
+    const byId = new Map(result.nodes.map((box) => [box.id, box]));
+    const tree = byId.get("N2");
+    const isolated = [byId.get("C1"), byId.get("C2")];
+
+    // Both isolated cards sit to the right of the tree and share its band.
+    for (const box of isolated) {
+      expect(box?.x ?? 0).toBeGreaterThan(tree?.x ?? 0);
+      expect(Math.abs((box?.y ?? 0) - (tree?.y ?? 0))).toBeLessThan(200);
+    }
+    expect((isolated[0]?.x ?? 0) < (isolated[1]?.x ?? 0)).toBe(true);
+  });
+
+  it("keeps a single component flowing left to right", async () => {
+    const result = await layoutGraph(
+      projection([node("N1"), node("N2"), node("N3")], [edge("N1", "N2"), edge("N2", "N3")]),
+    );
+    const xs = result.nodes.map((box) => box.x);
+    expect(xs).toEqual([...xs].sort((left, right) => left - right));
+  });
+
+  it("still offers the single-ELK layout when forest is disabled", async () => {
+    const graph = projection([node("N1"), node("N2")], [edge("N1", "N2")]);
+    const forest = await layoutGraph(graph);
+    const legacy = await layoutGraph(graph, { forest: false });
+    expect(legacy.nodes).toHaveLength(forest.nodes.length);
+    expect(legacy.fingerprint).toBe(forest.fingerprint);
+  });
+});
+
+describe("communication anchoring", () => {
+  const communication = (id: string, refs: string[], kind: "request" | "inform" | "reply") =>
+    node(id, { type: "communication", status: "running", refs, communicationKind: kind });
+
+  const layoutOf = async () => {
+    // N2 is suspended while the receipt is handled; N3 is the current focus.
+    const projectionWithComm = projection(
+      [
+        node("N1"),
+        node("N2", { status: "suspended" }),
+        node("N3", { status: "running" }),
+        communication("R1", ["N2"], "reply"),
+        communication("Q1", [], "request"),
+        communication("I1", [], "inform"),
+      ],
+      [edge("N1", "N2"), edge("N2", "N3")],
+    );
+    return layoutGraph(projectionWithComm);
+  };
+
+  it("anchors a reply receipt to the suspended node it interrupted", async () => {
+    const result = await layoutOf();
+    const byId = new Map(result.nodes.map((box) => [box.id, box]));
+
+    // The receipt appears as a derived edge from the suspended node...
+    expect(result.edges.map((route) => `${route.from}>${route.to}`)).toContain("N2>R1");
+    // ...so it sits in the column just right of N2, not on a detached row.
+    const receipt = byId.get("R1");
+    const anchor = byId.get("N2");
+    if (receipt === undefined || anchor === undefined) throw new Error("missing box");
+    expect(receipt.x).toBeGreaterThan(anchor.x);
+    expect(Math.abs(receipt.y - anchor.y)).toBeLessThan(400);
+  });
+
+  it("does not derive an anchor edge for request/inform nodes", async () => {
+    const result = await layoutOf();
+    const derived = result.edges.map((route) => `${route.from}>${route.to}`);
+    expect(derived.some((key) => key.endsWith(">Q1"))).toBe(false);
+    expect(derived.some((key) => key.endsWith(">I1"))).toBe(false);
   });
 });

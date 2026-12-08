@@ -46,15 +46,52 @@ describe("AttackgraphApiClient", () => {
       input: { taskId: "t-1" },
     });
 
-    const config = {
-      version: 1 as const,
-      task: { name: "评估", targets: ["https://example.com"], model: "gpt-4.1" },
-    };
-    await client.createTask(config);
+    const spec = { name: "评估", targets: ["https://example.com"], model: "gpt-4.1" };
+    await client.createTask(spec);
     expect(transport.calls.at(-1)).toEqual({
       channel: "attackgraph:tasks:create",
-      input: config,
+      input: { spec },
     });
+
+    await client.createTask(spec, { start: false });
+    expect(transport.calls.at(-1)).toEqual({
+      channel: "attackgraph:tasks:create",
+      input: { spec, start: false },
+    });
+
+    await client.startTask("t-1");
+    expect(transport.calls.at(-1)).toEqual({
+      channel: "attackgraph:tasks:start",
+      input: { taskId: "t-1" },
+    });
+
+    await client.archiveTask("t-1");
+    expect(transport.calls.at(-1)).toEqual({
+      channel: "attackgraph:tasks:archive",
+      input: { taskId: "t-1" },
+    });
+
+    await client.cancelTask("t-1");
+    expect(transport.calls.at(-1)).toEqual({
+      channel: "attackgraph:tasks:cancel",
+      input: { taskId: "t-1" },
+    });
+  });
+
+  it("passes attachment host paths to the main process", async () => {
+    const transport = fakeTransport(() => ({ taskId: "t-1", attachments: [] }));
+    const client = new AttackgraphApiClient({ transport });
+
+    await client.attachFiles("t-1", ["C:\\a\\b.txt"]);
+    expect(transport.calls[0]).toEqual({
+      channel: "attackgraph:tasks:attach",
+      input: { taskId: "t-1", paths: ["C:\\a\\b.txt"] },
+    });
+  });
+
+  it("returns no picked files when the transport lacks a picker", async () => {
+    const client = new AttackgraphApiClient({ transport: fakeTransport() });
+    await expect(client.pickAttachments()).resolves.toEqual([]);
   });
 
   it("maps IPC failures to ApiClientError", async () => {

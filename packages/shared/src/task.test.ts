@@ -37,13 +37,18 @@ describe("task transitions", () => {
     expect(canTransitionTask("running", "paused")).toBe(true);
     expect(canTransitionTask("paused", "running")).toBe(true);
     expect(canTransitionTask("running", "completed")).toBe(true);
-    expect(canTransitionTask("completed", "running")).toBe(false);
+    expect(canTransitionTask("completed", "running")).toBe(true);
     expect(canTransitionTask("cancelled", "running")).toBe(false);
+    expect(canTransitionTask("running", "archived")).toBe(true);
+    expect(canTransitionTask("completed", "archived")).toBe(true);
+    expect(canTransitionTask("archived", "running")).toBe(false);
+    expect(canTransitionTask("cancelled", "archived")).toBe(false);
   });
 
-  it("treats completed and cancelled as terminal", () => {
-    expect(isTerminalTaskState("completed")).toBe(true);
+  it("treats cancelled and archived as terminal", () => {
+    expect(isTerminalTaskState("archived")).toBe(true);
     expect(isTerminalTaskState("cancelled")).toBe(true);
+    expect(isTerminalTaskState("completed")).toBe(false);
     expect(isTerminalTaskState("paused")).toBe(false);
   });
 

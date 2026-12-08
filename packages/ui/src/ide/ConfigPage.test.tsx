@@ -94,6 +94,46 @@ describe("ConfigPage", () => {
     expect(screen.getByText("必填")).toBeTruthy();
   });
 
+  it("adds an MCP server and saves it in the patch", async () => {
+    const updateConfig = vi.fn(async (_patch: GlobalConfigUpdate) => view());
+    render(<ConfigPage api={makeApi({ updateConfig })} onClose={vi.fn()} />);
+    await screen.findByText("配置文件");
+
+    fireEvent.click(screen.getByRole("button", { name: "添加 MCP 服务器" }));
+    const command = await screen.findByPlaceholderText(/例如 npx/);
+    fireEvent.change(command, { target: { value: "npx" } });
+    fireEvent.change(screen.getByPlaceholderText(/server-filesystem/), {
+      target: { value: "-y @modelcontextprotocol/server-filesystem /workspace" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(updateConfig).toHaveBeenCalledTimes(1));
+    expect(updateConfig.mock.calls[0]?.[0].mcp?.servers).toEqual([
+      {
+        name: "mcp1",
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+      },
+    ]);
+  });
+
+  it("renders existing MCP servers from the loaded config", async () => {
+    render(
+      <ConfigPage
+        api={makeApi({
+          getConfig: vi.fn(async () =>
+            view({
+              mcp: { servers: [{ name: "web", url: "https://mcp.example.com/mcp" }] },
+            }),
+          ),
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(await screen.findByDisplayValue("https://mcp.example.com/mcp")).toBeTruthy();
+    expect(screen.getByDisplayValue("web")).toBeTruthy();
+  });
+
   it("lists discovered models", async () => {
     render(
       <ConfigPage

@@ -1,17 +1,17 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventLog, type NewEventInput, projectEvents } from "@attackgraph/core";
 import type { GraphProjection } from "@attackgraph/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  AgentMessageBus,
   AgentPresence,
   COMMUNICATE_TOOL,
   createCommunicationTool,
   createMessageDeliveryFilter,
 } from "./communication.js";
 import { type GraphAppendOutcome, GraphToolService, type GraphToolStore } from "./graph-tools.js";
+import { Mailbox } from "./mailbox.js";
 
 class MemoryStore implements GraphToolStore {
   readonly chain: string;
@@ -42,81 +42,30 @@ const root = {
   id: "root",
   name: "root",
   chain: "root",
-  role: "root" as const,
+  role: "composer" as const,
 };
 const sub = {
   id: "sub-1",
   name: "recon",
   chain: "root.recon",
-  role: "subagent" as const,
+  role: "task" as const,
 };
 
 let dir: string | undefined;
+
+async function mailbox(): Promise<Mailbox> {
+  dir = await mkdtemp(join(tmpdir(), "attackgraph-comm-"));
+  return new Mailbox({ dir });
+}
 
 afterEach(async () => {
   if (dir !== undefined) await rm(dir, { recursive: true, force: true });
   dir = undefined;
 });
 
-describe("AgentMessageBus", () => {
-  it("persists send/consume records and delivers only pending messages", async () => {
-    dir = await mkdtemp(join(tmpdir(), "attackgraph-messages-"));
-    const path = join(dir, "agent-messages.jsonl");
-    const bus = new AgentMessageBus({ path });
-
-    const first = await bus.send({
-      from: root,
-      to: { id: "sub-1", name: "recon", chain: "root.recon" },
-      intent: "delegate",
-      content: "检查登录",
-      refs: ["root"],
-    });
-    const second = await bus.send({
-      from: root,
-      to: { id: "sub-1", name: "recon", chain: "root.recon" },
-      intent: "inform",
-      content: "补充 Cookie 信息",
-    });
-
-    const fresh = new AgentMessageBus({ path });
-    expect((await fresh.pendingFor({ id: "sub-1", chain: "root.recon" })).map((m) => m.id)).toEqual(
-      [first.id, second.id],
-    );
-    await fresh.consume([first.id]);
-    expect((await fresh.pendingFor({ id: "sub-1", chain: "root.recon" })).map((m) => m.id)).toEqual(
-      [second.id],
-    );
-    expect(await readFile(path, "utf8")).toContain("consume");
-  });
-
-  it("does not echo a sender's own message back and supports root orphan fallback", async () => {
-    const bus = new AgentMessageBus();
-    await bus.send({
-      from: { id: "user-proxy", name: "用户通信代理", chain: "", role: "user-proxy" },
-      to: { id: "sub-1", name: "recon", chain: "root.recon" },
-      intent: "inform",
-      content: "给子 agent",
-    });
-
-    expect(await bus.pendingFor({ id: "root", chain: "root" })).toEqual([]);
-    expect(
-      await bus.pendingFor(
-        { id: "root", chain: "root" },
-        { includeOrphans: true, activeChain: () => true },
-      ),
-    ).toEqual([]);
-    expect(
-      await bus.pendingFor(
-        { id: "root", chain: "root" },
-        { includeOrphans: true, activeChain: () => false },
-      ),
-    ).toHaveLength(1);
-  });
-});
-
 describe("communicate", () => {
-  it("records a sender node and a recipient receipt for agent messages", async () => {
-    const bus = new AgentMessageBus();
+  it("creates one recipient node per message", async () => {
+    const box = await mailbox();
     const presence = new AgentPresence();
     const rootStore = new MemoryStore("root");
     const subStore = new MemoryStore("root.recon", "recon");
@@ -124,26 +73,22 @@ describe("communicate", () => {
     presence.register(sub);
 
     const tool = createCommunicationTool({
-      bus,
+      mailbox: box,
       sender: sub,
-      store: subStore,
       presence,
       idFactory: () => "m1",
     }) as unknown as InvokableTool;
     const result = JSON.parse(
       (await tool.invoke(
         {},
-        JSON.stringify({ target: "root", intent: "delegate", message: "需要 SQLi 复核" }),
+        JSON.stringify({ target: "root", kind: "request", message: "需要 SQLi 复核" }),
       )) as string,
-    ) as { message_id: string; sender_node: string };
-    expect(result).toMatchObject({ message_id: "m1", sender_node: "N1" });
-    expect(subStore.projection().nodes[0]).toMatchObject({
-      type: "communication",
-      refs: ["root"],
-    });
+    ) as { message_id: string };
+    expect(result).toMatchObject({ message_id: "m1" });
+    expect(subStore.projection().nodes).toHaveLength(0);
 
     const filter = createMessageDeliveryFilter({
-      bus,
+      mailbox: box,
       agentId: "root",
       chain: "root",
       store: rootStore,
@@ -155,40 +100,94 @@ describe("communicate", () => {
     });
     expect(output.instructions).toContain("待处理通信（1）");
     expect(output.instructions).toContain("需要 SQLi 复核");
+    expect(rootStore.projection().nodes).toHaveLength(1);
     expect(rootStore.projection().nodes[0]).toMatchObject({
       type: "communication",
-      title: "通信回执：recon",
+      title: "通信请求：recon",
       refs: ["root.recon"],
     });
-    expect(await bus.pendingFor({ id: "root", chain: "root" })).toEqual([]);
+    expect(await box.pendingFor({ id: "root", chain: "root" })).toMatchObject({ messages: [] });
+  });
+
+  it("produces exactly two nodes for one request-reply pair", async () => {
+    const box = await mailbox();
+    const presence = new AgentPresence();
+    const composerStore = new MemoryStore("root");
+    const taskStore = new MemoryStore("root.recon", "recon");
+    presence.register(root);
+    presence.register(sub);
+
+    const requestTool = createCommunicationTool({
+      mailbox: box,
+      sender: sub,
+      presence,
+    }) as unknown as InvokableTool;
+    await requestTool.invoke(
+      {},
+      JSON.stringify({ target: "root", kind: "request", message: "需要复核" }),
+    );
+    const replyTool = createCommunicationTool({
+      mailbox: box,
+      sender: root,
+      presence,
+    }) as unknown as InvokableTool;
+    await replyTool.invoke(
+      {},
+      JSON.stringify({ target: "recon", kind: "reply", message: "已复核" }),
+    );
+
+    // Sending draws nothing; each recipient creates exactly one node.
+    expect(taskStore.projection().nodes).toHaveLength(0);
+
+    await createMessageDeliveryFilter({
+      mailbox: box,
+      agentId: "root",
+      chain: "root",
+      store: composerStore,
+    })({
+      modelData: { input: [], instructions: "BASE" },
+      agent: {} as never,
+      context: undefined,
+    });
+    await createMessageDeliveryFilter({
+      mailbox: box,
+      agentId: "sub-1",
+      chain: "root.recon",
+      store: taskStore,
+    })({
+      modelData: { input: [], instructions: "BASE" },
+      agent: {} as never,
+      context: undefined,
+    });
+
+    expect(composerStore.projection().nodes).toHaveLength(1);
+    expect(taskStore.projection().nodes).toHaveLength(1);
+    // Root handled a request → its node is a request (stays in the chain).
+    expect(composerStore.projection().nodes[0]?.communicationKind).toBe("request");
+    // The subagent received a reply → its node is a receipt (anchored).
+    expect(taskStore.projection().nodes[0]?.communicationKind).toBe("reply");
   });
 
   it("clips long message lines to the graph line limit", async () => {
-    const bus = new AgentMessageBus();
+    const box = await mailbox();
     const presence = new AgentPresence();
-    const rootStore = new MemoryStore("root");
     const subStore = new MemoryStore("root.recon", "recon");
     presence.register(root);
     presence.register(sub);
 
     const tool = createCommunicationTool({
-      bus,
+      mailbox: box,
       sender: root,
-      store: rootStore,
       presence,
       idFactory: () => "m-long",
     }) as unknown as InvokableTool;
     await tool.invoke(
       {},
-      JSON.stringify({ target: "recon", intent: "inform", message: "x".repeat(8000) }),
+      JSON.stringify({ target: "recon", kind: "inform", message: "x".repeat(8000) }),
     );
 
-    for (const line of rootStore.projection().nodes[0]?.lines ?? []) {
-      expect(line.length).toBeLessThanOrEqual(2000);
-    }
-
     const filter = createMessageDeliveryFilter({
-      bus,
+      mailbox: box,
       agentId: "recon",
       chain: "root.recon",
       store: subStore,
@@ -203,73 +202,77 @@ describe("communicate", () => {
     }
   });
 
-  it("lets the user proxy send without drawing and creates one receipt-free node", async () => {
-    const bus = new AgentMessageBus();
-    const rootStore = new MemoryStore("root");
-    const sent: string[] = [];
-    const tool = createCommunicationTool({
-      bus,
-      sender: { id: "user-proxy", name: "用户通信代理", chain: "", role: "user-proxy" },
-      fixedTarget: { id: "root", name: "root", chain: "root" },
-      defaultRefs: ["root/U1"],
-      onSent: (message) => sent.push(message.id),
-      idFactory: () => "p1",
-    }) as unknown as InvokableTool;
-
-    const result = JSON.parse(
-      (await tool.invoke(
-        {},
-        JSON.stringify({ intent: "delegate", message: "优先检查 JWT" }),
-      )) as string,
-    ) as Record<string, unknown>;
-    expect(result).toEqual({
-      message_id: "p1",
-      target: { id: "root", name: "root", chain: "root" },
+  it("does not echo a sender's own message back and supports root orphan fallback", async () => {
+    const box = await mailbox();
+    await box.append({
+      from: "user",
+      fromName: "操作者",
+      fromChain: "",
+      to: "sub-1",
+      toName: "操作者",
+      toChain: "root.recon",
+      kind: "inform",
+      body: "给子 agent",
     });
-    expect(sent).toEqual(["p1"]);
+
+    expect((await box.pendingFor({ id: "root", chain: "root" })).messages).toEqual([]);
+    expect((await box.pendingOrphans("root", () => true)).messages).toEqual([]);
+    expect((await box.pendingOrphans("root", () => false)).messages).toHaveLength(1);
+  });
+
+  it("delivers user messages without graph refs and skips the communication node", async () => {
+    const box = await mailbox();
+    const store = new MemoryStore("root");
+    await box.append({
+      from: "user",
+      fromName: "操作者",
+      fromChain: "",
+      to: "root",
+      toName: "操作者",
+      toChain: "root",
+      kind: "request",
+      body: "先看登录接口",
+      refs: [],
+    });
 
     const filter = createMessageDeliveryFilter({
-      bus,
+      mailbox: box,
       agentId: "root",
       chain: "root",
-      store: rootStore,
+      store,
     });
     const output = await filter({
       modelData: { input: [], instructions: "BASE" },
       agent: {} as never,
       context: undefined,
     });
-    const nodes = rootStore.projection().nodes;
-    expect(nodes).toHaveLength(1);
-    expect(nodes[0]).toMatchObject({
-      type: "communication",
-      title: "来自用户代理",
-      refs: ["root/U1"],
-    });
-    expect(nodes[0]?.lines).toContain("来源：用户注释（单向引用，无回执）");
-    expect(nodes[0]?.status).toBe("running");
-    expect(output.instructions).toContain("不要创建回执");
-    expect(output.instructions).toContain("最高优先级");
-    expect(output.instructions).toContain("target: user-proxy");
-    expect(output.instructions).toContain("来源引用：root/U1");
+
+    expect(output.instructions).toContain("先看登录接口");
+    expect(output.instructions).toContain("无图引用");
+    expect(store.projection().nodes).toHaveLength(0);
+    expect((await box.pendingFor("root")).messages).toEqual([]);
   });
 
   it("suspends the current focus while handling communication and resumes it", async () => {
-    const bus = new AgentMessageBus();
+    const box = await mailbox();
     const store = new MemoryStore("root");
     await new GraphToolService(store).add({
       nodes: [{ type: "action", status: "running", title: "执行中" }],
     });
-    await bus.send({
-      from: { id: "user-proxy", name: "用户通信代理", chain: "", role: "user-proxy" },
-      to: { id: "root", name: "root", chain: "root" },
-      intent: "delegate",
-      content: "先检查 JWT",
+    await box.append({
+      from: "user",
+      fromName: "操作者",
+      fromChain: "",
+      to: "root",
+      toName: "操作者",
+      toChain: "root",
+      kind: "request",
+      body: "先检查 JWT",
       refs: ["root/U1"],
     });
 
     const filter = createMessageDeliveryFilter({
-      bus,
+      mailbox: box,
       agentId: "root",
       chain: "root",
       store,
@@ -281,7 +284,7 @@ describe("communicate", () => {
     });
 
     let nodes = store.projection().nodes;
-    expect(nodes.find((node) => node.id === "N1")?.status).toBe("suspended");
+    expect(nodes.find((node) => node.id === "A1")?.status).toBe("suspended");
     expect(nodes.find((node) => node.type === "communication")?.status).toBe("running");
 
     await filter({
@@ -290,17 +293,15 @@ describe("communicate", () => {
       context: undefined,
     });
     nodes = store.projection().nodes;
-    expect(nodes.find((node) => node.id === "N1")?.status).toBe("running");
+    expect(nodes.find((node) => node.id === "A1")?.status).toBe("running");
     expect(nodes.find((node) => node.type === "communication")?.status).toBe("success");
   });
 
-  it("lets an agent reply to the user proxy without a live target", async () => {
-    const bus = new AgentMessageBus();
-    const store = new MemoryStore("root");
+  it("lets an agent reply to the operator without a live target", async () => {
+    const box = await mailbox();
     const tool = createCommunicationTool({
-      bus,
+      mailbox: box,
       sender: root,
-      store,
       idFactory: () => "r1",
     }) as unknown as InvokableTool;
 
@@ -308,31 +309,23 @@ describe("communicate", () => {
       (await tool.invoke(
         {},
         JSON.stringify({
-          target: "user-proxy",
-          intent: "inform",
+          target: "user",
+          kind: "reply",
           message: "已按注释调整，JWT 检查完成。",
           refs: ["root/U1"],
         }),
       )) as string,
-    ) as { message_id: string; sender_node: string };
+    ) as { message_id: string };
 
-    expect(result).toMatchObject({ message_id: "r1", sender_node: "N1" });
-    expect(store.projection().nodes[0]).toMatchObject({
-      type: "communication",
-      refs: ["root/U1"],
+    expect(result).toMatchObject({ message_id: "r1" });
+    const pending = await box.pendingFor({ id: "user", chain: "" });
+    expect(pending.messages).toHaveLength(1);
+    expect(pending.messages[0]).toMatchObject({
+      body: "已按注释调整，JWT 检查完成。",
+      to: "user",
+      toName: "操作者",
     });
-    const pending = await bus.pendingFor({ id: "user-proxy", chain: "" });
-    expect(pending).toHaveLength(1);
-    expect(pending[0]).toMatchObject({
-      content: "已按注释调整，JWT 检查完成。",
-      to: { id: "user-proxy", name: "用户通信代理" },
-    });
-    expect(
-      await bus.pendingFor(
-        { id: "root", chain: "root" },
-        { includeOrphans: true, activeChain: () => false },
-      ),
-    ).toEqual([]);
+    expect((await box.pendingOrphans("root", () => false)).messages).toEqual([]);
   });
 
   it("resolves only registered agent targets", () => {
@@ -345,11 +338,10 @@ describe("communicate", () => {
     expect(presence.resolve("recon")).toBeUndefined();
   });
 
-  it("exposes a single communicate tool name", () => {
+  it("exposes a single communicate tool name", async () => {
     const tool = createCommunicationTool({
-      bus: new AgentMessageBus(),
+      mailbox: await mailbox(),
       sender: root,
-      store: new MemoryStore("root"),
     });
     expect(tool.name).toBe(COMMUNICATE_TOOL);
   });

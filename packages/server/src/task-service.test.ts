@@ -1,9 +1,11 @@
-import { readdir, rm } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TaskConfigFile } from "@attackgraph/shared";
+import type { TaskSpec } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { TaskExecutor } from "./task-executor.js";
 import { TaskService } from "./task-service.js";
+import { VulnIndex } from "./vuln-index.js";
 
 let root: string;
 let id: number;
@@ -17,15 +19,12 @@ function service(): TaskService {
   });
 }
 
-function config(overrides: Partial<TaskConfigFile["task"]> = {}): TaskConfigFile {
+function config(overrides: Partial<TaskSpec> = {}): TaskSpec {
   return {
-    version: 1,
-    task: {
-      name: "example.com",
-      targets: ["https://example.com"],
-      model: "provider/model",
-      ...overrides,
-    },
+    name: "example.com",
+    targets: ["https://example.com"],
+    model: "provider/model",
+    ...overrides,
   };
 }
 
@@ -48,6 +47,28 @@ describe("TaskService tasks", () => {
     expect(tasks.stateOf("task-1")).toBe("pending");
   });
 
+  it("mirrors task creation and deletion into the vulnerability index", async () => {
+    id = 0;
+    const index = new VulnIndex({ dbPath: join(root, "index.db") });
+    try {
+      const tasks = new TaskService({
+        runsRoot: root,
+        now: () => new Date("2026-11-14T00:00:00.000Z"),
+        idFactory: () => `task-${++id}`,
+        vulnIndex: index,
+      });
+      const first = await tasks.createTask(config());
+      const second = await tasks.createTask(config({ name: "second.example" }));
+
+      expect(index.stats().tasks.map((task) => task.taskId)).toEqual([first.id, second.id]);
+
+      await tasks.deleteTask(first.id);
+      expect(index.stats().tasks.map((task) => task.taskId)).toEqual([second.id]);
+    } finally {
+      index.close();
+    }
+  });
+
   it("moves through pause, resume, and cancel", async () => {
     const tasks = service();
     await tasks.createTask(config());
@@ -58,15 +79,94 @@ describe("TaskService tasks", () => {
       code: "INVALID_STATE",
     });
     expect((await tasks.resumeTask("task-1")).status).toBe("running");
-    expect((await tasks.cancelTask("task-1")).status).toBe("cancelled");
+    // Cancel is terminal and deletes the task outright.
+    await tasks.cancelTask("task-1");
+    expect(() => tasks.getTask("task-1")).toThrow(/task not found/);
+    expect(tasks.listTasks()).toEqual([]);
   });
 
-  it("rejects unknown tasks and invalid configs", async () => {
+  it("rejects unknown tasks and invalid specs", async () => {
     const tasks = service();
     expect(() => tasks.getTask("missing")).toThrow(/task not found/);
+    await expect(tasks.createTask({ name: "", targets: [], model: "m" })).rejects.toBeDefined();
+  });
+
+  it("stages attachment contents into workspace/attachments", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+
+    const staged = await tasks.attachFiles({
+      taskId: "task-1",
+      files: [
+        { name: "note.txt", content: "hello", encoding: "utf8" },
+        {
+          name: "blob.bin",
+          content: Buffer.from([0x00, 0xff, 0x10]).toString("base64"),
+          encoding: "base64",
+        },
+      ],
+    });
+
+    expect(staged).toEqual([
+      { name: "blob.bin", bytes: 3, containerPath: "/workspace/attachments/blob.bin" },
+      { name: "note.txt", bytes: 5, containerPath: "/workspace/attachments/note.txt" },
+    ]);
+    expect(await tasks.listAttachments("task-1")).toEqual(staged);
+    expect(
+      await readFile(join(root, "task-1", "workspace", "attachments", "note.txt"), "utf8"),
+    ).toBe("hello");
+  });
+
+  it("de-duplicates attachment names and rejects empty files", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+
+    const staged = await tasks.attachFiles({
+      taskId: "task-1",
+      files: [
+        { name: "a.txt", content: "one", encoding: "utf8" },
+        { name: "a.txt", content: "two", encoding: "utf8" },
+      ],
+    });
+    expect(staged.map((file) => file.name)).toEqual(["a (1).txt", "a.txt"]);
+
     await expect(
-      tasks.createTask({ version: 1, task: { name: "", targets: [], model: "m" } }),
-    ).rejects.toBeDefined();
+      tasks.attachFiles({
+        taskId: "task-1",
+        files: [{ name: "e", content: "", encoding: "utf8" }],
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("refuses attachments once the task is archived", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    await tasks.archiveTask("task-1");
+    await expect(
+      tasks.attachFiles({
+        taskId: "task-1",
+        files: [{ name: "x", content: "y", encoding: "utf8" }],
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_STATE" });
+  });
+
+  it("archives a task from any state and refuses to resume it", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    const archived = await tasks.archiveTask("task-1");
+    expect(archived.status).toBe("archived");
+    await expect(tasks.resumeTask("task-1")).rejects.toMatchObject({ code: "INVALID_STATE" });
+  });
+
+  it("resumes a completed task with new instructions", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
+    // Simulate the loop finishing with a summary (no executor in this test).
+    await tasks.markComplete("task-1");
+    expect(tasks.getTask("task-1").status).toBe("completed");
+    // `completed` is resumable: it summarized and awaits a follow-up.
+    await expect(tasks.resumeTask("task-1")).resolves.toMatchObject({ status: "running" });
   });
 
   it("deletes tasks and their run directories", async () => {
@@ -151,5 +251,68 @@ describe("TaskService graph, layout, and SVG", () => {
 
     expect(await tasks.artifacts("task-1")).toEqual({ taskId: "task-1", artifacts: [] });
     expect(await tasks.reports("task-1")).toEqual({ summary: null, vulnerabilities: [] });
+  });
+});
+
+describe("TaskService operator messages", () => {
+  it("routes operator messages by referenced chain and never writes a proxy role", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+
+    const [message] = await tasks.postMessage("task-1", {
+      from: "user",
+      kind: "request",
+      body: "先看登录接口",
+      refs: ["root/N1", "missing/N2"],
+    });
+
+    expect(message).toMatchObject({
+      from: "user",
+      fromName: "操作者",
+      to: "root",
+      toChain: "root",
+      kind: "request",
+      refs: ["root/N1", "missing/N2"],
+    });
+    expect(message?.fromRole).toBeUndefined();
+    expect(message?.groupId).toBeUndefined();
+    expect((await tasks.messages("task-1", "root")).map((item) => item.id)).toContain(message?.id);
+  });
+});
+
+describe("TaskService sandbox terminal", () => {
+  function executor(): TaskExecutor {
+    return {
+      start: () => ({
+        result: Promise.resolve({ status: "completed" }),
+        pause: () => undefined,
+        cancel: () => undefined,
+      }),
+      shellTarget: async (taskId) => ({ containerId: "container-" + taskId }),
+    };
+  }
+
+  it("exposes the container id for the host-side ttyd bridge", async () => {
+    id = 0;
+    const tasks = new TaskService({
+      runsRoot: root,
+      now: () => new Date("2026-11-14T00:00:00.000Z"),
+      idFactory: () => "task-" + ++id,
+      executor: executor(),
+    });
+    await tasks.createTask(config());
+
+    expect(await tasks.sandboxShellTarget("task-1")).toEqual({
+      containerId: "container-task-1",
+    });
+  });
+
+  it("rejects terminal access when the executor has no sandbox support", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+
+    await expect(tasks.sandboxShellTarget("task-1")).rejects.toMatchObject({
+      code: "INVALID_STATE",
+    });
   });
 });

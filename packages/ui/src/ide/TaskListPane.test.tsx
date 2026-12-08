@@ -56,12 +56,19 @@ describe("TaskListPane context menu state", () => {
       clientX: 10,
       clientY: 10,
     });
-    expect(screen.getByText("状态：已完成")).toBeTruthy();
-    for (const label of ["暂停", "恢复", "取消"]) {
+    expect(screen.getByText("状态：已总结")).toBeTruthy();
+    // A completed task may still be resumed, archived, or discarded.
+    expect((screen.getByRole("menuitem", { name: "暂停" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    for (const label of ["恢复", "取消"]) {
       expect((screen.getByRole("menuitem", { name: label }) as HTMLButtonElement).disabled).toBe(
-        true,
+        false,
       );
     }
+    expect((screen.getByRole("menuitem", { name: /归档/ }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 
   it("picks up a fresh status from onRefreshTask", async () => {
