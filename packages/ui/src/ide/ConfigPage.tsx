@@ -1,12 +1,14 @@
 import type {
   GlobalConfigUpdate,
   GlobalConfigView,
+  McpServerConfig,
   ModelCatalog,
   ModelProviderName,
 } from "@attackgraph/shared";
 import { MODEL_PROVIDERS } from "@attackgraph/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, logError, logInfo } from "../logs/log-store.js";
+import { McpServersEditor } from "./McpServersEditor.js";
 
 export interface ConfigPageApi {
   listModels(): Promise<ModelCatalog>;
@@ -40,9 +42,16 @@ interface FormState {
   apiKey: string;
   baseUrl: string;
   sandboxImage: string;
+  mcpServers: McpServerConfig[];
 }
 
-const EMPTY_FORM: FormState = { provider: "", apiKey: "", baseUrl: "", sandboxImage: "" };
+const EMPTY_FORM: FormState = {
+  provider: "",
+  apiKey: "",
+  baseUrl: "",
+  sandboxImage: "",
+  mcpServers: [],
+};
 
 /**
  * 配置页面：占据主工作区，编辑 `~/.config/attackgraph/config.yaml` 的全部字段。
@@ -66,6 +75,7 @@ export function ConfigPage({ api, onClose }: ConfigPageProps) {
       apiKey: "",
       baseUrl: next.model?.base_url ?? "",
       sandboxImage: next.sandbox?.image ?? "",
+      mcpServers: next.mcp?.servers ?? [],
     });
   }, []);
 
@@ -115,6 +125,8 @@ export function ConfigPage({ api, onClose }: ConfigPageProps) {
         // 留空 = 保留原密钥。
         ...(form.apiKey.trim() === "" ? {} : { api_key: form.apiKey.trim() }),
       },
+      // 整表替换；空数组表示清除 MCP 配置。
+      mcp: { servers: form.mcpServers },
     };
     void api
       .updateConfig(patch)
@@ -243,6 +255,15 @@ export function ConfigPage({ api, onClose }: ConfigPageProps) {
               />
             </label>
           </div>
+        </section>
+
+        <section className="config-section">
+          <h3>MCP 服务器</h3>
+          <McpServersEditor
+            servers={form.mcpServers}
+            disabled={saving || loading}
+            onChange={(mcpServers) => setForm((current) => ({ ...current, mcpServers }))}
+          />
         </section>
 
         <section className="config-section">

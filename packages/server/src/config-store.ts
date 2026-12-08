@@ -27,10 +27,12 @@ export function toConfigView(config: GlobalConfig, path: string): GlobalConfigVi
           has_api_key: config.model?.api_key !== undefined,
         };
   const image = config.sandbox?.image;
+  const servers = config.mcp?.servers;
   return {
     path,
     ...(image === undefined ? {} : { sandbox: { image } }),
     ...(model === undefined ? {} : { model }),
+    ...(servers === undefined || servers.length === 0 ? {} : { mcp: { servers } }),
   };
 }
 
@@ -77,6 +79,15 @@ export function applyConfigUpdate(current: GlobalConfig, patch: GlobalConfigUpda
       delete next.model;
     } else if (model.provider !== undefined) {
       next.model = model as GlobalConfig["model"];
+    }
+  }
+
+  if (patch.mcp !== undefined) {
+    // The patch carries the full server list; `[]` clears the block.
+    if (patch.mcp.servers.length === 0) {
+      delete next.mcp;
+    } else {
+      next.mcp = { servers: patch.mcp.servers };
     }
   }
 
