@@ -34,6 +34,7 @@ import {
   filtersActive,
   NODE_TYPE_LABELS,
 } from "./model.js";
+import { NodeDetailPanel } from "./NodeDetailPanel.js";
 import { RoutedEdge } from "./RoutedEdge.js";
 import type { RefSource } from "./refs.js";
 
@@ -107,11 +108,14 @@ export function CanvasPane({
   const [liveMessage, setLiveMessage] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
+  const [detailNodeId, setDetailNodeId] = useState<string | null>(null);
   const activeRef = useRef(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const flowInstanceRef = useRef<ReactFlowInstance<FlowNode, FlowEdge> | null>(null);
   const latestFlowRef = useRef<FlowGraph | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  /** Node-set signature of the last fitted layout; revision-only changes keep the viewport. */
+  const fittedSignatureRef = useRef<string | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision and reloadKey intentionally retrigger the fetch
   useEffect(() => {
@@ -323,6 +327,42 @@ export function CanvasPane({
     [onReferenceNode],
   );
 
+  const openDetail = useCallback((nodeId: string) => setDetailNodeId(nodeId), []);
+
+  // A geometry change (new nodes or a re-layout) refits the view; a revision
+  // that only rewrites text keeps the operator's current viewport.
+  const geometrySignature = useMemo(() => {
+    if (flow === null) return "";
+    return flow.nodes
+      .map((item) => `${item.id}:${Math.round(item.position.x)}:${Math.round(item.position.y)}`)
+      .join("|");
+  }, [flow]);
+
+  useEffect(() => {
+    if (geometrySignature === "") return;
+    if (fittedSignatureRef.current === geometrySignature) return;
+    const instance = flowInstanceRef.current;
+    if (instance === null) return;
+    fittedSignatureRef.current = geometrySignature;
+    void instance.fitView({ padding: 0.12, duration: 260 });
+  }, [geometrySignature]);
+
+  useEffect(() => {
+    if (detailNodeId === null) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setDetailNodeId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [detailNodeId]);
+
+  const detailNode =
+    detailNodeId === null
+      ? null
+      : (latestFlowRef.current?.nodes.find((item) => item.id === detailNodeId)?.data.node ?? null);
+
   const menuNode =
     menu === null
       ? null
@@ -421,12 +461,13 @@ export function CanvasPane({
                 flowInstanceRef.current = instance;
               }}
               onNodeContextMenu={handleNodeContextMenu}
+              onNodeClick={(_event, node) => openDetail(node.id)}
               onPaneClick={() => setMenu(null)}
               nodesDraggable={false}
               deleteKeyCode={null}
               fitView
               fitViewOptions={{ padding: 0.15 }}
-              minZoom={0.1}
+              minZoom={0.05}
               maxZoom={2}
               proOptions={{ hideAttribution: true }}
             >
@@ -435,6 +476,7 @@ export function CanvasPane({
               <MiniMap
                 pannable
                 zoomable
+                className="canvas-minimap"
                 nodeColor={(node: XYNode) => {
                   const graphNode = node.data?.node as { status?: NodeStatus } | undefined;
                   return graphNode?.status === undefined
@@ -445,7 +487,20 @@ export function CanvasPane({
             </ReactFlow>
           </div>
           {onReferenceNode !== undefined && (
-            <p className="canvas-hint">右键节点可将其引用到对话区</p>
+            <p className="canvas-hint">右键节点可将其引用到对话区；左键查看节点详情</p>
+          )}
+          {detailNode !== null && (
+            <NodeDetailPanel
+              key={detailNode.id}
+              node={detailNode}
+              onClose={() => setDetailNodeId(null)}
+              {...(onOpenRef === undefined
+                ? {}
+                : { onOpenRef: (ref: string) => onOpenRef(ref, { chain, nodeId: detailNode.id }) })}
+              {...(onReferenceNode === undefined
+                ? {}
+                : { onReference: () => referenceNode(detailNode.id) })}
+            />
           )}
         </>
       )}
@@ -470,6 +525,16 @@ export function CanvasPane({
             }}
           >
             <span aria-hidden="true">⌖</span> 聚焦节点
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setDetailNodeId(menu.nodeId);
+              setMenu(null);
+            }}
+          >
+            <span aria-hidden="true">▤</span> 查看详情
           </button>
           <button
             type="button"

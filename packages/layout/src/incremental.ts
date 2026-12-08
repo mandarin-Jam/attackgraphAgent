@@ -4,6 +4,7 @@ import {
   COLUMN_GAP,
   executeLayout,
   layoutEdges,
+  layoutForest,
   layoutGraph,
   structuralFingerprint,
 } from "./layout.js";
@@ -132,6 +133,23 @@ export async function layoutIncremental(
   }
 
   const positions = seedNodePositions(projection, previous, measure);
+
+  if (options.forest !== false) {
+    // The forest packer owns component placement, so hints are rebased per
+    // component inside `layoutForest` instead of being fed to one flat ELK run.
+    try {
+      const layout = await layoutForest(projection, measure, {
+        positions,
+        layoutOptions: {
+          ...INTERACTIVE_HINT_OPTIONS,
+          ...options.layoutOptions,
+        },
+      });
+      return { layout, strategy: "incremental" };
+    } catch {
+      return { layout: await layoutGraph(projection, options), strategy: "full" };
+    }
+  }
 
   try {
     const graph = buildElkGraph(projection, measure, {

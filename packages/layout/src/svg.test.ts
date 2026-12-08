@@ -99,10 +99,10 @@ describe("renderSvg", () => {
     expect(svg).toContain("↗ alpha/N1");
   });
 
-  it("renders the hidden-line marker", async () => {
+  it("renders the hidden-detail marker", async () => {
     const lines = Array.from({ length: 18 }, (_value, index) => `line ${index}`);
     const svg = await render(projection([node("N1", { lines })]));
-    expect(svg).toContain("… +6 lines");
+    expect(svg).toContain("… +18");
   });
 
   it("renders edges with a direction arrow and no text label", async () => {

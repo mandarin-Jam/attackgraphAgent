@@ -6,6 +6,9 @@ import { nodePlainText } from "./refs.js";
 
 export type CanvasFlowNode = Node<GraphNodeData, "graphNode">;
 
+/** One ref chip fits next to the id; the rest are counted. */
+const VISIBLE_REFS = 1;
+
 export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
   const { node } = data;
   const color = STATUS_COLORS[node.status];
@@ -31,7 +34,9 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
   // but do not compete for the breathing light.
   const liveRunning = node.status === "running";
   const suspended = node.status === "suspended";
-  const bodyLines = node.lines;
+  const refs = node.type === "communication" ? node.refs : [];
+  const hiddenRefs = Math.max(0, refs.length - VISIBLE_REFS);
+  const detailCount = node.lines.length;
 
   return (
     <div
@@ -78,44 +83,39 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
       </header>
 
       <div className="graph-node-body">
-        {node.title !== "" && (
-          <h4 className="graph-node-title" style={{ color }}>
-            {node.title}
-          </h4>
-        )}
-        {bodyLines.length > 0 && (
-          <ul className="graph-node-lines">
-            {bodyLines.map((line, index) => {
-              // biome-ignore lint/suspicious/noArrayIndexKey: lines are positional text without stable ids
-              return <li key={`${node.id}-line-${index}`}>{line}</li>;
-            })}
-          </ul>
-        )}
-        {node.refs.length > 0 && (
-          <div className="graph-node-refs">
-            {node.refs.map((ref) => (
-              <button
-                type="button"
-                className="ref-chip nodrag nopan"
-                key={ref}
-                title={`打开引用 ${ref}`}
-                onClick={(event) => {
-                  stop(event);
-                  data.onOpenRef?.(ref);
-                }}
-              >
-                ↗ {ref}
-              </button>
-            ))}
-          </div>
-        )}
+        <h4 className="graph-node-title" style={{ color }} title={node.title}>
+          {node.title}
+        </h4>
       </div>
+
+      <footer className="graph-node-footer">
+        {refs.slice(0, VISIBLE_REFS).map((ref) => (
+          <button
+            type="button"
+            className="ref-chip nodrag nopan"
+            key={ref}
+            title={`打开引用 ${ref}`}
+            onClick={(event) => {
+              stop(event);
+              data.onOpenRef?.(ref);
+            }}
+          >
+            ↗ {ref}
+          </button>
+        ))}
+        {hiddenRefs > 0 && <span className="graph-node-more">+{hiddenRefs}</span>}
+        {detailCount > 0 && (
+          <span className="graph-node-more" title={`${detailCount} 行详情`}>
+            详情 +{detailCount}
+          </span>
+        )}
+        <span className="graph-node-id" translate="no">
+          {node.id}
+        </span>
+      </footer>
 
       {liveRunning && <span className="graph-node-live" aria-hidden="true" />}
       {suspended && <span className="graph-node-suspended-dot" aria-hidden="true" />}
-      <span className="graph-node-id" translate="no">
-        {node.id}
-      </span>
       <span className="visually-hidden" role="status">
         {liveRunning ? "进行中" : suspended ? "已挂起" : copied ? "节点内容已复制到剪贴板" : ""}
       </span>

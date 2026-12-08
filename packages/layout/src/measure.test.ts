@@ -1,16 +1,15 @@
 import type { GraphNode } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
 import {
-  BODY_LINE_HEIGHT,
   CHAR_WIDTH_NARROW,
   CHAR_WIDTH_WIDE,
-  HEADER_HEIGHT,
   layoutNodeText,
+  MAX_TITLE_LINES,
   measureNode,
   measureText,
-  NODE_MAX_WIDTH,
-  NODE_MIN_WIDTH,
+  NODE_HEIGHT,
   NODE_PADDING_X,
+  NODE_WIDTH,
   wrapText,
 } from "./measure.js";
 
@@ -64,35 +63,29 @@ describe("wrapText", () => {
 });
 
 describe("layoutNodeText", () => {
-  it("applies the minimum width and a single title line", () => {
-    const layout = layoutNodeText(node());
-    expect(layout.width).toBe(NODE_MIN_WIDTH);
-    expect(layout.height).toBe(HEADER_HEIGHT + 24 + 20);
-    expect(layout.titleLines).toEqual(["short"]);
-    expect(layout.bodyLines).toEqual([]);
+  it("always returns the same fixed card box", () => {
+    const short = layoutNodeText(node());
+    const long = layoutNodeText(node({ title: "x".repeat(500), lines: ["a".repeat(500)] }));
+
+    expect(short.width).toBe(NODE_WIDTH);
+    expect(short.height).toBe(NODE_HEIGHT);
+    expect(long.width).toBe(NODE_WIDTH);
+    expect(long.height).toBe(NODE_HEIGHT);
   });
 
-  it("grows the width with content up to the maximum", () => {
-    const medium = layoutNodeText(node({ title: "x".repeat(30) }));
-    expect(medium.width).toBe(30 * CHAR_WIDTH_NARROW + NODE_PADDING_X * 2);
+  it("wraps the title and caps it to the card height", () => {
+    const layout = layoutNodeText(node({ title: "x".repeat(400) }));
 
-    const huge = layoutNodeText(node({ title: "x".repeat(500) }));
-    expect(huge.width).toBe(NODE_MAX_WIDTH);
+    expect(layout.titleLines).toHaveLength(MAX_TITLE_LINES);
+    expect(layout.hiddenTitleLines).toBeGreaterThan(0);
   });
 
-  it("wraps the title and counts wrapped body lines", () => {
-    const layout = layoutNodeText(node({ title: "x".repeat(120), lines: ["y".repeat(120), "z"] }));
-    expect(layout.titleLines.length).toBeGreaterThan(1);
-    expect(layout.bodyLines.length).toBeGreaterThanOrEqual(3);
-  });
-
-  it("caps visible body lines and reports the hidden count", () => {
-    const lines = Array.from({ length: 16 }, (_value, index) => `line ${index}`);
+  it("keeps detail lines off the card but reports their count", () => {
+    const lines = Array.from({ length: 7 }, (_value, index) => `line ${index}`);
     const layout = layoutNodeText(node({ lines }));
 
-    expect(layout.bodyLines).toHaveLength(12);
-    expect(layout.hiddenBodyLines).toBe(4);
-    expect(layout.height).toBe(HEADER_HEIGHT + 24 + 20 + (12 + 1) * BODY_LINE_HEIGHT);
+    expect(layout.detailLineCount).toBe(7);
+    expect(layout.titleLines.join("")).not.toContain("line 0");
   });
 
   it("renders ref chips only for communication nodes", () => {
@@ -100,7 +93,6 @@ describe("layoutNodeText", () => {
       node({ type: "communication", refs: ["alpha/N1", "beta"] }),
     );
     expect(communication.refs).toEqual(["↗ alpha/N1", "↗ beta"]);
-    expect(communication.height).toBeGreaterThan(layoutNodeText(node()).height);
 
     expect(layoutNodeText(node({ refs: ["alpha"] })).refs).toEqual([]);
   });
@@ -111,5 +103,7 @@ describe("layoutNodeText", () => {
       width: layoutNodeText(value).width,
       height: layoutNodeText(value).height,
     });
+    expect(measureNode(value)).toEqual({ width: NODE_WIDTH, height: NODE_HEIGHT });
+    expect(NODE_PADDING_X).toBeGreaterThan(0);
   });
 });

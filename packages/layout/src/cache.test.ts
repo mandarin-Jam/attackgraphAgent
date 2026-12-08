@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   FileLayoutCache,
   isLayoutFresh,
+  LAYOUT_SCHEMA_VERSION,
   LayoutCache,
   parseLayoutJson,
   serializeLayout,
@@ -67,7 +68,7 @@ describe("serializeLayout / parseLayoutJson", () => {
 
   it("writes a schema version", async () => {
     const text = serializeLayout(await sampleLayout());
-    expect(JSON.parse(text).v).toBe(1);
+    expect(JSON.parse(text).v).toBe(LAYOUT_SCHEMA_VERSION);
   });
 
   it("rejects corrupt JSON", () => {
@@ -76,10 +77,10 @@ describe("serializeLayout / parseLayoutJson", () => {
 
   it("rejects unsupported versions and extra fields", async () => {
     const value = JSON.parse(serializeLayout(await sampleLayout()));
-    value.v = 2;
+    value.v = LAYOUT_SCHEMA_VERSION + 1;
     expect(() => parseLayoutJson(JSON.stringify(value))).toThrowError(/invalid layout cache/);
 
-    value.v = 1;
+    value.v = LAYOUT_SCHEMA_VERSION;
     value.extra = true;
     expect(() => parseLayoutJson(JSON.stringify(value))).toThrowError(/invalid layout cache/);
   });

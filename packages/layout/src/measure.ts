@@ -1,4 +1,4 @@
-import type { GraphNode } from "@attackgraph/shared";
+﻿import type { GraphNode } from "@attackgraph/shared";
 import type { NodeMeasurement } from "./types.js";
 
 /**
@@ -8,18 +8,23 @@ import type { NodeMeasurement } from "./types.js";
 export const CHAR_WIDTH_NARROW = 8;
 export const CHAR_WIDTH_WIDE = 16;
 
-export const NODE_MIN_WIDTH = 220;
-export const NODE_MAX_WIDTH = 560;
 export const NODE_PADDING_X = 16;
+/**
+ * Cards are fixed-size so the canvas reads as a uniform grid: the summary is
+ * the only text on the card, everything else lives in the detail panel.
+ */
+export const NODE_WIDTH = 288;
+export const NODE_HEIGHT = 152;
 export const HEADER_HEIGHT = 34;
-export const TITLE_LINE_HEIGHT = 20;
-export const BODY_LINE_HEIGHT = 18;
-export const BODY_PADDING_Y = 12;
-export const REF_CHIP_HEIGHT = 22;
+export const TITLE_LINE_HEIGHT = 18;
+export const BODY_LINE_HEIGHT = 16;
+export const BODY_PADDING_Y = 10;
+export const NODE_FOOTER_HEIGHT = 20;
+export const REF_CHIP_HEIGHT = 18;
 
-/** Keep summaries readable without letting a single card dominate the canvas. */
-export const MAX_VISIBLE_BODY_LINES = 12;
 export const MAX_TITLE_LINES = 4;
+/** Chips rendered on the card; the full ref list stays in the detail panel. */
+export const MAX_VISIBLE_REFS = 1;
 
 function isWideCodePoint(codePoint: number): boolean {
   return (
@@ -91,49 +96,31 @@ export function wrapText(text: string, maxWidth: number): string[] {
 }
 
 export interface NodeTextLayout extends NodeMeasurement {
+  /** Wrapped title lines shown on the card (the card's only text). */
   titleLines: string[];
-  bodyLines: string[];
-  /** Number of wrapped body lines omitted by the display cap. */
-  hiddenBodyLines: number;
+  /** Title lines dropped by the display cap. */
+  hiddenTitleLines: number;
   /** `↗ chain/node` chips rendered for communication nodes. */
   refs: string[];
+  /** Detail lines kept out of the card and rendered in the detail panel. */
+  detailLineCount: number;
 }
 
 /** Shared by measurement (LAY-2) and the SVG renderer (LAY-5). */
 export function layoutNodeText(node: GraphNode): NodeTextLayout {
+  const contentWidth = NODE_WIDTH - NODE_PADDING_X * 2;
   const refs = node.type === "communication" ? node.refs.map((ref) => `↗ ${ref}`) : [];
 
-  let widest = measureText(node.title);
-  for (const line of node.lines) widest = Math.max(widest, measureText(line));
-  for (const ref of refs) widest = Math.max(widest, measureText(ref));
-
-  const width = Math.min(NODE_MAX_WIDTH, Math.max(NODE_MIN_WIDTH, widest + NODE_PADDING_X * 2));
-  const contentWidth = width - NODE_PADDING_X * 2;
-
-  const titleLines = wrapText(node.title, contentWidth).slice(0, MAX_TITLE_LINES);
-
-  const wrappedBody: string[] = [];
-  for (const line of node.lines) {
-    wrappedBody.push(...wrapText(line, contentWidth));
-  }
-  const bodyLines = wrappedBody.slice(0, MAX_VISIBLE_BODY_LINES);
-  const hiddenBodyLines = Math.max(0, wrappedBody.length - bodyLines.length);
-
-  const refsHeight = refs.length === 0 ? 0 : 8 + refs.length * REF_CHIP_HEIGHT;
-  const height =
-    HEADER_HEIGHT +
-    BODY_PADDING_Y * 2 +
-    titleLines.length * TITLE_LINE_HEIGHT +
-    (bodyLines.length + (hiddenBodyLines > 0 ? 1 : 0)) * BODY_LINE_HEIGHT +
-    refsHeight;
+  const wrappedTitle = wrapText(node.title, contentWidth);
+  const titleLines = wrappedTitle.slice(0, MAX_TITLE_LINES);
 
   return {
-    width,
-    height: Math.max(height, HEADER_HEIGHT + BODY_PADDING_Y * 2 + TITLE_LINE_HEIGHT),
+    width: NODE_WIDTH,
+    height: NODE_HEIGHT,
     titleLines,
-    bodyLines,
-    hiddenBodyLines,
+    hiddenTitleLines: Math.max(0, wrappedTitle.length - titleLines.length),
     refs,
+    detailLineCount: node.lines.length,
   };
 }
 

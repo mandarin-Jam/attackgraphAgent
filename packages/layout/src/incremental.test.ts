@@ -77,7 +77,7 @@ describe("seedNodePositions", () => {
       previous,
     );
 
-    expect(positions.get("N3")).toEqual({ x: 0 + 220 + 120, y: 40 });
+    expect(positions.get("N3")).toEqual({ x: 0 + 220 + 96, y: 40 });
   });
 
   it("places a new predecessor to the left of a known successor", () => {
@@ -86,7 +86,7 @@ describe("seedNodePositions", () => {
       previous,
     );
 
-    expect(positions.get("N0")).toEqual({ x: Math.max(0, 0 - 120 - 220), y: 40 });
+    expect(positions.get("N0")).toEqual({ x: Math.max(0, 0 - 96 - 220), y: 40 });
   });
 
   it("does not seed known or archived nodes", () => {

@@ -13,6 +13,15 @@ describe("node.add", () => {
     expect(parsed.refs).toEqual([]);
   });
 
+  it("requires a non-empty title", () => {
+    expect(NodeAddSchema.safeParse({ type: "fact", status: "ready", title: "" }).success).toBe(
+      false,
+    );
+    expect(
+      NodeAddSchema.safeParse({ type: "fact", status: "ready", title: "  结论一句话  " }).success,
+    ).toBe(true);
+  });
+
   it("accepts suspicion nodes", () => {
     const parsed = NodeAddSchema.safeParse({
       type: "suspicion",

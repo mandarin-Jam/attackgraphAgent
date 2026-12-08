@@ -83,3 +83,18 @@ describe("CanvasPane node reference", () => {
     expect(screen.queryByRole("button", { name: /引用到对话/ })).toBeNull();
   });
 });
+
+describe("CanvasPane node detail", () => {
+  it("opens the detail panel on click and closes it with Escape", async () => {
+    render(<CanvasPane taskId="task-1" chain="root" revision={1} client={client} />);
+
+    const card = await screen.findByText("登录接口");
+    fireEvent.click(card);
+
+    const panel = await screen.findByRole("region", { name: "节点 N1 详情" });
+    expect(panel.textContent).toContain("POST /login");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "节点 N1 详情" })).toBeNull();
+  });
+});

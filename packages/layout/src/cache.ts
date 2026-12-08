@@ -10,7 +10,7 @@ import { z } from "zod";
 import { structuralFingerprint } from "./layout.js";
 import type { LayoutResult } from "./types.js";
 
-export const LAYOUT_SCHEMA_VERSION = 1 as const;
+export const LAYOUT_SCHEMA_VERSION = 2 as const;
 
 const LayoutPointSchema = z.strictObject({ x: z.number(), y: z.number() });
 

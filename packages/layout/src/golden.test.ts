@@ -6,8 +6,8 @@ import { layoutGraph } from "./layout.js";
 import { renderSvg } from "./svg.js";
 
 /** Update only for an intentional layout/render change (DESIGN F.5.3). */
-const GOLDEN_LAYOUT_HASH = "487eed649eade62abf72f2d79da8c4035f8f431db4f2c3b301abe0141c352830";
-const GOLDEN_SVG_HASH = "e707c0d94af32dc04f106e354153e28ba09ef1e8e49ef1a5bda7c3a1b73d915c";
+const GOLDEN_LAYOUT_HASH = "d6cdeaec921693db9fbb84c1cfa18567f41a7eb8cab44a83567b657f119eb953";
+const GOLDEN_SVG_HASH = "22c0d6fef589489566b926adbe025778c13cccf5c9c1fc5a0861d50edef5a20f";
 
 describe("LAY-6 golden layout", () => {
   it("reproduces the golden layout hash byte for byte", async () => {

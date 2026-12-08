@@ -50,6 +50,8 @@ export interface LayoutOptions {
   measure?: NodeMeasurer;
   /** Additional ELK layout options; merged over the frozen defaults. */
   layoutOptions?: Readonly<Record<string, string>>;
+  /** Default true: pack connected components as a horizontal forest. */
+  forest?: boolean;
 }
 
 export type LayoutStrategy = "cached" | "incremental" | "full";

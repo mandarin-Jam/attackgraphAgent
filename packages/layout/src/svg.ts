@@ -1,10 +1,12 @@
-import type { GraphEdge, GraphNode, GraphProjection, NodeStatus } from "@attackgraph/shared";
+﻿import type { GraphEdge, GraphNode, GraphProjection, NodeStatus } from "@attackgraph/shared";
 import {
   BODY_LINE_HEIGHT,
   BODY_PADDING_Y,
   HEADER_HEIGHT,
   layoutNodeText,
+  MAX_VISIBLE_REFS,
   measureText,
+  NODE_FOOTER_HEIGHT,
   NODE_PADDING_X,
   REF_CHIP_HEIGHT,
   TITLE_LINE_HEIGHT,
@@ -16,7 +18,6 @@ const BACKGROUND = "#0a0b0f";
 const NODE_FILL = "#10141c";
 const NODE_HEADER_FILL = "#161b24";
 const NODE_BORDER = "#2a3140";
-const TEXT = "#e6e8ee";
 const MUTED = "#9aa0b0";
 const REF_BORDER = "#3a4150";
 
@@ -251,48 +252,37 @@ function renderNode(node: GraphNode, box: LayoutNodeBox): string {
         x: textX,
         y: y - 5,
         fill: color,
-        "font-size": 14,
+        "font-size": 13,
         "font-weight": 700,
         "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
       })}>${escapeXml(line)}</text>`,
     );
   }
 
-  for (const line of textLayout.bodyLines) {
+  const detailCount = textLayout.detailLineCount + textLayout.hiddenTitleLines;
+  if (detailCount > 0) {
     y += BODY_LINE_HEIGHT;
     parts.push(
       `<text ${attrs({
         x: textX,
-        y: y - 4,
-        fill: TEXT,
-        "font-size": 12,
-        "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
-      })}>${escapeXml(line)}</text>`,
-    );
-  }
-
-  if (textLayout.hiddenBodyLines > 0) {
-    y += BODY_LINE_HEIGHT;
-    parts.push(
-      `<text ${attrs({
-        x: textX,
-        y: y - 4,
+        y: y - 3,
         fill: MUTED,
         "font-size": 11,
         "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
-      })}>… +${textLayout.hiddenBodyLines} lines</text>`,
+      })}>… +${detailCount}</text>`,
     );
   }
 
-  const refsHeight =
-    textLayout.refs.length === 0 ? 0 : 8 + textLayout.refs.length * REF_CHIP_HEIGHT;
-  let refY = box.y + box.height - refsHeight;
-  for (const ref of textLayout.refs) {
+  const footerY = box.y + box.height - NODE_FOOTER_HEIGHT;
+  const shownRefs = textLayout.refs.slice(0, MAX_VISIBLE_REFS);
+  let refX = textX;
+  for (const ref of shownRefs) {
+    const chipWidth = Math.min(measureText(ref) * 0.72 + 12, textWidth - 44);
     parts.push(
       `<rect ${attrs({
-        x: textX,
-        y: refY,
-        width: textWidth,
+        x: refX,
+        y: footerY + 2,
+        width: chipWidth,
         height: REF_CHIP_HEIGHT - 4,
         rx: 4,
         fill: "none",
@@ -300,20 +290,20 @@ function renderNode(node: GraphNode, box: LayoutNodeBox): string {
         "stroke-width": 1,
       })} />`,
       `<text ${attrs({
-        x: textX + 6,
-        y: refY + 13,
+        x: refX + 5,
+        y: footerY + 13,
         fill: MUTED,
         "font-size": 10,
         "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
       })}>${escapeXml(ref)}</text>`,
     );
-    refY += REF_CHIP_HEIGHT;
+    refX += chipWidth + 6;
   }
 
   parts.push(
     `<text ${attrs({
       x: box.x + box.width - 8,
-      y: box.y + box.height - 6,
+      y: footerY + 14,
       fill: MUTED,
       "font-size": 9,
       "text-anchor": "end",
