@@ -1,50 +1,91 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   clearLogs,
+  fetchRemoteLogs,
   getLogs,
   type LogEntry,
   type LogLevel,
+  mergeEntries,
   subscribeLogs,
 } from "../logs/log-store.js";
+import { SandboxShell, type SandboxTerminalApi } from "./SandboxShell.js";
 
 /**
- * 底部输出栏：展示界面运行期的系统信息与错误日志。
- *
- * 日志来源是模块级 `log-store`，任何组件都可以写入；这里只负责展示、
- * 过滤与清空。面板常驻在外壳底部，折叠后只保留标题条。
+ * 底部输出栏：展示界面运行期的系统信息与错误日志，并提供进入任务容器
+ * 的沙箱终端。日志来源是模块级 `log-store`，任何组件都可以写入；
+ * 面板常驻在外壳底部，折叠后只保留标题条。
  */
 
 export interface OutputPanelProps {
   collapsed: boolean;
   onToggle: () => void;
+  /** 当前选中的任务；沙箱终端在任务容器内运行。 */
+  taskId?: string | null;
+  /** 沙箱终端通道；缺省时 shell 页提示不可用。 */
+  sandbox?: SandboxTerminalApi;
 }
 
 const LEVEL_LABELS: Readonly<Record<LogLevel, string>> = Object.freeze({
+  debug: "调试",
   info: "信息",
   warn: "警告",
   error: "错误",
 });
 
-const FILTERS = ["all", "error"] as const;
+const FILTERS = ["all", "warn", "error"] as const;
 type Filter = (typeof FILTERS)[number];
+type Tab = "logs" | "shell";
 
-function clockOf(at: number): string {
+function clockOf(at: string): string {
   const date = new Date(at);
   const pad = (value: number): string => String(value).padStart(2, "0");
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-export function OutputPanel({ collapsed, onToggle }: OutputPanelProps) {
-  const entries = useSyncExternalStore(subscribeLogs, getLogs, getLogs);
+export function OutputPanel({ collapsed, onToggle, taskId = null, sandbox }: OutputPanelProps) {
+  const local = useSyncExternalStore(subscribeLogs, getLogs, getLogs);
+  const [remote, setRemote] = useState<readonly LogEntry[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
+  const [tab, setTab] = useState<Tab>("logs");
   const listRef = useRef<HTMLDivElement | null>(null);
   const stickToBottom = useRef(true);
 
-  const visible = useMemo(
-    () => (filter === "error" ? entries.filter((entry) => entry.level === "error") : entries),
-    [entries, filter],
-  );
+  const entries = useMemo(() => mergeEntries(local, remote), [local, remote]);
+
+  // 主进程日志（含历史文件）只在面板展开时轮询，折叠后不做无用请求。
+  useEffect(() => {
+    if (collapsed) return;
+    let active = true;
+    const pull = (): void => {
+      void fetchRemoteLogs({ limit: 2000 }).then((records) => {
+        if (!active) return;
+        setRemote(
+          records.map((record) => ({
+            id: record.id,
+            at: record.at,
+            level: record.level,
+            source: record.source === "ui" ? record.scope : `${record.source}/${record.scope}`,
+            message: record.message,
+          })),
+        );
+      });
+    };
+    pull();
+    const timer = window.setInterval(pull, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [collapsed]);
+
+  const visible = useMemo(() => {
+    if (filter === "all") return entries;
+    if (filter === "warn")
+      return entries.filter((entry) => entry.level !== "info" && entry.level !== "debug");
+    return entries.filter((entry) => entry.level === "error");
+  }, [entries, filter]);
   const errorCount = entries.filter((entry) => entry.level === "error").length;
+  const warnCount = entries.filter((entry) => entry.level === "warn").length;
 
   // 有新日志时，只有用户本来就停在底部才自动滚动，避免打断向上翻看。
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when entries change
@@ -73,32 +114,64 @@ export function OutputPanel({ collapsed, onToggle }: OutputPanelProps) {
           </span>
           输出
           {errorCount > 0 && <span className="output-panel-error-count">{errorCount}</span>}
+          {errorCount === 0 && warnCount > 0 && (
+            <span className="output-panel-warn-count">{warnCount}</span>
+          )}
         </button>
 
-        <div className="output-panel-actions">
-          {FILTERS.map((value) => (
+        <div className="output-panel-tabs" role="tablist" aria-label="输出视图">
+          {(
+            [
+              { id: "logs", label: "日志" },
+              { id: "shell", label: "沙箱" },
+            ] as const
+          ).map((item) => (
             <button
               type="button"
-              key={value}
-              className={`output-panel-filter${filter === value ? " is-active" : ""}`}
-              onClick={() => setFilter(value)}
-              aria-pressed={filter === value}
+              key={item.id}
+              role="tab"
+              aria-selected={tab === item.id}
+              className={`output-panel-tab${tab === item.id ? " is-active" : ""}`}
+              onClick={() => setTab(item.id)}
             >
-              {value === "all" ? "全部" : "仅错误"}
+              {item.label}
             </button>
           ))}
-          <button
-            type="button"
-            className="output-panel-clear"
-            onClick={clearLogs}
-            disabled={entries.length === 0}
-          >
-            清空
-          </button>
+        </div>
+
+        <div className="output-panel-actions">
+          {tab === "logs" &&
+            FILTERS.map((value) => (
+              <button
+                type="button"
+                key={value}
+                className={`output-panel-filter${filter === value ? " is-active" : ""}`}
+                onClick={() => setFilter(value)}
+                aria-pressed={filter === value}
+              >
+                {value === "all" ? "全部" : value === "warn" ? "警告+" : "仅错误"}
+              </button>
+            ))}
+          {tab === "logs" && (
+            <button
+              type="button"
+              className="output-panel-clear"
+              onClick={clearLogs}
+              disabled={entries.length === 0}
+            >
+              清空
+            </button>
+          )}
         </div>
       </div>
 
-      {!collapsed && (
+      {!collapsed && tab === "shell" && (
+        <div className="output-panel-body output-panel-shell">
+          <SandboxShell taskId={taskId} api={sandbox} />
+        </div>
+      )}
+
+      {!collapsed && tab === "logs" && (
         <div
           className="output-panel-body"
           ref={listRef}

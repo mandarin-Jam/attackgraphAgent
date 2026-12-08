@@ -3,6 +3,7 @@ export * from "./constants.js";
 export * from "./errors.js";
 export * from "./events.js";
 export * from "./graph.js";
+export * from "./logging.js";
 export * from "./mailbox.js";
 export * from "./models.js";
 export * from "./ontology.js";
