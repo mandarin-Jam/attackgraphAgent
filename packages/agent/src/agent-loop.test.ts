@@ -33,21 +33,17 @@ class FakeRunPort implements AgentRunPort {
 
 const success = (output = "完成"): AgentRunOutcome => ({
   output,
-  usage: { inputTokens: 100, outputTokens: 20 },
-  turns: 1,
   serializedState: `state:${output}`,
 });
 
 describe("SingleAgentLoop", () => {
-  it("runs to completion and accounts turns and tokens", async () => {
+  it("runs to completion and stores the output and serialized state", async () => {
     const port = new FakeRunPort(async () => success());
     const loop = new SingleAgentLoop({ runner: port, prompt: "开始" });
     const result = await loop.start();
 
     expect(result.status).toBe("completed");
     expect(result.output).toBe("完成");
-    expect(result.turns).toBe(1);
-    expect(result.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
     expect(result.serializedState).toBe("state:完成");
     expect(port.calls[0]).toMatchObject({
       prompt: "开始",
@@ -206,7 +202,6 @@ describe("SingleAgentLoop", () => {
     await loop.start();
 
     expect(statuses).toEqual(["running", "completed"]);
-    expect(snapshots[1]?.turns).toBe(1);
   });
 });
 
@@ -327,7 +322,6 @@ describe("SDK wiring", () => {
         run: async () => ({
           finalOutput: { ok: true },
           state: {
-            usage: { inputTokens: 5, outputTokens: 2, requests: 1 },
             toString: () => "serialized",
           },
         }),
@@ -345,8 +339,6 @@ describe("SDK wiring", () => {
 
     expect(outcome).toEqual({
       output: '{"ok":true}',
-      usage: { inputTokens: 5, outputTokens: 2 },
-      turns: 1,
       serializedState: "serialized",
     });
   });
