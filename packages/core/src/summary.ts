@@ -100,7 +100,7 @@ export function planSummary(input: SummaryInput): SummaryPlan {
     }
   }
 
-  const summaryId = nextNodeId(new Set(nodeById.keys()));
+  const summaryId = nextNodeId(new Set(nodeById.keys()), "milestone");
   const events: NewEventInput[] = [
     {
       op: "node.add",

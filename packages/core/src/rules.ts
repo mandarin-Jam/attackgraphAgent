@@ -12,7 +12,7 @@ import {
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import type { NewEventInput } from "./event-log.js";
-import { nextMilestoneNodeId } from "./ids.js";
+import { nextNodeId } from "./ids.js";
 
 export const RULE_STATUSES = ["success", "partial", "ready"] as const;
 
@@ -296,7 +296,7 @@ export function detectionsToEvents(
   const events: NewEventInput[] = [];
 
   for (const detection of detections) {
-    const id = nextMilestoneNodeId(used, detection.kind);
+    const id = nextNodeId(used, "milestone");
     used.add(id);
 
     events.push({

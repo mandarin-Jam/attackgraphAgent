@@ -69,21 +69,21 @@ describe("planSummary", () => {
       status: "partial",
     });
 
-    expect(plan.summaryId).toBe("N4");
+    expect(plan.summaryId).toBe("M1");
     expect(plan.targetNodeIds).toEqual(["N2", "N3"]);
     expect(plan.events).toEqual([
       {
         op: "node.add",
         data: {
-          id: "N4",
+          id: "M1",
           type: "milestone",
           status: "partial",
           title: "Task summary",
           lines: ["did the thing"],
         },
       },
-      { op: "edge.add", data: { from: "N2", to: "N4", kind: "success" } },
-      { op: "edge.add", data: { from: "N3", to: "N4", kind: "success" } },
+      { op: "edge.add", data: { from: "N2", to: "M1", kind: "success" } },
+      { op: "edge.add", data: { from: "N3", to: "M1", kind: "success" } },
     ]);
   });
 
@@ -95,7 +95,13 @@ describe("planSummary", () => {
 
     expect(plan.events[0]).toEqual({
       op: "node.add",
-      data: { id: "N2", type: "milestone", status: "success", title: "Done", lines: [] },
+      data: {
+        id: "M1",
+        type: "milestone",
+        status: "success",
+        title: "Done",
+        lines: [],
+      },
     });
   });
 
@@ -143,7 +149,7 @@ describe("planSummary", () => {
 
   it("creates only the report node for an empty graph", () => {
     const plan = planSummary({ projection: projection([]), title: "Empty" });
-    expect(plan.summaryId).toBe("N1");
+    expect(plan.summaryId).toBe("M1");
     expect(plan.events).toHaveLength(1);
   });
 
@@ -176,10 +182,10 @@ describe("planSummary", () => {
     log.append(plan.events);
 
     const replayed = projectEvents(log.getEvents());
-    expect(replayed.nodes.at(-1)).toMatchObject({ id: "N3", type: "milestone", title: "Summary" });
+    expect(replayed.nodes.at(-1)).toMatchObject({ id: "M1", type: "milestone", title: "Summary" });
     expect(replayed.edges).toContainEqual({
       from: "N2",
-      to: "N3",
+      to: "M1",
       kind: "success",
       style: "",
     });

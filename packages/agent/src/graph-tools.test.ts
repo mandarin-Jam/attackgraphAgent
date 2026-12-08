@@ -38,14 +38,14 @@ describe("graph_add", () => {
         { type: "action", status: "success", title: "扫描端口" },
         { type: "fact", status: "success", title: "发现 443" },
       ],
-      edges: [{ from: "N1", to: "N2" }],
+      edges: [{ from: "A1", to: "F1" }],
     });
 
-    expect(result.ids).toEqual(["N1", "N2"]);
+    expect(result.ids).toEqual(["A1", "F1"]);
     expect(result.revision).toBe(3);
     const projection = store.projection();
     expect(projection.nodes.map((node) => node.title)).toEqual(["扫描端口", "发现 443"]);
-    expect(projection.edges[0]).toMatchObject({ from: "N1", to: "N2" });
+    expect(projection.edges[0]).toMatchObject({ from: "A1", to: "F1" });
   });
 
   it("honors explicit ids and skips ids already in use", async () => {
@@ -58,17 +58,21 @@ describe("graph_add", () => {
     });
 
     expect(first.ids).toEqual(["scan"]);
-    expect(second.ids).toEqual(["N1"]);
+    expect(second.ids).toEqual(["A1"]);
   });
 
   it("suspends an older running node when a new running node starts", async () => {
     const { store, service } = setup();
-    await service.add({ nodes: [{ type: "intent", status: "running", title: "先看登录" }] });
-    await service.add({ nodes: [{ type: "action", status: "running", title: "执行 curl" }] });
+    await service.add({
+      nodes: [{ type: "intent", status: "running", title: "先看登录" }],
+    });
+    await service.add({
+      nodes: [{ type: "action", status: "running", title: "执行 curl" }],
+    });
 
     const nodes = store.projection().nodes;
-    expect(nodes.find((node) => node.id === "N1")?.status).toBe("suspended");
-    expect(nodes.find((node) => node.id === "N2")?.status).toBe("running");
+    expect(nodes.find((node) => node.id === "I1")?.status).toBe("suspended");
+    expect(nodes.find((node) => node.id === "A1")?.status).toBe("running");
   });
 
   it("suspends the current focus when another node is resumed", async () => {
@@ -79,11 +83,11 @@ describe("graph_add", () => {
         { type: "action", status: "running", title: "当前动作" },
       ],
     });
-    await service.update({ id: "N1", status: "running" });
+    await service.update({ id: "I1", status: "running" });
 
     const nodes = store.projection().nodes;
-    expect(nodes.find((node) => node.id === "N1")?.status).toBe("running");
-    expect(nodes.find((node) => node.id === "N2")?.status).toBe("suspended");
+    expect(nodes.find((node) => node.id === "I1")?.status).toBe("running");
+    expect(nodes.find((node) => node.id === "A1")?.status).toBe("suspended");
   });
 
   it("rejects multiple running nodes in one batch", async () => {
@@ -101,7 +105,10 @@ describe("graph_add", () => {
   it("rejects a mismatched chain", async () => {
     const { service } = setup();
     await expect(
-      service.add({ chain: "other", nodes: [{ type: "action", status: "success", title: "x" }] }),
+      service.add({
+        chain: "other",
+        nodes: [{ type: "action", status: "success", title: "x" }],
+      }),
     ).rejects.toThrow(/chain does not match/);
   });
 
@@ -124,7 +131,7 @@ describe("graph_add", () => {
     const first = await service.add(input);
     const second = await service.add(input);
 
-    expect(first.ids).toEqual(["N1"]);
+    expect(first.ids).toEqual(["A1"]);
     expect(first.revision).toBe(1);
     expect(second.duplicates).toBe(1);
     expect(second.revision).toBe(1);
@@ -135,8 +142,10 @@ describe("graph_add", () => {
 describe("graph_update", () => {
   it("finishes a running node", async () => {
     const { store, service } = setup();
-    await service.add({ nodes: [{ type: "action", status: "running", title: "利用" }] });
-    const result = await service.update({ id: "N1", status: "success", lines: ["拿到 shell"] });
+    await service.add({
+      nodes: [{ type: "action", status: "running", title: "利用" }],
+    });
+    const result = await service.update({ id: "A1", status: "success", lines: ["拿到 shell"] });
 
     expect(result).toMatchObject({ revision: 2, changed: true, duplicates: 0 });
     expect(store.projection().nodes[0]).toMatchObject({
@@ -147,8 +156,10 @@ describe("graph_update", () => {
 
   it("requires at least one changed field", async () => {
     const { service } = setup();
-    await service.add({ nodes: [{ type: "action", status: "running", title: "利用" }] });
-    await expect(service.update({ id: "N1" })).rejects.toThrow(/at least one field/);
+    await service.add({
+      nodes: [{ type: "action", status: "running", title: "利用" }],
+    });
+    await expect(service.update({ id: "A1" })).rejects.toThrow(/at least one field/);
   });
 });
 
@@ -160,15 +171,15 @@ describe("graph_summary", () => {
         { type: "action", status: "success", title: "侦察" },
         { type: "fact", status: "success", title: "发现入口" },
       ],
-      edges: [{ from: "N1", to: "N2" }],
+      edges: [{ from: "A1", to: "F1" }],
     });
     const summary = await service.summary({ title: "任务完成", lines: ["已获取 flag"] });
 
-    expect(summary.summary_id).toBe("N3");
-    expect(summary.node_ids).toEqual(["N2"]);
+    expect(summary.summary_id).toBe("M1");
+    expect(summary.node_ids).toEqual(["F1"]);
     const projection = store.projection();
-    expect(projection.nodes.at(-1)).toMatchObject({ id: "N3", type: "milestone" });
-    expect(projection.edges).toContainEqual(expect.objectContaining({ from: "N2", to: "N3" }));
+    expect(projection.nodes.at(-1)).toMatchObject({ id: "M1", type: "milestone" });
+    expect(projection.edges).toContainEqual(expect.objectContaining({ from: "F1", to: "M1" }));
   });
 
   it("supports an explicit node subset", async () => {
@@ -179,8 +190,8 @@ describe("graph_summary", () => {
         { type: "action", status: "success", title: "B" },
       ],
     });
-    const summary = await service.summary({ title: "总结", node_ids: ["N1"] });
-    expect(summary.node_ids).toEqual(["N1"]);
+    const summary = await service.summary({ title: "总结", node_ids: ["A1"] });
+    expect(summary.node_ids).toEqual(["A1"]);
   });
 });
 
@@ -192,7 +203,7 @@ describe("graph_link", () => {
       refs: ["recon/N2"],
     });
 
-    expect(result.id).toBe("N1");
+    expect(result.id).toBe("C1");
     expect(store.projection().nodes[0]).toMatchObject({
       type: "communication",
       refs: ["recon/N2"],
@@ -208,7 +219,7 @@ describe("graph_link", () => {
 describe("graph_observe", () => {
   it("records a low-level observation without creating a node", async () => {
     const { store, service } = setup();
-    const result = await service.observe({ kind: "http", summary: "200 OK on /admin" });
+    const result = await service.observe({ kind: "http", summary: "GET / 返回 200" });
     expect(result.revision).toBe(1);
     expect(result.detections).toEqual([]);
     expect(store.projection().nodes).toHaveLength(0);
@@ -234,9 +245,9 @@ describe("graph_status", () => {
       suspended: 0,
       milestones: 0,
     });
-    expect(status.running.map((node) => node.id)).toEqual(["N1"]);
+    expect(status.running.map((node) => node.id)).toEqual(["A1"]);
     expect(status.isolated).toHaveLength(3);
-    expect(status.refs).toEqual([{ id: "N3", refs: ["other/N1"] }]);
+    expect(status.refs).toEqual([{ id: "C1", refs: ["other/N1"] }]);
     expect(status.hints.join("\n")).toContain("running");
     expect(status.hints.join("\n")).toContain("没有连线");
   });
@@ -246,11 +257,11 @@ describe("graph_status", () => {
     const added = await service.add({
       nodes: [{ type: "action", status: "running", title: "执行中" }],
     });
-    await service.update({ id: added.ids[0] ?? "N1", status: "suspended" });
+    await service.update({ id: added.ids[0] ?? "A1", status: "suspended" });
 
     const status = service.status();
     expect(status.counts).toMatchObject({ running: 0, suspended: 1 });
-    expect(status.suspended.map((node) => node.id)).toEqual(["N1"]);
+    expect(status.suspended.map((node) => node.id)).toEqual(["A1"]);
     expect(status.hints.join("\n")).toContain("suspended");
   });
 

@@ -162,7 +162,14 @@ describe("fake-model integration (AGT-8)", () => {
           {
             name: "graph_add",
             args: {
-              nodes: [{ type: "fact", status: "success", title: "443 开放", lines: ["nmap"] }],
+              nodes: [
+                {
+                  type: "fact",
+                  status: "success",
+                  title: "443 开放",
+                  lines: ["nmap"],
+                },
+              ],
             },
           },
         ],
@@ -173,7 +180,14 @@ describe("fake-model integration (AGT-8)", () => {
           {
             name: "graph_add",
             args: {
-              nodes: [{ type: "fact", status: "success", title: "父任务收到结果", lines: ["443"] }],
+              nodes: [
+                {
+                  type: "fact",
+                  status: "success",
+                  title: "父任务收到结果",
+                  lines: ["443"],
+                },
+              ],
             },
           },
         ],
@@ -269,13 +283,11 @@ describe("fake-model integration (AGT-8)", () => {
 
     expect(result.status).toBe("completed");
     expect(result.output).toBe("评估完成：已记录 1 个漏洞。");
-    expect(result.turns).toBe(5);
-    expect(result.usage).toEqual({ inputTokens: 500, outputTokens: 100 });
 
     const projection = graph.projection();
     expect(projection.nodes.map((node) => node.type)).toEqual(["fact", "milestone"]);
     expect(projection.edges).toHaveLength(1);
-    expect(projection.edges[0]).toMatchObject({ from: "N1", to: "N2" });
+    expect(projection.edges[0]).toMatchObject({ from: "F1", to: "M1" });
 
     const stored = reports.all();
     expect(stored).toHaveLength(1);

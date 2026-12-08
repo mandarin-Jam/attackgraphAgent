@@ -53,14 +53,14 @@ describe("chain metadata", () => {
 });
 
 describe("node projection", () => {
-  it("auto-assigns N1, N2 and honors explicit ids", () => {
+  it("auto-assigns type-prefixed ids and honors explicit ids", () => {
     const projection = project([
       { op: "node.add", data: { type: "fact", status: "success", title: "one" } },
       { op: "node.add", data: { type: "fact", status: "success", title: "two" } },
       { op: "node.add", data: { id: "V9", type: "fact", status: "ready", title: "host" } },
     ]);
 
-    expect(projection.nodes.map((node) => node.id)).toEqual(["N1", "N2", "V9"]);
+    expect(projection.nodes.map((node) => node.id)).toEqual(["F1", "F2", "V9"]);
     expect(projection.nodes.every((node) => node.archived)).toBe(false);
     expect(projection.nodes.every((node) => node.significance === null)).toBe(true);
   });
@@ -187,7 +187,7 @@ describe("milestone projection", () => {
       },
     ]);
 
-    expect(projection.nodes.map((node) => node.id)).toEqual(["FLAG", "FLAG2"]);
+    expect(projection.nodes.map((node) => node.id)).toEqual(["M1", "M2"]);
     expect(projection.nodes[0]?.type).toBe("milestone");
     expect(projection.nodes[0]?.significance).toEqual({
       kind: "flag",
@@ -196,7 +196,7 @@ describe("milestone projection", () => {
     });
   });
 
-  it("uses MS ids and evidence lines for non-flag milestones", () => {
+  it("uses M ids and evidence lines for non-flag milestones", () => {
     const projection = project([
       {
         op: "milestone.add",
@@ -210,7 +210,7 @@ describe("milestone projection", () => {
     ]);
 
     expect(projection.nodes[0]).toMatchObject({
-      id: "MS1",
+      id: "M1",
       status: "success",
       lines: ["uid=0(root) gid=0(root)"],
     });

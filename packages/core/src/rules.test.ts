@@ -349,7 +349,7 @@ describe("detectionsToEvents", () => {
           significance: { kind: "flag", value: "POCTF{a}", rule_id: "r1" },
         },
       },
-      { op: "edge.add", data: { from: "N1", to: "FLAG", kind: "success" } },
+      { op: "edge.add", data: { from: "N1", to: "M1", kind: "success" } },
       {
         op: "milestone.add",
         data: {
@@ -358,7 +358,7 @@ describe("detectionsToEvents", () => {
           significance: { kind: "root", value: "uid=0", rule_id: "r1" },
         },
       },
-      { op: "edge.add", data: { from: "N1", to: "MS1", kind: "success" } },
+      { op: "edge.add", data: { from: "N1", to: "M2", kind: "success" } },
     ]);
   });
 
@@ -370,10 +370,10 @@ describe("detectionsToEvents", () => {
     expect(events[0]?.op).toBe("milestone.add");
   });
 
-  it("skips milestone ids that already exist", () => {
+  it("continues the type-prefixed milestone count", () => {
     const events = detectionsToEvents(
       [detection("flag", "a"), detection("flag", "b"), detection("root", "c")],
-      { triggerNodeId: "N1", existingNodeIds: new Set(["N1", "FLAG", "MS1"]) },
+      { triggerNodeId: "N1", existingNodeIds: new Set(["N1", "M4"]) },
     );
 
     const ids = events.flatMap((event) => {
@@ -381,6 +381,6 @@ describe("detectionsToEvents", () => {
       const data = event.data as { to: string };
       return [data.to];
     });
-    expect(ids).toEqual(["FLAG2", "FLAG3", "MS2"]);
+    expect(ids).toEqual(["M5", "M6", "M7"]);
   });
 });

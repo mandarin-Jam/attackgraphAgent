@@ -122,7 +122,7 @@ describe("golden: full task lifecycle", () => {
         archived: false,
       },
       {
-        id: "MS1",
+        id: "M1",
         type: "milestone",
         status: "success",
         title: "CVE-2024-6387 on N2",
@@ -136,7 +136,7 @@ describe("golden: full task lifecycle", () => {
         archived: false,
       },
       {
-        id: "N3",
+        id: "M2",
         type: "milestone",
         status: "success",
         title: "Task complete",
@@ -148,8 +148,8 @@ describe("golden: full task lifecycle", () => {
     ],
     edges: [
       { from: "N1", to: "N2", kind: "ready", style: "" },
-      { from: "N2", to: "MS1", kind: "success", style: "" },
-      { from: "MS1", to: "N3", kind: "success", style: "" },
+      { from: "N2", to: "M1", kind: "success", style: "" },
+      { from: "M1", to: "M2", kind: "success", style: "" },
     ],
     revision: 11,
   };
@@ -203,7 +203,7 @@ describe("golden: full task lifecycle", () => {
     expect(first.revision).toBe(3);
     expect(second.revision).toBe(3);
     expect(second.duplicates).toBe(batch.length);
-    expect(projectEvents(log.getEvents()).nodes.map((node) => node.id)).toEqual(["N1", "N2"]);
+    expect(projectEvents(log.getEvents()).nodes.map((node) => node.id)).toEqual(["N1", "M1"]);
   });
 });
 
