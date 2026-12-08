@@ -5,10 +5,9 @@ import { SEVERITY_LABELS, SEVERITY_ORDER } from "../components/PocPanel.js";
 export interface VulnPaneClient {
   listVulnerabilities(query?: {
     severity?: string;
-    scope?: "current" | "all";
     limit?: number;
   }): Promise<{ total: number; items: IndexedVulnerability[] }>;
-  vulnerabilityStats?(scope?: "current" | "all"): Promise<VulnStats>;
+  vulnerabilityStats?(): Promise<VulnStats>;
 }
 
 export interface VulnPaneProps {
@@ -39,7 +38,6 @@ export function VulnPane({ client, onSelect, limit = DEFAULT_LIMIT }: VulnPanePr
       setLoading(true);
       void client
         .listVulnerabilities({
-          scope: "all",
           limit,
           ...(nextSeverity === "all" ? {} : { severity: nextSeverity }),
         })

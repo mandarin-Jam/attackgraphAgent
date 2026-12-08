@@ -51,8 +51,6 @@ function item(overrides: Partial<Vulnerability> = {}): IndexedVulnerability {
     taskId: "task-1",
     taskName: "ctf",
     targets: ["https://example.com"],
-    runsRoot: "/runs",
-    runDir: "/runs/task-1",
     vulnerability: vulnerability(overrides),
     indexedAt: "2026-12-02T00:00:00.000Z",
   };

@@ -17,9 +17,10 @@ import {
   writeTaskSummary,
   writeVulnerabilityArtifacts,
 } from "@attackgraph/reports";
-import type { TaskConfigFile } from "@attackgraph/shared";
+import type { TaskSpec } from "@attackgraph/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type TaskEvent, TaskService } from "./task-service.js";
+import { VulnIndex } from "./vuln-index.js";
 
 /**
  * INT-1..6: compose the real service, event store, layout, reports, and
@@ -28,15 +29,13 @@ import { type TaskEvent, TaskService } from "./task-service.js";
 
 let root: string;
 let service: TaskService;
+let vulnIndex: VulnIndex;
 let id = 0;
 
-const config: TaskConfigFile = {
-  version: 1,
-  task: {
-    name: "integration.example",
-    targets: ["https://example.com"],
-    model: "fake-model",
-  },
+const config: TaskSpec = {
+  name: "integration.example",
+  targets: ["https://example.com"],
+  model: "fake-model",
 };
 
 function store(
@@ -57,16 +56,19 @@ function store(
 beforeEach(async () => {
   root = join(tmpdir(), `attackgraph-int-${process.pid}-${Math.random().toString(16).slice(2)}`);
   id = 0;
+  vulnIndex = new VulnIndex({ dbPath: join(root, "index.db") });
   service = new TaskService({
     runsRoot: root,
     now: () => new Date("2026-11-14T00:00:00.000Z"),
     idFactory: () => `task-${++id}`,
+    vulnIndex,
   });
   await service.init();
 });
 
 afterEach(async () => {
   await service.stop();
+  vulnIndex.close();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -250,6 +252,7 @@ describe("INT-4 reports and artifacts", () => {
     const book = new ReportBook([], { now: () => new Date("2026-11-14T00:00:00.000Z") });
     const { report } = book.create(draft);
     expect(report.severity).toBe("critical");
+    vulnIndex.ingestVulnerability(record.id, report);
 
     await writeVulnerabilityArtifacts(record.runDir, book.all(), {
       taskId: record.id,

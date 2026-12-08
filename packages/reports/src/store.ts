@@ -35,6 +35,8 @@ export interface ReportStore {
 
 export interface ReportBookOptions {
   now?: () => Date;
+  /** Called after a new report is stored; duplicates are not emitted. */
+  onCreated?: (report: Vulnerability) => void;
 }
 
 const MAX_ID_LENGTH = 128;
@@ -42,9 +44,11 @@ const MAX_ID_LENGTH = 128;
 export class ReportBook implements ReportStore {
   private readonly reports = new Map<string, Vulnerability>();
   private readonly now: () => Date;
+  private readonly onCreated: ((report: Vulnerability) => void) | undefined;
 
   constructor(initial: readonly Vulnerability[] = [], options: ReportBookOptions = {}) {
     this.now = options.now ?? (() => new Date());
+    this.onCreated = options.onCreated;
     for (const report of initial) {
       if (this.reports.has(report.id)) {
         throw new AttackgraphError("CONFLICT", `漏洞 id 重复: ${report.id}`, { id: report.id });
@@ -68,6 +72,7 @@ export class ReportBook implements ReportStore {
       scored.id = this.nextAvailableId(scored.id);
     }
     this.reports.set(scored.id, scored);
+    this.onCreated?.(scored);
     return { report: scored, duplicate: false };
   }
 

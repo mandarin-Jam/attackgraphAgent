@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { TaskConfigFile } from "@attackgraph/shared";
+import type { TaskSpec } from "@attackgraph/shared";
 import { RunContext } from "@openai/agents";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentTaskExecutor } from "./agent-executor.js";
@@ -177,20 +177,17 @@ describe.skipIf(!labAvailable)("Web CTF lab", () => {
               },
             ],
           });
-          return { output: "lab solved", turns: 1, usage: { inputTokens: 1, outputTokens: 1 } };
+          return { output: "lab solved" };
         },
       }),
     });
     service = new TaskService({ runsRoot: root, executor });
     await service.init();
 
-    const config: TaskConfigFile = {
-      version: 1,
-      task: {
-        name: "web-ctf-lab",
-        targets: [labUrl],
-        model: "fake/model",
-      },
+    const config: TaskSpec = {
+      name: "web-ctf-lab",
+      targets: [labUrl],
+      model: "fake/model",
     };
     const task = await service.createTask(config);
 

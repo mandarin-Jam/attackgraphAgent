@@ -104,6 +104,20 @@ describe("ReportBook.create", () => {
     expect(reports.all()).toHaveLength(2);
   });
 
+  it("emits only newly stored reports to the ingestion hook", () => {
+    const saved: Vulnerability[] = [];
+    const reports = new ReportBook([], {
+      now: () => new Date("2026-11-14T00:00:00.000Z"),
+      onCreated: (report) => saved.push(report),
+    });
+
+    const first = reports.create(draft());
+    reports.create(draft({ title: "重复上报的 SQL 注入" }));
+    reports.create(draft({ endpoint: "/register" }));
+
+    expect(saved.map((report) => report.id)).toEqual([first.report.id, "sql-2"]);
+  });
+
   it("rejects invalid drafts and derived fields", () => {
     const reports = book();
     expect(() => reports.create(draft({ title: " " }))).toThrow(/校验失败/);
