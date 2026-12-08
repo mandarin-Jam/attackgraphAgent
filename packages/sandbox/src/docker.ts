@@ -63,8 +63,6 @@ export interface SandboxContainer {
   remove(options?: { force?: boolean; v?: boolean; link?: boolean }): Promise<unknown>;
   inspect(): Promise<SandboxInspect>;
   exec(options: ExecCreateOptions): Promise<SandboxExec>;
-  getArchive(options: { path: string }): Promise<NodeJS.ReadableStream>;
-  putArchive(archive: Buffer, options: { path: string }): Promise<unknown>;
 }
 
 /** Subset of `docker network inspect` used for per-task networks. */

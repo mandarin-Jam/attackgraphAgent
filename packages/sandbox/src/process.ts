@@ -9,7 +9,7 @@ import { describeDockerFailure } from "./manager.js";
  * exits. All sessions are scoped to a container and closed with the task.
  */
 
-export const DEFAULT_SESSION_BUFFER_BYTES = 1_048_576;
+export const DEFAULT_SESSION_BUFFER_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_SESSION_TIMEOUT_MS = 30_000;
 
 export interface StartProcessRequest {

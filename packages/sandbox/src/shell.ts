@@ -5,7 +5,7 @@ import { collectStream, demuxDockerOutput } from "./stream.js";
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 120_000;
 export const MAX_COMMAND_TIMEOUT_MS = 600_000;
-export const DEFAULT_MAX_OUTPUT_BYTES = 1_048_576;
+export const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 export const MAX_COMMAND_CHARS = 65_536;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 

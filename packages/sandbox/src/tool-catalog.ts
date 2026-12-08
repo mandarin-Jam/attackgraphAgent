@@ -1,13 +1,17 @@
 import { AttackgraphError } from "@attackgraph/shared";
 
 /**
- * Host-side contract for the container tool catalog. The catalog is display
- * only: it tells the model which CLIs the image ships and how to invoke them.
- * Tools run through `run_command`; nothing here is executed by the host.
+ * Contract for the tool catalog shipped inside the sandbox image. The catalog
+ * is display only: it tells the model which CLIs the image ships and how to
+ * invoke them. Tools run through `exec_command`; nothing here is executed by
+ * the host. The host-side program reads the file out of the container and
+ * injects it into the system prompt.
  *
- * The catalog is still untrusted input (image layer or operator override), so
- * every field is validated before it is rendered into a prompt.
+ * The catalog is still untrusted input (image layer), so every field is
+ * validated before it is rendered into a prompt.
  */
+
+export const SANDBOX_TOOL_CATALOG_PATH = "/opt/attackgraph/tools.json";
 
 export const TOOL_CATALOG_VERSION = 1;
 export const MAX_CATALOG_TOOLS = 128;

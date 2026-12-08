@@ -46,7 +46,7 @@ const ExecInputSchema = z.strictObject({
     .number()
     .int()
     .min(1)
-    .max(16 * 1024 * 1024)
+    .max(64 * 1024 * 1024)
     .optional(),
 });
 
@@ -61,7 +61,7 @@ const ReadInputSchema = z.strictObject({
     .number()
     .int()
     .min(1)
-    .max(8 * 1024 * 1024)
+    .max(32 * 1024 * 1024)
     .optional(),
 });
 

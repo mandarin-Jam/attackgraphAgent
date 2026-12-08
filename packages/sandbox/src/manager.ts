@@ -388,7 +388,11 @@ export class SandboxManager {
       throw describeDockerFailure("检查容器", error);
     }
 
-    if (inspect.State.Running) await this.stop(id);
+    if (inspect.State.Running) {
+      // PID 1 (often `sleep infinity`) ignores SIGTERM, so the default 10s grace
+      // would make every completed/cancelled task look stuck in cleanup.
+      await this.stop(id, 0);
+    }
     try {
       await this.withTimeout(container.remove({ force: true, v: true }), "删除容器");
     } catch (error) {

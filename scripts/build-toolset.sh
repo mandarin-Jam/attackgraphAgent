@@ -3,7 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 image="${1:-${ATTACKGRAPH_TOOLSET_IMAGE:-attackgraph-toolset:dev}}"
-base="${ATTACKGRAPH_TOOLSET_BASE_IMAGE:-ghcr.io/usestrix/strix-sandbox:1.3.0}"
+base="${ATTACKGRAPH_TOOLSET_BASE_IMAGE:-kalilinux/kali-rolling:latest}"
 templates_version="${NUCLEI_TEMPLATES_VERSION:-v10.5.2}"
 
 docker info >/dev/null

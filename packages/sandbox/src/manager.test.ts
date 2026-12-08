@@ -32,6 +32,7 @@ class FakeContainer implements SandboxContainer {
   removed = false;
   starts = 0;
   stops = 0;
+  readonly stopTimeouts: number[] = [];
 
   constructor(id: string, options: Dockerode.ContainerCreateOptions) {
     this.id = id;
@@ -49,13 +50,14 @@ class FakeContainer implements SandboxContainer {
     return undefined;
   }
 
-  async stop(): Promise<unknown> {
+  async stop(options?: { t?: number }): Promise<unknown> {
     if (this.removed) throw notFound();
     if (!this.running) {
       throw Object.assign(new Error("container already stopped"), { statusCode: 304 });
     }
     this.running = false;
     this.stops += 1;
+    this.stopTimeouts.push(options?.t ?? 10);
     return undefined;
   }
 
@@ -373,6 +375,8 @@ describe("SandboxManager lifecycle", () => {
     await manager.destroy(sandbox.id);
 
     expect(container.stops).toBe(1);
+    // Immediate kill: don't wait the default SIGTERM grace for PID 1.
+    expect(container.stopTimeouts).toEqual([0]);
     expect(container.removed).toBe(true);
   });
 
