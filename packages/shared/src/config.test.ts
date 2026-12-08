@@ -1,17 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { GlobalConfigSchema, TaskConfigFileSchema, toModelProviderSettings } from "./config.js";
+import {
+  GlobalConfigSchema,
+  GlobalConfigUpdateSchema,
+  safeAttachmentName,
+  TaskSpecSchema,
+  toModelProviderSettings,
+  uniqueAttachmentNames,
+} from "./config.js";
 
-const taskConfig = {
-  version: 1,
-  task: {
-    name: "example.com 外部评估",
-    targets: ["https://example.com"],
-    model: "provider/model",
-    sandbox: {
-      image: "attackgraph/pentest:latest",
-      extra_hosts: ["host.docker.internal:host-gateway"],
-      env: { CTF_BASE_URL: "http://host.docker.internal:8080" },
-    },
+const taskSpec = {
+  name: "example.com 外部评估",
+  targets: ["https://example.com"],
+  model: "provider/model",
+  sandbox: {
+    image: "attackgraph/pentest:latest",
+    extra_hosts: ["host.docker.internal:host-gateway"],
+    env: { CTF_BASE_URL: "http://host.docker.internal:8080" },
   },
 };
 
@@ -54,31 +58,76 @@ describe("global config file", () => {
     });
     expect(result.success).toBe(false);
   });
-});
 
-describe("task config file", () => {
-  it("parses the documented example", () => {
-    const parsed = TaskConfigFileSchema.parse(taskConfig);
-    expect("mode" in parsed.task).toBe(false);
+  it("accepts stdio and network MCP servers", () => {
+    const parsed = GlobalConfigSchema.parse({
+      mcp: {
+        servers: [
+          { name: "files", command: "npx", args: ["-y", "server-filesystem"], env: { ROOT: "/w" } },
+          { name: "web", url: "https://mcp.example.com/mcp" },
+          { name: "legacy", url: "https://mcp.example.com/sse", transport: "sse", enabled: false },
+        ],
+      },
+    });
+    expect(parsed.mcp?.servers.map((server) => server.name)).toEqual(["files", "web", "legacy"]);
   });
 
-  it("rejects the removed mode field", () => {
-    const result = TaskConfigFileSchema.safeParse({
-      ...taskConfig,
-      task: { ...taskConfig.task, mode: "single" },
+  it("rejects MCP servers that mix command and url", () => {
+    const result = GlobalConfigSchema.safeParse({
+      mcp: { servers: [{ name: "bad", command: "npx", url: "https://x" }] },
     });
     expect(result.success).toBe(false);
   });
 
+  it("rejects duplicate MCP server names", () => {
+    const result = GlobalConfigSchema.safeParse({
+      mcp: {
+        servers: [
+          { name: "dup", command: "a" },
+          { name: "dup", command: "b" },
+        ],
+      },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects invalid MCP server names", () => {
+    const result = GlobalConfigSchema.safeParse({
+      mcp: { servers: [{ name: "bad name!", command: "a" }] },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("validates the MCP update block with full replacement semantics", () => {
+    const parsed = GlobalConfigUpdateSchema.parse({ mcp: { servers: [] } });
+    expect(parsed.mcp).toEqual({ servers: [] });
+    expect(GlobalConfigUpdateSchema.safeParse({ mcp: {} }).success).toBe(false);
+  });
+});
+
+describe("task spec", () => {
+  it("parses a GUI-created task spec", () => {
+    const parsed = TaskSpecSchema.parse(taskSpec);
+    expect(parsed.name).toBe("example.com 外部评估");
+    expect("version" in parsed).toBe(false);
+    expect("task" in parsed).toBe(false);
+    expect("mode" in parsed).toBe(false);
+  });
+
+  it("rejects the removed version wrapper", () => {
+    expect(TaskSpecSchema.safeParse({ version: 1, task: taskSpec }).success).toBe(false);
+  });
+
+  it("rejects the removed mode field", () => {
+    expect(TaskSpecSchema.safeParse({ ...taskSpec, mode: "single" }).success).toBe(false);
+  });
+
   it("rejects the removed sandbox.resources field", () => {
-    const result = TaskConfigFileSchema.safeParse({
-      ...taskConfig,
-      task: {
-        ...taskConfig.task,
-        sandbox: {
-          image: "attackgraph/pentest:latest",
-          resources: { cpu: "2", memory: "4g" },
-        },
+    const result = TaskSpecSchema.safeParse({
+      ...taskSpec,
+      sandbox: {
+        image: "attackgraph/pentest:latest",
+        resources: { cpu: "2", memory: "4g" },
       },
     });
 
@@ -86,49 +135,64 @@ describe("task config file", () => {
   });
 
   it("rejects the removed budget and concurrency blocks", () => {
-    const result = TaskConfigFileSchema.safeParse({
-      ...taskConfig,
-      task: {
-        ...taskConfig.task,
-        budget: { max_usd: 20, max_turns: 200 },
-        concurrency: { max_agents: 4, max_sandboxes: 2 },
-      },
+    const result = TaskSpecSchema.safeParse({
+      ...taskSpec,
+      budget: { max_usd: 20, max_turns: 200 },
+      concurrency: { max_agents: 4, max_sandboxes: 2 },
     });
 
     expect(result.success).toBe(false);
-  });
-
-  it("rejects inline profiles", () => {
-    const result = TaskConfigFileSchema.safeParse({
-      ...taskConfig,
-      profiles: { "web-external": {} },
-    });
-
-    expect(result.success).toBe(false);
-  });
-
-  it("rejects unsupported versions", () => {
-    expect(TaskConfigFileSchema.safeParse({ ...taskConfig, version: 2 }).success).toBe(false);
   });
 
   it("requires at least one target", () => {
-    const result = TaskConfigFileSchema.safeParse({
-      ...taskConfig,
-      task: { ...taskConfig.task, targets: [] },
+    expect(TaskSpecSchema.safeParse({ ...taskSpec, targets: [] }).success).toBe(false);
+  });
+
+  it("requires a model", () => {
+    const { model: _model, ...withoutModel } = taskSpec;
+    expect(TaskSpecSchema.safeParse(withoutModel).success).toBe(false);
+  });
+
+  it("rejects malformed sandbox extra_hosts", () => {
+    const result = TaskSpecSchema.safeParse({
+      ...taskSpec,
+      sandbox: { ...taskSpec.sandbox, extra_hosts: ["bad host"] },
     });
 
     expect(result.success).toBe(false);
   });
 
-  it("rejects malformed sandbox extra_hosts", () => {
-    const result = TaskConfigFileSchema.safeParse({
-      ...taskConfig,
-      task: {
-        ...taskConfig.task,
-        sandbox: { ...taskConfig.task.sandbox, extra_hosts: ["bad host"] },
-      },
+  it("accepts a list of local attachments", () => {
+    const parsed = TaskSpecSchema.parse({
+      ...taskSpec,
+      attachments: [{ name: "payload.txt", path: "C:\\data\\payload.txt" }],
     });
+    expect(parsed.attachments).toEqual([{ name: "payload.txt", path: "C:\\data\\payload.txt" }]);
+    expect(
+      TaskSpecSchema.safeParse({ ...taskSpec, attachments: [{ name: "", path: "x" }] }).success,
+    ).toBe(false);
+  });
+});
 
-    expect(result.success).toBe(false);
+describe("attachment names", () => {
+  it("flattens a path to a safe single segment", () => {
+    expect(safeAttachmentName("C:\\a\\b\\report.txt")).toBe("report.txt");
+    expect(safeAttachmentName("../../etc/passwd")).toBe("passwd");
+    expect(safeAttachmentName("a:b?c*.txt")).toBe("a_b_c_.txt");
+    expect(safeAttachmentName("..")).toBeUndefined();
+    expect(safeAttachmentName("   ")).toBeUndefined();
+  });
+
+  it("de-duplicates by adding a numeric suffix before the extension", () => {
+    expect(uniqueAttachmentNames(["a.txt", "a.txt", "a.txt", "b.txt"])).toEqual([
+      "a.txt",
+      "a (1).txt",
+      "a (2).txt",
+      "b.txt",
+    ]);
+  });
+
+  it("falls back to an indexed name when nothing usable remains", () => {
+    expect(uniqueAttachmentNames([".."])).toEqual(["attachment-1"]);
   });
 });

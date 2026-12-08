@@ -2,10 +2,14 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  ATTACHMENTS_DIR_NAME,
   AttackgraphError,
   formatZodError,
+  SANDBOX_WORKSPACE_DIR,
+  type StagedAttachment,
   type TaskRecord,
   TaskRecordSchema,
+  WORKSPACE_DIR_NAME,
 } from "@attackgraph/shared";
 
 /** Fixed files inside `runs/<task-id>/` (DESIGN F.2.4, IMPLEMENTATION §2.6). */
@@ -24,7 +28,7 @@ export const TASK_RUN_DIRS = Object.freeze({
   render: "render",
   vulnerabilities: "vulnerabilities",
   /** Host path bind-mounted into every task container at `/workspace`. */
-  workspace: "workspace",
+  workspace: WORKSPACE_DIR_NAME,
   /** Inter-agent mailbox: `mailbox.jsonl` + `cursors.json`. */
   messages: "messages",
 });
@@ -42,6 +46,7 @@ export interface TaskRunPaths {
   renderDir: string;
   vulnerabilitiesDir: string;
   workspaceDir: string;
+  attachmentsDir: string;
   messagesDir: string;
 }
 
@@ -66,6 +71,7 @@ export function taskRunPaths(runDir: string): TaskRunPaths {
     renderDir: join(runDir, TASK_RUN_DIRS.render),
     vulnerabilitiesDir: join(runDir, TASK_RUN_DIRS.vulnerabilities),
     workspaceDir: join(runDir, TASK_RUN_DIRS.workspace),
+    attachmentsDir: join(runDir, TASK_RUN_DIRS.workspace, ATTACHMENTS_DIR_NAME),
     messagesDir: join(runDir, TASK_RUN_DIRS.messages),
   };
 }
@@ -79,6 +85,7 @@ export async function ensureTaskRunDir(runDir: string): Promise<TaskRunPaths> {
     mkdir(paths.renderDir, { recursive: true }),
     mkdir(paths.vulnerabilitiesDir, { recursive: true }),
     mkdir(paths.workspaceDir, { recursive: true }),
+    mkdir(paths.attachmentsDir, { recursive: true }),
     mkdir(paths.messagesDir, { recursive: true }),
   ]);
   return paths;
@@ -184,4 +191,35 @@ export async function listTaskArtifacts(runDir: string): Promise<ArtifactFile[]>
   }
 
   return artifacts;
+}
+
+/**
+ * List files the user attached at creation time (`workspace/attachments/`),
+ * mapping them to their in-container paths. Missing or non-regular entries are
+ * skipped, so a task with no attachments yields an empty list.
+ */
+export async function listStagedAttachments(runDir: string): Promise<StagedAttachment[]> {
+  const dir = taskRunPaths(runDir).attachmentsDir;
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return [];
+  }
+
+  const attachments: StagedAttachment[] = [];
+  for (const name of names.sort()) {
+    try {
+      const info = await stat(join(dir, name));
+      if (!info.isFile()) continue;
+      attachments.push({
+        name,
+        bytes: info.size,
+        containerPath: `${SANDBOX_WORKSPACE_DIR}/${ATTACHMENTS_DIR_NAME}/${name}`,
+      });
+    } catch {
+      // A file removed between readdir and stat is simply omitted.
+    }
+  }
+  return attachments;
 }

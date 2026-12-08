@@ -14,7 +14,6 @@ import { createGraphTools, type GraphToolStore } from "./graph-tools.js";
 import { buildSystemPrompt, type ToolCatalogEntry } from "./prompts.js";
 import { createReportTools } from "./report-tools.js";
 import type { AgentSkill, SkillSummary } from "./skills.js";
-import { type TokenUsage, UsageTracker } from "./usage.js";
 
 type FilterWithFinalize = CallModelInputFilter & { finalize?: () => Promise<void> };
 
@@ -122,9 +121,6 @@ export interface AgentRunRequest {
 
 export interface AgentRunOutcome {
   output?: string;
-  usage?: TokenUsage;
-  /** Model turns consumed by this invocation. */
-  turns?: number;
   serializedState?: string;
 }
 
@@ -143,8 +139,6 @@ export interface AgentLoopError {
 
 export interface AgentLoopSnapshot {
   status: LoopStatus;
-  turns: number;
-  usage: TokenUsage;
   statePresent: boolean;
   output?: string;
   error?: AgentLoopError;
@@ -175,14 +169,13 @@ export interface SingleAgentLoopOptions {
 }
 
 /**
- * AGT-5: single-agent task loop. The loop owns status transitions, usage
- * accounting, and pause/resume/cancel checkpoints; the run port owns the SDK.
+ * AGT-5: single-agent task loop. The loop owns status transitions and
+ * pause/resume/cancel checkpoints; the run port owns the SDK.
  */
 export class SingleAgentLoop {
   readonly control: AgentControl;
 
   private readonly runner: AgentRunPort;
-  private readonly usage = new UsageTracker();
   private readonly prompt: string;
   private readonly resumePrompt: string;
   private readonly baseFilter: CallModelInputFilter;
@@ -210,11 +203,8 @@ export class SingleAgentLoop {
   }
 
   snapshot(): AgentLoopSnapshot {
-    const usage = this.usage.snapshot();
     return {
       status: this.status,
-      turns: usage.turns,
-      usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens },
       statePresent: this.serializedState !== undefined,
       ...(this.output === undefined ? {} : { output: this.output }),
       ...(this.error === undefined ? {} : { error: this.error }),
@@ -288,8 +278,6 @@ export class SingleAgentLoop {
 
       if (outcome.serializedState !== undefined) this.serializedState = outcome.serializedState;
       if (outcome.output !== undefined) this.output = outcome.output;
-      if (outcome.usage !== undefined) this.usage.recordUsage(outcome.usage);
-      if (outcome.turns !== undefined && outcome.turns > 0) this.usage.recordTurn(outcome.turns);
 
       if (this.control.cancelled) return this.finish("cancelled");
       if (this.control.pauseRequested) return this.finish("paused");
@@ -384,7 +372,6 @@ export interface RunnerLike {
   ) => Promise<{
     finalOutput: unknown;
     state: {
-      usage: { inputTokens: number; outputTokens: number; requests: number };
       toString: () => string;
     };
   }>;
@@ -428,11 +415,8 @@ export class SdkAgentRunner implements AgentRunPort {
       signal: request.signal,
       callModelInputFilter: request.inputFilter,
     });
-    const usage = result.state.usage;
     return {
       output: normalizeOutput(result.finalOutput),
-      usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens },
-      turns: usage.requests,
       serializedState: result.state.toString(),
     };
   }
@@ -466,8 +450,12 @@ export interface CreateTaskAgentOptions {
   language?: string;
   /** Extra action tools (shell) attached by the runtime. */
   extraTools?: readonly FunctionTool[];
+  /** MCP tools resolved for this run; they share the prompt, not the graph. */
+  mcpTools?: readonly FunctionTool[];
   /** Display-only CLI catalog declared by the sandbox image. */
   toolCatalog?: readonly ToolCatalogEntry[];
+  /** Display-only MCP tool names/descriptions shown in the system prompt. */
+  mcpToolCatalog?: readonly ToolCatalogEntry[];
 }
 
 /** AGT-5: assemble the single agent with graph tools and the shared prompt. */
@@ -481,6 +469,9 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
     ...(options.skill === undefined ? {} : { skill: options.skill }),
     ...(options.language === undefined ? {} : { language: options.language }),
     ...(options.toolCatalog === undefined ? {} : { toolCatalog: options.toolCatalog }),
+    ...(options.mcpToolCatalog === undefined || options.mcpToolCatalog.length === 0
+      ? {}
+      : { mcpTools: options.mcpToolCatalog }),
   });
   return new Agent({
     name: options.name,
@@ -490,6 +481,7 @@ export function createTaskAgent(options: CreateTaskAgentOptions): Agent {
       ...createGraphTools(options.store),
       ...(options.reports === undefined ? [] : createReportTools(options.reports)),
       ...(options.extraTools ?? []),
+      ...(options.mcpTools ?? []),
     ],
   });
 }

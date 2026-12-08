@@ -1,4 +1,5 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Mailbox } from "@attackgraph/agent";
 import { type ChainSummary, summarizeChains } from "@attackgraph/core";
@@ -13,23 +14,37 @@ import {
   NodePositionSchema,
   renderSvg,
 } from "@attackgraph/layout";
-import { listTaskArtifacts, writeJsonAtomic } from "@attackgraph/reports";
+import {
+  listStagedAttachments,
+  listTaskArtifacts,
+  taskRunPaths,
+  type Vulnerability,
+  writeJsonAtomic,
+} from "@attackgraph/reports";
 import {
   AttackgraphError,
   formatZodError,
   type GraphProjection,
-  type TaskConfigFile,
-  TaskConfigFileSchema,
+  isResumableTaskState,
+  isTerminalTaskState,
+  type MailboxMessage,
+  type MessageKind,
+  type StagedAttachment,
+  type TaskAttachmentUpload,
   type TaskRecord,
   type TaskSpec,
   TaskSpecSchema,
   type TaskState,
+  USER_PARTICIPANT_ID,
+  uniqueAttachmentNames,
 } from "@attackgraph/shared";
+import { AppLogger } from "./app-logger.js";
 import { EventHub } from "./event-hub.js";
 import { TaskEventStore } from "./event-store.js";
-import { RUN_DIRS, RUN_FILES, readTaskRecord } from "./run-dir.js";
+import { RUN_DIRS, RUN_FILES } from "./run-dir.js";
 import {
   createEventGraphToolStore,
+  type SandboxShellTarget,
   type TaskExecutionControl,
   type TaskExecutionOutcome,
   type TaskExecutor,
@@ -45,10 +60,12 @@ import type {
 
 const TASK_SPEC_FILE = "task-spec.json";
 
-/** Notes have no user-visible title; derive one for layout/search/SVG only. */
+/** Upper bound per attachment; larger inputs belong in the sandbox by URL. */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** Upper bound across all attachments of one task. */
+export const MAX_ATTACHMENTS_TOTAL_BYTES = 100 * 1024 * 1024;
 
-/** "current" = tasks under this backend's runs root; "all" = global index. */
-export type VulnScope = "current" | "all";
+/** Notes have no user-visible title; derive one for layout/search/SVG only. */
 
 export interface TaskServiceOptions {
   runsRoot: string;
@@ -59,7 +76,8 @@ export interface TaskServiceOptions {
   executor?: TaskExecutor;
   /** Global cross-task vulnerability index; optional in focused unit tests. */
   vulnIndex?: VulnIndex;
-  /** User-proxy communication agent for operator annotations. */
+  /** Application log store; defaults to an in-memory logger. */
+  logger?: AppLogger;
 }
 
 interface TaskRuntime {
@@ -84,7 +102,7 @@ export interface ArtifactEntry {
 
 export interface TaskReports {
   summary: string | null;
-  vulnerabilities: unknown[];
+  vulnerabilities: Vulnerability[];
 }
 
 /** 任务事件：直接是结构化对象，不存在文本协议。 */
@@ -137,6 +155,8 @@ export function graphRevisionEvent(chain: string, revision: number): TaskEvent {
  */
 export class TaskService {
   readonly hub: EventHub<TaskEvent>;
+  /** Application log store shared with the host process. */
+  readonly logger: AppLogger;
 
   private readonly registry: TaskRegistry;
   private readonly runsRoot: string;
@@ -152,6 +172,7 @@ export class TaskService {
   constructor(options: TaskServiceOptions) {
     this.runsRoot = options.runsRoot;
     this.vulnIndex = options.vulnIndex;
+    this.logger = options.logger ?? new AppLogger();
     this.registry = new TaskRegistry({
       runsRoot: options.runsRoot,
       ...(options.now === undefined ? {} : { now: options.now }),
@@ -176,16 +197,10 @@ export class TaskService {
     // process are orphans. Cleanup is best effort and must not block startup.
     await this.executor?.reap?.().catch(() => undefined);
     const records = this.registry.list();
+    this.logger.info("app", `服务启动：${records.length} 个既有任务`);
     await Promise.all(records.map((record) => this.runtimeFor(record)));
-    await this.reindexVulnerabilities();
     this.initialized = true;
     return records;
-  }
-
-  /** Rebuild this working directory's slice of the global vulnerability index. */
-  private async reindexVulnerabilities(): Promise<void> {
-    if (this.vulnIndex === undefined) return;
-    await this.vulnIndex.reindexRunsRoot(this.runsRoot, (runDir) => readTaskRecord(runDir));
   }
 
   /**
@@ -194,10 +209,14 @@ export class TaskService {
    */
   async stop(): Promise<void> {
     this.shuttingDown = true;
+    this.logger.info("app", "服务关闭");
     const active = [...this.executions.values()];
     for (const execution of active) execution.control.cancel("shutdown");
     await Promise.allSettled(active.map((execution) => execution.settled));
     this.executions.clear();
+    // Paused tasks have no live loop; release their retained sandboxes so a
+    // process exit does not leak containers. Resume rebuilds them later.
+    await this.executor?.shutdown?.();
 
     for (const record of this.registry.list()) {
       if (record.status !== "running") continue;
@@ -220,19 +239,77 @@ export class TaskService {
     return record;
   }
 
-  async createTask(config: TaskConfigFile): Promise<TaskRecord> {
-    const parsed = TaskConfigFileSchema.parse(config);
+  async createTask(spec: TaskSpec): Promise<TaskRecord> {
+    const parsed = TaskSpecSchema.parse(spec);
     const record = await this.registry.create({
-      name: parsed.task.name,
-      targets: [...parsed.task.targets],
-      model: parsed.task.model,
+      name: parsed.name,
+      targets: [...parsed.targets],
+      model: parsed.model,
     });
 
     await this.runtimeFor(record);
-    this.specs.set(record.id, parsed.task);
-    await writeJsonAtomic(join(record.runDir, TASK_SPEC_FILE), parsed.task);
+    this.specs.set(record.id, parsed);
+    await writeJsonAtomic(join(record.runDir, TASK_SPEC_FILE), parsed);
+    this.vulnIndex?.createTask(record);
     this.publishTaskStatus(record);
+    this.logger.info("task", `???? ${record.id}?${record.name}?`);
     return record;
+  }
+
+  /**
+   * Stage user attachments into `workspace/attachments/`. Callers pass file
+   * *contents*, so the service never trusts a host path from the renderer and
+   * the same path works whether the host is local or remote. Names are
+   * de-duplicated; a staged file never overwrites an existing attachment.
+   */
+  async attachFiles(input: TaskAttachmentUpload): Promise<StagedAttachment[]> {
+    const record = this.getTask(input.taskId);
+    if (isTerminalTaskState(record.status)) {
+      throw new AttackgraphError("INVALID_STATE", "任务已归档，无法再添加附件", {
+        taskId: record.id,
+        status: record.status,
+      });
+    }
+    if (input.files.length === 0) return listStagedAttachments(record.runDir);
+
+    const decoded = input.files.map((file) => ({
+      name: file.name,
+      buffer:
+        file.encoding === "base64"
+          ? Buffer.from(file.content, "base64")
+          : Buffer.from(file.content),
+    }));
+    let total = 0;
+    for (const file of decoded) {
+      if (file.buffer.length === 0) {
+        throw new AttackgraphError("VALIDATION_ERROR", `附件内容为空：${file.name}`);
+      }
+      if (file.buffer.length > MAX_ATTACHMENT_BYTES) {
+        throw new AttackgraphError("VALIDATION_ERROR", `单个附件不能超过 25 MB：${file.name}`, {
+          name: file.name,
+          bytes: file.buffer.length,
+        });
+      }
+      total += file.buffer.length;
+    }
+    if (total > MAX_ATTACHMENTS_TOTAL_BYTES) {
+      throw new AttackgraphError("VALIDATION_ERROR", "附件总大小不能超过 100 MB", { bytes: total });
+    }
+
+    const dir = taskRunPaths(record.runDir).attachmentsDir;
+    await mkdir(dir, { recursive: true });
+    const names = uniqueAttachmentNames(decoded.map((file) => file.name));
+    for (const [index, file] of decoded.entries()) {
+      await writeFile(join(dir, names[index] as string), file.buffer);
+    }
+
+    this.logger.info("task", `?? ${record.id} ???? ${decoded.length} ???`);
+    return listStagedAttachments(record.runDir);
+  }
+
+  /** Files already staged under `workspace/attachments/`, in name order. */
+  async listAttachments(id: string): Promise<StagedAttachment[]> {
+    return listStagedAttachments(this.getTask(id).runDir);
   }
 
   async pauseTask(id: string): Promise<TaskRecord> {
@@ -240,6 +317,7 @@ export class TaskService {
     const record = await this.registry.transition(id, "paused", { pauseReason: "user" });
     this.publishTaskStatus(record);
     execution?.control.pause();
+    this.logger.info("task", `???? ${id}`);
     return record;
   }
 
@@ -262,7 +340,8 @@ export class TaskService {
     if (active !== undefined) await active.settled;
 
     const current = this.getTask(id);
-    if (current.status !== "pending" && current.status !== "paused") {
+    // `completed` is resumable too: the run summarized and awaits instructions.
+    if (!isResumableTaskState(current.status)) {
       throw new AttackgraphError("INVALID_STATE", "task cannot be resumed", {
         task: id,
         status: current.status,
@@ -270,22 +349,63 @@ export class TaskService {
     }
     const record = await this.registry.transition(id, "running");
     this.publishTaskStatus(record);
-    await this.launch(record, current.status === "paused");
+    // Any non-fresh start is a resume: rebuild the sandbox and re-use graph state.
+    await this.launch(record, current.status !== "pending");
     return this.getTask(id);
   }
 
-  async cancelTask(id: string): Promise<TaskRecord> {
-    const execution = this.executions.get(id);
-    const record = await this.registry.transition(id, "cancelled");
+  /** Mark a running task completed (agent summarized) so it stays resumable. */
+  async markComplete(id: string): Promise<TaskRecord> {
+    const record = await this.registry.transition(id, "completed", { outcome: "success" });
     this.publishTaskStatus(record);
-    execution?.control.cancel("user");
     return record;
   }
 
   /**
-   * Delete a task, its run directory, and every indexed vulnerability that
-   * belongs to it. There is no partial delete: a kept snapshot would come back
-   * on the next startup scan.
+   * Archive: the true end of a task. Stop the agent loop, release the sandbox
+   * container, and leave the run directory read-only. Resuming is refused.
+   */
+  async archiveTask(id: string): Promise<TaskRecord> {
+    const current = this.getTask(id);
+    if (current.status === "archived") return current;
+
+    const execution = this.executions.get(id);
+    if (execution !== undefined) {
+      // Cancel is how a live loop is stopped; the status is then archived.
+      execution.control.cancel("archive");
+      await execution.settled;
+    }
+    const record = await this.registry.transition(id, "archived");
+    this.publishTaskStatus(record);
+    await this.executor?.dispose?.(id);
+    this.logger.info("task", `归档任务 ${id}`);
+    return record;
+  }
+
+  /**
+   * Cancel is a terminal discard: stop the loop, release the sandbox, and
+   * delete the run directory. It never leaves a `cancelled` record behind.
+   */
+  async cancelTask(id: string): Promise<void> {
+    this.getTask(id);
+    const execution = this.executions.get(id);
+    if (execution !== undefined) {
+      execution.control.cancel("user");
+      await execution.settled;
+    }
+    await this.registry.delete(id);
+    this.vulnIndex?.deleteTask(id);
+    await this.executor?.dispose?.(id);
+    this.runtimes.delete(id);
+    this.runtimePromises.delete(id);
+    this.specs.delete(id);
+    this.executions.delete(id);
+    this.logger.info("task", `取消并删除任务 ${id}`);
+  }
+
+  /**
+   * Delete a task, its run directory, and every vulnerability bound to it.
+   * The index delete cascades from the task row.
    */
   async deleteTask(id: string): Promise<void> {
     this.getTask(id);
@@ -294,21 +414,20 @@ export class TaskService {
       execution.control.cancel("delete");
       await execution.settled;
     }
-    const record = await this.registry.delete(id);
-    this.vulnIndex?.deleteRunDir(record.runDir);
+    await this.registry.delete(id);
+    this.vulnIndex?.deleteTask(id);
+    await this.executor?.dispose?.(id);
     this.runtimes.delete(id);
     this.runtimePromises.delete(id);
     this.specs.delete(id);
     this.executions.delete(id);
+    this.logger.info("task", `删除任务 ${id}`);
   }
 
-  /**
-   * Vulnerability search over the global index. `scope: "current"` limits
-   * results to tasks in this backend's working directory.
-   */
-  listVulnerabilities(query: VulnQuery = {}, scope: VulnScope = "all"): VulnListResult {
+  /** Vulnerability search over the task-keyed index. */
+  listVulnerabilities(query: VulnQuery = {}): VulnListResult {
     if (this.vulnIndex === undefined) return { total: 0, items: [] };
-    return this.vulnIndex.list(scope === "current" ? { ...query, runsRoot: this.runsRoot } : query);
+    return this.vulnIndex.list(query);
   }
 
   getVulnerability(uid: string): IndexedVulnerability {
@@ -319,7 +438,7 @@ export class TaskService {
     return item;
   }
 
-  vulnerabilityStats(scope: VulnScope = "all"): VulnStats {
+  vulnerabilityStats(): VulnStats {
     if (this.vulnIndex === undefined) {
       return {
         total: 0,
@@ -327,7 +446,7 @@ export class TaskService {
         tasks: [],
       };
     }
-    return this.vulnIndex.stats(scope === "current" ? this.runsRoot : undefined);
+    return this.vulnIndex.stats();
   }
 
   /** True while an executor loop is attached to the task. */
@@ -345,23 +464,36 @@ export class TaskService {
       "attackgraph",
     );
     const spec = await this.specFor(record);
+    const vulnerabilities =
+      this.vulnIndex === undefined
+        ? undefined
+        : {
+            initial: this.vulnIndex.reportsForTask(record.id),
+            save: (report: Vulnerability) => this.vulnIndex?.ingestVulnerability(record.id, report),
+          };
+
+    // Give the prompt the attachments the user staged before this run starts.
+    // This is a separate request field: `spec` is a strict, persisted schema.
+    const attachments = await listStagedAttachments(record.runDir);
 
     let control: TaskExecutionControl;
     try {
       control = await this.executor.start({
         task: record,
         ...(spec === undefined ? {} : { spec }),
+        ...(attachments.length === 0 ? {} : { stagedAttachments: attachments }),
         events: runtime.events,
         store,
+        mailbox: runtime.mailbox,
+        ...(vulnerabilities === undefined ? {} : { vulnerabilities }),
         ...(resume ? { resume: true } : {}),
       });
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error("task", `?? ${record.id} ?????${message}`);
       await this.finishExecution(record.id, {
         status: "error",
-        error: {
-          code: "AGENT_ERROR",
-          message: error instanceof Error ? error.message : String(error),
-        },
+        error: { code: "AGENT_ERROR", message },
       });
       return;
     }
@@ -374,15 +506,14 @@ export class TaskService {
 
     const settled = control.result
       .then((outcome) => this.finishExecution(record.id, outcome))
-      .catch((error: unknown) =>
-        this.finishExecution(record.id, {
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error("task", `?? ${record.id} ?????${message}`);
+        return this.finishExecution(record.id, {
           status: "error",
-          error: {
-            code: "AGENT_ERROR",
-            message: error instanceof Error ? error.message : String(error),
-          },
-        }),
-      )
+          error: { code: "AGENT_ERROR", message },
+        });
+      })
       .finally(() => {
         this.executions.delete(record.id);
       });
@@ -396,6 +527,8 @@ export class TaskService {
 
     try {
       let next: TaskRecord | undefined;
+      // `completed` keeps the sandbox alive so the user can continue the task;
+      // the container is released on archive, cancel, or app shutdown.
       if (outcome.status === "completed" && record.status === "running") {
         next = await this.registry.transition(id, "completed", { outcome: "success" });
       } else if (outcome.status === "error" && record.status === "running") {
@@ -405,27 +538,20 @@ export class TaskService {
         });
       } else if (outcome.status === "cancelled" && record.status === "running") {
         // A pause that lands while `start` is still booting cancels the stale
-        // loop; the task must stay paused instead of becoming cancelled.
-        next = await this.registry.transition(id, "cancelled");
+        // loop; the task must stay paused instead of being discarded.
+        next = await this.registry.transition(id, "paused", { pauseReason: "user" });
       } else if (outcome.status === "paused" && record.status === "running") {
         next = await this.registry.transition(id, "paused", { pauseReason: "user" });
       }
-      if (next !== undefined) this.publishTaskStatus(next);
-      await this.syncTaskVulnerabilities(id);
+      if (next !== undefined) {
+        this.logger.info("task", `?? ${id} ???${next.status}`);
+        this.publishTaskStatus(next);
+      }
+      if (outcome.status === "error") {
+        this.logger.error("task", `?? ${id} ???${outcome.error?.message ?? "????"}`);
+      }
     } catch {
       // A concurrent explicit transition already persisted the terminal state.
-    }
-  }
-
-  /** Best-effort index refresh after the executor writes report artifacts. */
-  private async syncTaskVulnerabilities(id: string): Promise<void> {
-    if (this.vulnIndex === undefined) return;
-    const record = this.registry.get(id);
-    if (record === undefined) return;
-    try {
-      await this.vulnIndex.syncTask(record, this.runsRoot);
-    } catch {
-      // The run directory remains authoritative; the next startup reindex retries.
     }
   }
 
@@ -534,29 +660,90 @@ export class TaskService {
   }
 
   /** Conversation history for the chat panel. */
-  async messages(id: string, agent?: string): Promise<unknown[]> {
+  async messages(id: string, agent?: string): Promise<MailboxMessage[]> {
     const record = this.getTask(id);
     const runtime = await this.runtimeFor(record);
     return runtime.mailbox.history(agent);
   }
 
-  /** Post a message from the user agent into the task mailbox. */
+  /**
+   * Post an operator message. Targets are inferred by the server from the
+   * referenced graph nodes (fan-out when several chains are referenced); the
+   * UI no longer relays through a proxy participant.
+   */
   async postMessage(
     id: string,
-    input: { from: string; to: string; kind: string; body: string; refs?: string[] },
-  ): Promise<unknown> {
+    input: { from: string; to?: string; kind: MessageKind; body: string; refs?: string[] },
+  ): Promise<MailboxMessage[]> {
     const record = this.getTask(id);
     if (record.status === "completed" || record.status === "cancelled") {
       throw new AttackgraphError("INVALID_STATE", "task is finished", { task: id });
     }
     const runtime = await this.runtimeFor(record);
-    return runtime.mailbox.append(input as never);
+    const refs = [...new Set(input.refs ?? [])];
+    const operator = input.from === USER_PARTICIPANT_ID;
+    if (!operator) {
+      // Non-operator callers keep the explicit target (tests / host tools).
+      return [
+        await runtime.mailbox.append({
+          from: input.from,
+          to: input.to ?? "root",
+          kind: input.kind,
+          body: input.body,
+          ...(refs.length === 0 ? {} : { refs }),
+        }),
+      ];
+    }
+
+    const chains = await this.resolveOperatorTargets(runtime, refs);
+    const groupId = chains.length > 1 ? randomUUID() : undefined;
+    const messages: MailboxMessage[] = [];
+    for (const chain of chains) {
+      messages.push(
+        await runtime.mailbox.append({
+          from: USER_PARTICIPANT_ID,
+          fromName: "操作者",
+          fromChain: "",
+          to: chain,
+          toName: chain,
+          toChain: chain,
+          kind: input.kind,
+          body: input.body,
+          ...(refs.length === 0 ? {} : { refs }),
+          ...(groupId === undefined ? {} : { groupId }),
+        }),
+      );
+    }
+    return messages;
+  }
+
+  /** Map node refs to the chains that should receive an operator message. */
+  private async resolveOperatorTargets(
+    runtime: TaskRuntime,
+    refs: readonly string[],
+  ): Promise<string[]> {
+    const known = new Set(["root", ...runtime.events.chainNames()]);
+    const chains = new Set<string>();
+    for (const ref of refs) {
+      const chain = ref.split("/")[0] ?? "";
+      if (known.has(chain)) chains.add(chain);
+    }
+    return chains.size === 0 ? ["root"] : [...chains].sort();
+  }
+
+  /** Target container for the host-side ttyd terminal. */
+  async sandboxShellTarget(id: string): Promise<SandboxShellTarget> {
+    this.getTask(id);
+    const executor = this.executor;
+    if (executor?.shellTarget === undefined) {
+      throw new AttackgraphError("INVALID_STATE", "当前运行时未提供沙箱终端");
+    }
+    return executor.shellTarget(id);
   }
 
   async reports(id: string): Promise<TaskReports> {
     const record = this.getTask(id);
     let summary: string | null = null;
-    let vulnerabilities: unknown[] = [];
 
     try {
       summary = await readFile(join(record.runDir, RUN_FILES.taskSummary), "utf8");
@@ -564,22 +751,7 @@ export class TaskService {
       summary = null;
     }
 
-    try {
-      const parsed: unknown = JSON.parse(
-        await readFile(join(record.runDir, RUN_FILES.vulnerabilitiesJson), "utf8"),
-      );
-      if (
-        typeof parsed === "object" &&
-        parsed !== null &&
-        Array.isArray((parsed as { vulnerabilities?: unknown }).vulnerabilities)
-      ) {
-        vulnerabilities = (parsed as { vulnerabilities: unknown[] }).vulnerabilities;
-      }
-    } catch {
-      vulnerabilities = [];
-    }
-
-    return { summary, vulnerabilities };
+    return { summary, vulnerabilities: this.vulnIndex?.reportsForTask(id) ?? [] };
   }
 
   /** 新订阅者的首帧：当前任务状态。 */

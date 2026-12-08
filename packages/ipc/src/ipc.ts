@@ -5,10 +5,39 @@ import type {
   GlobalConfigUpdate,
   GlobalConfigView,
   GraphProjection,
+  LogQuery,
+  LogRecord,
+  MailboxMessage,
+  MessageKind,
   ModelCatalog,
-  TaskConfigFile,
+  StagedAttachment,
+  TaskAttachmentUpload,
+  TaskCreateRequest,
   TaskRecord,
 } from "@attackgraph/shared";
+
+export type {
+  LogLevel,
+  LogQuery,
+  LogRecord,
+  MailboxMessage,
+  MessageKind,
+  StagedAttachment,
+  TaskAttachment,
+  TaskAttachmentUpload,
+} from "@attackgraph/shared";
+
+/** A local file chosen through the host file picker. */
+export interface PickedFile {
+  name: string;
+  path: string;
+  bytes: number;
+}
+
+export interface AttachResult {
+  taskId: string;
+  attachments: StagedAttachment[];
+}
 
 /**
  * 渲染进程 ↔ 主进程的 IPC 契约。
@@ -41,8 +70,6 @@ export interface IndexedVulnerability {
   taskId: string;
   taskName: string;
   targets: string[];
-  runsRoot: string;
-  runDir: string;
   vulnerability: Vulnerability;
   indexedAt: string;
 }
@@ -56,8 +83,6 @@ export interface IndexedTaskSummary {
   taskId: string;
   taskName: string;
   targets: string[];
-  runsRoot: string;
-  runDir: string;
   vulnerabilityCount: number;
 }
 
@@ -71,9 +96,6 @@ export interface VulnQuery {
   q?: string;
   severity?: "critical" | "high" | "medium" | "low" | "info";
   taskId?: string;
-  runDir?: string;
-  /** `current` limits results to tasks in the backend's working directory. */
-  scope?: "current" | "all";
   limit?: number;
   offset?: number;
 }
@@ -86,8 +108,9 @@ export interface UserNodePositionResult {
 
 export interface PostMessageInput {
   from: string;
-  to: string;
-  kind: string;
+  /** Ignored for operator messages: targets are inferred from refs. */
+  to?: string;
+  kind: MessageKind;
   body: string;
   refs?: string[];
 }
@@ -95,6 +118,10 @@ export interface PostMessageInput {
 /**
  * 请求/响应通道。键名就是 IPC 频道名，值与 `AttackgraphApiClient` 的方法签名一致。
  */
+export interface SandboxShellTarget {
+  containerId: string;
+}
+
 export interface AttackgraphInvokeMap {
   "attackgraph:health": { input: undefined; output: { status: string } };
   "attackgraph:models": { input: undefined; output: ModelCatalog };
@@ -104,11 +131,21 @@ export interface AttackgraphInvokeMap {
 
   "attackgraph:tasks:list": { input: undefined; output: TaskRecord[] };
   "attackgraph:tasks:get": { input: { taskId: string }; output: TaskRecord };
-  "attackgraph:tasks:create": { input: TaskConfigFile; output: TaskRecord };
+  /** Create a task; `start:false` defers the loop until `tasks:start`. */
+  "attackgraph:tasks:create": { input: TaskCreateRequest; output: TaskRecord };
+  /** Start a task created with `start:false`. */
+  "attackgraph:tasks:start": { input: { taskId: string }; output: TaskRecord };
+  /** Copy host files into `workspace/attachments/` after the run dir exists. */
+  "attackgraph:tasks:attach": { input: TaskAttachmentUpload; output: AttachResult };
+  /** Open the OS file picker; returns absolute host paths for later staging. */
+  "attackgraph:attachments:pick": { input: undefined; output: PickedFile[] };
   "attackgraph:tasks:delete": { input: { taskId: string }; output: undefined };
   "attackgraph:tasks:pause": { input: { taskId: string }; output: TaskRecord };
   "attackgraph:tasks:resume": { input: { taskId: string }; output: TaskRecord };
-  "attackgraph:tasks:cancel": { input: { taskId: string }; output: TaskRecord };
+  /** Cancel is terminal and discards the task (run directory removed). */
+  "attackgraph:tasks:cancel": { input: { taskId: string }; output: undefined };
+  /** Archive: stop the loop and release the sandbox; the run becomes read-only. */
+  "attackgraph:tasks:archive": { input: { taskId: string }; output: TaskRecord };
 
   "attackgraph:chains:list": { input: { taskId: string }; output: ChainSummary[] };
   "attackgraph:chains:graph": {
@@ -132,7 +169,7 @@ export interface AttackgraphInvokeMap {
 
   "attackgraph:task:messages": {
     input: { taskId: string; agent?: string };
-    output: { taskId: string; messages: unknown[] };
+    output: { taskId: string; messages: MailboxMessage[] };
   };
   "attackgraph:task:post-message": {
     input: { taskId: string; message: PostMessageInput };
@@ -144,8 +181,28 @@ export interface AttackgraphInvokeMap {
   };
   "attackgraph:task:reports": { input: { taskId: string }; output: TaskReports };
 
+  "attackgraph:sandbox-shell:target": {
+    input: { taskId: string };
+    output: SandboxShellTarget;
+  };
+  /** Host-side ttyd bridge: opens a loopback web terminal for the container. */
+  "attackgraph:sandbox-terminal:open": {
+    input: { taskId: string };
+    output: { url: string };
+  };
+  "attackgraph:sandbox-terminal:close": {
+    input: { taskId: string };
+    output: { closed: boolean };
+  };
+
   "attackgraph:vulns:list": { input: VulnQuery; output: VulnListResult };
-  "attackgraph:vulns:stats": { input: { scope: "current" | "all" }; output: VulnStats };
+  "attackgraph:vulns:get": { input: { uid: string }; output: IndexedVulnerability };
+  "attackgraph:vulns:stats": { input: undefined; output: VulnStats };
+
+  "attackgraph:logs:list": { input: LogQuery; output: LogRecord[] };
+  "attackgraph:logs:append": { input: LogRecord; output: { accepted: boolean } };
+  "attackgraph:logs:clear": { input: undefined; output: { cleared: boolean } };
+  "attackgraph:logs:file": { input: undefined; output: { path: string } };
 
   "attackgraph:shell:open-config-file": { input: undefined; output: { path: string } };
   "attackgraph:data:root": { input: undefined; output: { root: string } };

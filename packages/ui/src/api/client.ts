@@ -1,6 +1,7 @@
 import type { ChainSummary } from "@attackgraph/core";
 import type {
   ArtifactEntry,
+  AttachResult,
   AttackgraphEventEnvelope,
   IndexedVulnerability,
   InvokeChannel,
@@ -8,6 +9,10 @@ import type {
   InvokeInput,
   InvokeOutput,
   InvokeResult,
+  LogQuery,
+  LogRecord,
+  MailboxMessage,
+  PickedFile,
   PostMessageInput,
   TaskReports,
   UserNodePositionResult,
@@ -15,14 +20,17 @@ import type {
   VulnQuery,
   VulnStats,
 } from "@attackgraph/ipc";
+
+export type { PickedFile };
+
 import type { LayoutResult } from "@attackgraph/layout";
 import type {
   GlobalConfigUpdate,
   GlobalConfigView,
   GraphProjection,
   ModelCatalog,
-  TaskConfigFile,
   TaskRecord,
+  TaskSpec,
 } from "@attackgraph/shared";
 
 /**
@@ -71,6 +79,10 @@ export interface IpcTransport {
   subscribe(taskId: string, handler: TaskEventSink): () => void;
   openConfigFile?(): Promise<{ path: string }>;
   dataRoot?(): Promise<{ root: string }>;
+  /** 打开系统文件选择器；非桌面端缺省。 */
+  pickAttachments?(): Promise<PickedFile[]>;
+  /** 把拖入的 `File` 换成宿主路径；非桌面端缺省。 */
+  getFilePath?(file: File): string;
 }
 
 export interface ApiClientOptions {
@@ -138,8 +150,40 @@ export class AttackgraphApiClient {
     return this.call("attackgraph:tasks:get", { taskId });
   }
 
-  createTask(config: TaskConfigFile): Promise<TaskRecord> {
-    return this.call("attackgraph:tasks:create", config);
+  /** 创建任务；`start:false` 时不启动，等附件就绪后再调用 `startTask`。 */
+  createTask(spec: TaskSpec, options: { start?: boolean } = {}): Promise<TaskRecord> {
+    return this.call("attackgraph:tasks:create", {
+      spec,
+      ...(options.start === undefined ? {} : { start: options.start }),
+    });
+  }
+
+  /** 启动一个以 `start:false` 创建的任务。 */
+  startTask(taskId: string): Promise<TaskRecord> {
+    return this.call("attackgraph:tasks:start", { taskId });
+  }
+
+  /**
+   * 把已选中的本地文件复制进任务的 `workspace/attachments/`。
+   * 只传宿主路径：主进程读取内容后再交给服务端落盘。
+   */
+  attachFiles(taskId: string, paths: string[]): Promise<AttachResult> {
+    return this.call("attackgraph:tasks:attach", { taskId, paths } as never);
+  }
+
+  /** 打开系统文件选择器；没有桌面桥接时返回空列表。 */
+  async pickAttachments(): Promise<PickedFile[]> {
+    if (this.transport.pickAttachments === undefined) return [];
+    try {
+      return await this.transport.pickAttachments();
+    } catch (reason) {
+      failureOf(reason);
+    }
+  }
+
+  /** 拖入文件的宿主路径；桌面端缺失或拿不到时返回空串。 */
+  filePath(file: File): string {
+    return this.transport.getFilePath?.(file) ?? "";
   }
 
   deleteTask(taskId: string): Promise<void> {
@@ -150,8 +194,29 @@ export class AttackgraphApiClient {
     return this.call("attackgraph:vulns:list", query);
   }
 
-  vulnerabilityStats(scope: "current" | "all" = "all"): Promise<VulnStats> {
-    return this.call("attackgraph:vulns:stats", { scope });
+  getVulnerability(uid: string): Promise<IndexedVulnerability> {
+    return this.call("attackgraph:vulns:get", { uid });
+  }
+
+  vulnerabilityStats(): Promise<VulnStats> {
+    return this.call("attackgraph:vulns:stats", undefined);
+  }
+
+  /** 应用日志：主进程/服务端/渲染端共用同一份记录。 */
+  listLogs(query: LogQuery = {}): Promise<LogRecord[]> {
+    return this.call("attackgraph:logs:list", query);
+  }
+
+  appendLog(record: LogRecord): Promise<{ accepted: boolean }> {
+    return this.call("attackgraph:logs:append", record);
+  }
+
+  clearLogs(): Promise<{ cleared: boolean }> {
+    return this.call("attackgraph:logs:clear", undefined);
+  }
+
+  logFile(): Promise<{ path: string }> {
+    return this.call("attackgraph:logs:file", undefined);
   }
 
   pauseTask(taskId: string): Promise<TaskRecord> {
@@ -162,8 +227,14 @@ export class AttackgraphApiClient {
     return this.call("attackgraph:tasks:resume", { taskId });
   }
 
-  cancelTask(taskId: string): Promise<TaskRecord> {
+  /** 取消即终态：停止会话、释放容器并删除任务。 */
+  cancelTask(taskId: string): Promise<void> {
     return this.call("attackgraph:tasks:cancel", { taskId });
+  }
+
+  /** 归档：停止 agent 会话并释放容器；任务变为只读。 */
+  archiveTask(taskId: string): Promise<TaskRecord> {
+    return this.call("attackgraph:tasks:archive", { taskId });
   }
 
   chains(taskId: string): Promise<ChainSummary[]> {
@@ -197,7 +268,10 @@ export class AttackgraphApiClient {
   }
 
   /** Inter-agent mailbox history for the persistent chat panel. */
-  messages(taskId: string, agent?: string): Promise<{ taskId: string; messages: unknown[] }> {
+  messages(
+    taskId: string,
+    agent?: string,
+  ): Promise<{ taskId: string; messages: MailboxMessage[] }> {
     return this.call("attackgraph:task:messages", {
       taskId,
       ...(agent === undefined ? {} : { agent }),
@@ -215,6 +289,15 @@ export class AttackgraphApiClient {
 
   reports(taskId: string): Promise<TaskReports> {
     return this.call("attackgraph:task:reports", { taskId });
+  }
+
+  /** Open the host-side ttyd terminal for a task container. */
+  openSandboxTerminal(taskId: string): Promise<{ url: string }> {
+    return this.call("attackgraph:sandbox-terminal:open", { taskId });
+  }
+
+  closeSandboxTerminal(taskId: string): Promise<{ closed: boolean }> {
+    return this.call("attackgraph:sandbox-terminal:close", { taskId });
   }
 
   /** 订阅任务实时事件；返回取消订阅函数。 */

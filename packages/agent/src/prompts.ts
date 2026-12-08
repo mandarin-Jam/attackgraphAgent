@@ -20,8 +20,10 @@ export interface SystemPromptInput {
   skill?: AgentSkill;
   /** Natural language to answer in; defaults to following the user's language. */
   language?: string;
-  /** CLIs declared by the sandbox image; they run through `run_command`. */
+  /** CLIs declared by the sandbox image; they run through `exec_command`. */
   toolCatalog?: readonly ToolCatalogEntry[];
+  /** MCP tools available this run (already wrapped as callable tools). */
+  mcpTools?: readonly ToolCatalogEntry[];
 }
 
 export const RECORDING_RULES = `## 何时记录（先判断，再决定内容）
@@ -55,6 +57,7 @@ export const GRAPH_DISCIPLINE = `## 绘图纪律
 - status 表示语义进度：ready 未开始、running 正在推理、suspended 被临时挂起、success/fail/partial 有结论、abandoned 放弃。
 - 同一 chain 同一时刻最多一个 running；被通信或用户代理打断时，把当前 running 改为 suspended，处理完再恢复。
 - 用边表达实时推理链的进展与方向；边只表达方向，不要写文字标签。
+- title 是画布卡片上唯一可见的文本：写一句话结论（控制在 200 字内），细节写 lines，供节点详情面板查看。结论变化时用 graph_update 同步改 title。
 - 长工具输出先用 graph_observe 摘要，不要把完整输出塞进节点 lines。
 - 跨任务/agent 信息使用 communication 节点，并在 refs 中写 \`<chain>\` 或 \`<chain>/<node>\`；其他节点不得带 refs。
 - 重试写操作必须复用相同的 client_event_id。
@@ -135,8 +138,18 @@ function toolCatalogSection(catalog: readonly ToolCatalogEntry[] | undefined): s
   if (catalog === undefined || catalog.length === 0) return "";
   const entries = catalog.map((tool) => `- \`${tool.name}\`：${tool.description}`);
   return `
-## 镜像工具（通过 run_command 调用）
+## 镜像工具（通过 exec_command 调用）
 以下 CLI 已安装在任务沙箱内。参数以 \`--help\` 为准；长输出先用 jq / grep / head 裁剪，不要把完整输出写入图节点。
+${entries.join("\n")}
+`;
+}
+
+function mcpToolsSection(tools: readonly ToolCatalogEntry[] | undefined): string {
+  if (tools === undefined || tools.length === 0) return "";
+  const entries = tools.map((entry) => `- \`${entry.name}\`：${entry.description}`);
+  return `
+## MCP 工具
+以下工具来自已配置的 MCP 服务器，可直接调用（名称以服务器名开头）。仅在确有需要时使用，结果同样按上文规则写入攻击图。
 ${entries.join("\n")}
 `;
 }
@@ -179,6 +192,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 `;
   const skillBody = subagentSkillSection(input.skill);
   const toolCatalog = toolCatalogSection(input.toolCatalog);
+  const mcpTools = mcpToolsSection(input.mcpTools);
   const createAgentTool =
     input.parentChain === undefined
       ? "- create_agent：派生独立 chain 的 subagent；skill 可选。完成后父 chain 会收到 communication 节点。\n"
@@ -206,12 +220,13 @@ ${RECORDING_RULES}
 - graph_link：创建 communication 节点并写跨 chain refs。
 - graph_observe：记录低层观察摘要，供显著性规则匹配。
 - graph_status：决策前读取 running、suspended、孤立节点、里程碑、refs 与 hints。
-${createAgentTool}- communicate：向 root 或另一个运行中的 agent 传递信息/委托任务；目标用 id、名称或 chain。普通通信会写入发送节点，接收方创建回执。
-- 用户代理转交的通信是最高优先级指令：立即按其中要求调整执行轨迹，与当前计划冲突时以用户提示为准。
-- 用户代理要求回复或确认时，先用 communicate 回复 user-proxy，再继续其他动作，不要等任务结束。
-- 其他待处理通信按通信标记的 intent 处理：delegate 视为任务要求，inform 作为上下文；普通通信创建回执，用户代理转交不创建回执。
+${createAgentTool}- communicate：向任意 agent 发送 request / reply / inform；目标用 id、名称或 chain。request 与 reply 成对并创建回执，inform 仅是通知、不产生回执。
+- 操作者转交的通信是最高优先级指令：立即按其中要求调整执行轨迹，与当前计划冲突时以操作者提示为准。
+- 操作者要求回复或确认时，先用 communicate（kind: reply）回复 user，再继续其他动作，不要等任务结束。
+- 其他待处理通信按 kind 处理：request 需要处理或答复，reply 是对 request 的答复，inform 作为上下文；request/reply 创建回执，inform 不创建回执。
 - 沙箱工具用于实际执行；工具失败也要判断是否有记录价值。
 ${toolCatalog}
+${mcpTools}
 ${SUMMARY_RULES}
 
 ${PROHIBITIONS}
@@ -223,8 +238,15 @@ ${skillBody}
 
 export interface TaskCapabilities {
   shell?: boolean;
-  files?: boolean;
   processes?: boolean;
+}
+
+/** A user-provided file available in the task workspace. */
+export interface TaskAttachmentSummary {
+  name: string;
+  /** Absolute path inside the container, e.g. `/workspace/attachments/x.txt`. */
+  containerPath: string;
+  bytes?: number;
 }
 
 export interface TaskPromptOptions {
@@ -233,22 +255,44 @@ export interface TaskPromptOptions {
   capabilities?: TaskCapabilities;
   /** Task-specific context such as credentials or a session token. */
   description?: string;
+  /** Files attached at task creation, already present in the workspace. */
+  attachments?: readonly TaskAttachmentSummary[];
 }
 
 const WORKSPACE_SECTION = `## 工作区
-- 沙箱的默认工作目录固定为 \`/workspace\`，run_command 未指定 workingDir 时在该目录执行。
-- \`/workspace\` 挂载自本任务的宿主产出目录，容器重建后文件仍在；图、事件、报告与审计文件在容器外，不可通过文件工具读写。`;
+- 沙箱的默认工作目录固定为 \`/workspace\`，exec_command 未指定 workingDir 时在该目录执行。
+- \`/workspace\` 挂载自本任务的宿主产出目录，容器重建后文件仍在；图、事件、报告与审计文件在容器外，不可通过沙箱读写。`;
 
 function descriptionSection(description: string | undefined): string {
   if (description === undefined || description.trim().length === 0) return "";
   return `\n## 任务说明\n${description.trim()}\n`;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** User attachments already staged in the workspace, listed for the agent. */
+function attachmentsSection(attachments: readonly TaskAttachmentSummary[] | undefined): string {
+  if (attachments === undefined || attachments.length === 0) return "";
+  const entries = attachments.map((file) => {
+    const size = file.bytes === undefined ? "" : `（${formatBytes(file.bytes)}）`;
+    return `- \`${file.containerPath}\`${size}`;
+  });
+  return `
+## 附件
+用户已上传以下文件，可直接读取/解压/分析，不必重新下载：
+${entries.join("\n")}
+`;
+}
+
 function capabilityLines(capabilities: TaskCapabilities): string[] {
   const lines: string[] = [];
   if (capabilities.shell === true) {
     lines.push(
-      "- run_command：在隔离沙箱执行 shell（默认 /workspace），可用 curl、nmap、nc 等镜像自带工具；read_file/write_file 读写容器内文件与生成 payload。",
+      "- exec_command：在隔离沙箱的持久 shell 会话中执行命令（默认 /workspace），可用 curl、nmap、nc 等镜像自带工具；读写文件也用 shell（cat、tee、base64）完成。",
     );
     lines.push(
       "- 网络请求：HTTP 会话用 curl -c/-b 在 /workspace 保存 Cookie；端口、目录与漏洞扫描使用镜像内的 nmap、ffuf、nuclei，具体调用见镜像工具目录与 toolset 技能。",
@@ -256,7 +300,7 @@ function capabilityLines(capabilities: TaskCapabilities): string[] {
   }
   if (capabilities.processes === true) {
     lines.push(
-      "- exec_command：启动持久后台进程（监听器、交互式工具），配合 read_output/write_stdin/stop_process 使用。",
+      "- 长任务与交互式工具：exec_command 的 background=true 返回 session_id，配合 read_output/write_stdin/stop_process 使用。",
     );
   }
   return lines;
@@ -272,9 +316,9 @@ export function buildTaskStartPrompt(options: TaskPromptOptions): string {
     "认证：用 curl -c/-b 在 /workspace 保持 Cookie 并验证会话延续；把会话机制作为 fact 或 suspicion。",
     "输入验证：围绕登录、搜索、文件读取与命令入口提出 suspicion，用 action 验证，并用 verification 记录二元结果；payload 必须可复现。",
   ];
-  if (capabilities.processes === true || capabilities.files === true) {
+  if (capabilities.processes === true) {
     steps.push(
-      "深入利用：需要监听器或长任务时使用后台进程；需要落地脚本时使用 write_file，再用 run_command 执行。",
+      "深入利用：需要监听器或长任务时使用 exec_command 的后台会话；需要落地脚本时用 shell 重定向或 tee 写入 /workspace。",
     );
   }
   steps.push(
@@ -286,7 +330,7 @@ export function buildTaskStartPrompt(options: TaskPromptOptions): string {
   return `开始执行任务「${options.taskName}」。
 目标：
 ${targets}
-${descriptionSection(options.description)}${capabilities.shell === true ? `\n${WORKSPACE_SECTION}\n` : ""}
+${descriptionSection(options.description)}${attachmentsSection(options.attachments)}${capabilities.shell === true ? `\n${WORKSPACE_SECTION}\n` : ""}
 ## 可用动作
 ${capabilityLines(capabilities).join("\n")}
 
@@ -302,7 +346,7 @@ export function buildTaskResumePrompt(options: TaskPromptOptions): string {
   return `继续执行任务「${options.taskName}」。
 
 沙箱容器与后台进程在暂停/重启后不会保留，/workspace 中的文件会保留；图、事件与报告也会保留。先调用 graph_status 读取 running、suspended、已有里程碑和事实：先把 suspended 节点恢复为 running 或收尾，再按任务性质和用户指令决定自己继续还是重新派生 subagent。每一步先创建 running 节点，工具返回后立即更新。不要重复已记录的步骤。
-${descriptionSection(options.description)}${capabilities.shell === true ? `\n${WORKSPACE_SECTION}\n` : ""}
+${descriptionSection(options.description)}${attachmentsSection(options.attachments)}${capabilities.shell === true ? `\n${WORKSPACE_SECTION}\n` : ""}
 ## 可用动作
 ${capabilityLines(capabilities).join("\n")}
 

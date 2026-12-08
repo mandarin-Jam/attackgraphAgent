@@ -1,5 +1,5 @@
 import { ATTACKGRAPH_EVENT_CHANNEL, type AttackgraphEventEnvelope } from "@attackgraph/ipc";
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 /**
  * 预加载脚本：把主进程能力以最小白名单暴露给渲染进程。
@@ -18,6 +18,13 @@ export interface AttackgraphBridge {
   openConfigFile: () => Promise<{ path: string }>;
   /** 当前工作区根目录。 */
   dataRoot: () => Promise<{ root: string }>;
+  /** 打开系统文件选择器，返回选中的本地文件（含宿主路径）。 */
+  pickAttachments: () => Promise<{ name: string; path: string; bytes: number }[]>;
+  /**
+   * 把拖入渲染进程的 `File` 换成宿主路径。Electron 32+ 起 `File.path`
+   * 不再暴露，必须经 preload 的 `webUtils` 获取（返回空串表示拿不到）。
+   */
+  getFilePath: (file: File) => string;
   /** 桌面菜单「文件 → 新建任务」触发的回调，返回取消订阅函数。 */
   onNewTask: (handler: () => void) => () => void;
   /** 桌面菜单「配置」触发的回调。 */
@@ -66,6 +73,16 @@ const bridge: AttackgraphBridge = {
     ipcRenderer.invoke("attackgraph:open-config-file") as Promise<{ path: string }>,
 
   dataRoot: () => ipcRenderer.invoke("attackgraph:workspace:root") as Promise<{ root: string }>,
+
+  pickAttachments: () =>
+    ipcRenderer
+      .invoke("attackgraph:invoke", "attackgraph:attachments:pick", undefined)
+      .then((reply: InvokeReply) => {
+        if (reply.ok) return reply.value as { name: string; path: string; bytes: number }[];
+        throw new Error(reply.error.message ?? "无法选择附件");
+      }),
+
+  getFilePath: (file) => webUtils.getPathForFile(file),
 
   onNewTask: (handler) => {
     const listener = (): void => handler();

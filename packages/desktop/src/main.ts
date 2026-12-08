@@ -1,9 +1,10 @@
 import { join } from "node:path";
 import { ATTACKGRAPH_EVENT_CHANNEL, type InvokeChannel, type InvokeResult } from "@attackgraph/ipc";
-import { toInvokeFailure } from "@attackgraph/server";
+import { type TaskService, toInvokeFailure } from "@attackgraph/server";
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   type MenuItemConstructorOptions,
@@ -11,6 +12,7 @@ import {
   protocol,
   shell,
 } from "electron";
+import { describePickedFiles, readFilesForUpload } from "./attachments.js";
 import { FileConfigStore } from "./config-store.js";
 import type { DataLayout } from "./data-dir.js";
 import { defaultDataDir, ensureDataLayout } from "./data-dir.js";
@@ -22,6 +24,7 @@ import {
   readUiAsset,
   ServerManager,
 } from "./server-manager.js";
+import { TtydManager } from "./ttyd.js";
 import { DEFAULT_WINDOW_BOUNDS, MAIN_WINDOW_KEY, WindowStateStore } from "./windows.js";
 
 /**
@@ -47,6 +50,9 @@ const state: AppState = {
 };
 
 const service = new ServerManager();
+let ttydManager: TtydManager | undefined;
+let appLogger: import("@attackgraph/server").AppLogger | undefined;
+let uninstallLogHandlers: (() => void) | undefined;
 
 /** 主进程里的静态资源需要显式登记为「安全、支持 fetch」的协议。 */
 protocol.registerSchemesAsPrivileged([
@@ -75,6 +81,7 @@ async function createMainWindow(): Promise<BrowserWindow> {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      webviewTag: true,
       preload: join(__dirname, "preload.cjs"),
     },
   });
@@ -125,6 +132,40 @@ function broadcastEvent(envelope: unknown): void {
   }
 }
 
+/**
+ * 先处理只有主进程能做、涉及宿主文件系统的通道，其余交给服务端 IPC 桥。
+ * 附件读取放在这里，服务端因此只接收内容和文件名，不接收宿主路径。
+ */
+async function dispatchInMain(channel: string, input: unknown): Promise<unknown> {
+  if (channel === "attackgraph:attachments:pick") {
+    const options: Parameters<typeof dialog.showOpenDialog>[0] = {
+      title: "选择附件",
+      buttonLabel: "添加",
+      properties: ["openFile", "multiSelections"],
+    };
+    const result = await dialog.showOpenDialog(options);
+    return result.canceled ? [] : describePickedFiles(result.filePaths);
+  }
+
+  if (channel === "attackgraph:tasks:attach") {
+    const payload = input as { taskId?: unknown; paths?: unknown };
+    if (typeof payload?.taskId !== "string" || !Array.isArray(payload.paths)) {
+      throw new Error("附件参数无效");
+    }
+    const paths = payload.paths.filter((path): path is string => typeof path === "string");
+    const files = await readFilesForUpload(paths);
+    const bridge = service.bridge;
+    if (bridge === null) throw new Error("服务尚未就绪");
+    return bridge.invoke("attackgraph:tasks:attach", { taskId: payload.taskId, files } as never);
+  }
+
+  const bridge = service.bridge;
+  if (bridge === null) {
+    throw Object.assign(new Error("服务尚未就绪"), { code: "NOT_FOUND" });
+  }
+  return bridge.invoke(channel as InvokeChannel, input as never);
+}
+
 /** 注册所有 IPC 请求通道：入参校验与业务分发都在 `createIpcBridge` 里。 */
 function registerIpcHandlers(): void {
   ipcMain.handle(
@@ -138,10 +179,12 @@ function registerIpcHandlers(): void {
         } satisfies InvokeResult<never>;
       }
       try {
-        const value = await bridge.invoke(channel as InvokeChannel, input as never);
+        const value = await dispatchInMain(channel, input);
         return { ok: true, value } satisfies InvokeResult<unknown>;
       } catch (error) {
-        return { ok: false, error: toInvokeFailure(error) } satisfies InvokeResult<never>;
+        const failure = toInvokeFailure(error);
+        appLogger?.error("ipc", `${String(channel)} 失败：${failure.message} [${failure.code}]`);
+        return { ok: false, error: failure } satisfies InvokeResult<never>;
       }
     },
   );
@@ -229,13 +272,26 @@ function buildMenu(): void {
 /** Start the backend over the OS data directory. */
 async function startBackend(): Promise<void> {
   if (state.data === null) return;
-  const { AgentTaskExecutor, TaskService, VulnIndex } = await import("@attackgraph/server");
+  const { AgentTaskExecutor, AppLogger, TaskService, VulnIndex, installProcessLogHandlers } =
+    await import("@attackgraph/server");
+  appLogger = new AppLogger({ dir: join(state.data.root, "logs"), source: "main" });
+  appLogger.loadFromFile();
+  uninstallLogHandlers = installProcessLogHandlers(appLogger, {});
+  appLogger.info("main", `应用启动（${process.platform} ${app.getVersion()}）`);
   const configStore = new FileConfigStore();
   const configDir = defaultConfigDir();
+  const ttydName = process.platform === "win32" ? "ttyd.exe" : "ttyd";
+  const ttyd = new TtydManager({
+    binaryPath: app.isPackaged ? join(process.resourcesPath, ttydName) : join(__dirname, ttydName),
+    ...(process.env.ATTACKGRAPH_DOCKER_CLI === undefined
+      ? {}
+      : { dockerCli: process.env.ATTACKGRAPH_DOCKER_CLI }),
+  });
+  let taskService: TaskService | undefined;
+  ttydManager = ttyd;
 
   await service.start({
     dataRoot: state.data.root,
-    uiDir: state.uiDir,
     createService: (layout) => {
       const vulnIndex = new VulnIndex({ dbPath: layout.dbPath });
       // 没有 executor 时 startTask 只会把状态改成 running 然后什么也不做，
@@ -243,13 +299,33 @@ async function startBackend(): Promise<void> {
       // 传入 configStore 而不是快照配置：配置页保存后无需重启即可生效。
       const executor = new AgentTaskExecutor({
         configStore,
-        toolsFile: join(configDir, "tools.json"),
         skillsDir: join(configDir, "skills"),
       });
-      return new TaskService({ runsRoot: layout.tasksDir, vulnIndex, executor });
+      taskService = new TaskService({
+        runsRoot: layout.tasksDir,
+        vulnIndex,
+        executor,
+        ...(appLogger === undefined ? {} : { logger: appLogger }),
+      });
+      return taskService;
     },
     // 让界面能读写真实的 config.yaml。
     configStore,
+    ...(appLogger === undefined ? {} : { logger: appLogger }),
+    extra: {
+      "attackgraph:sandbox-terminal:open": async (input) => {
+        const taskId = (input as { taskId?: unknown }).taskId;
+        if (typeof taskId !== "string" || taskId === "") throw new Error("taskId 必填");
+        if (taskService === undefined) throw new Error("服务尚未就绪");
+        const target = await taskService.sandboxShellTarget(taskId);
+        return ttyd.open(taskId, target.containerId);
+      },
+      "attackgraph:sandbox-terminal:close": async (input) => {
+        const taskId = (input as { taskId?: unknown }).taskId;
+        if (typeof taskId !== "string" || taskId === "") throw new Error("taskId 必填");
+        return { closed: ttyd.close(taskId) };
+      },
+    },
   });
 }
 
@@ -273,6 +349,9 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  appLogger?.info("main", "应用退出");
+  ttydManager?.closeAll();
+  uninstallLogHandlers?.();
   void service.stop();
 });
 
@@ -282,6 +361,8 @@ void app
   .catch((reason: unknown) => {
     // Without this the failure surfaces as "Unhandled rejection object" and the
     // window never appears, which is impossible to debug from a terminal.
+    const message = reason instanceof Error ? reason.message : String(reason);
+    appLogger?.error("main", `启动失败：${message}`);
     console.error("[attackgraph] 启动失败:", reason);
     app.quit();
   });

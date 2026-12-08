@@ -8,12 +8,12 @@ import {
   SingleAgentLoop,
 } from "./agent-loop.js";
 import {
-  type AgentMessageBus,
   type AgentPresence,
   createCommunicationTool,
   createMessageDeliveryFilter,
 } from "./communication.js";
 import { GraphToolService, type GraphToolStore } from "./graph-tools.js";
+import type { Mailbox } from "./mailbox.js";
 import type { SubAgentExecutionContext, SubAgentExecutor, SubAgentOutcome } from "./multi-agent.js";
 import type { ToolCatalogEntry } from "./prompts.js";
 
@@ -34,10 +34,14 @@ export interface LoopSubAgentExecutorOptions {
   control?: AgentControl;
   /** Action tools shared with subagents (shell). */
   extraTools?: readonly FunctionTool[];
+  /** MCP tools shared with subagents (same server set as the root agent). */
+  mcpTools?: readonly FunctionTool[];
+  /** Display-only MCP tool names/descriptions shown in the subagent prompt. */
+  mcpToolCatalog?: readonly ToolCatalogEntry[];
   /** CLI catalog shared with subagents; display only. */
   toolCatalog?: readonly ToolCatalogEntry[];
-  /** Per-task communication bus; when set, subagents get `communicate`. */
-  bus?: AgentMessageBus;
+  /** Per-task shared mailbox; when set, subagents get `communicate`. */
+  mailbox?: Mailbox;
   presence?: AgentPresence;
 }
 
@@ -100,25 +104,24 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
       id: context.id,
       name: context.agent,
       chain: context.chain,
-      role: "subagent",
+      role: "task",
     });
     try {
       // Skill tool lists are semantic guidance only: sandbox tools are not
       // filtered in code, so a subagent can always use the runtime's full set.
       const actionTools = this.options.extraTools ?? [];
       const communication =
-        this.options.bus === undefined || this.options.presence === undefined
+        this.options.mailbox === undefined || this.options.presence === undefined
           ? undefined
           : createCommunicationTool({
-              bus: this.options.bus,
+              mailbox: this.options.mailbox,
               presence: this.options.presence,
               sender: {
                 id: context.id,
                 name: context.agent,
                 chain: context.chain,
-                role: "subagent",
+                role: "task",
               },
-              store,
             });
       const extraTools =
         communication === undefined ? actionTools : [...actionTools, communication];
@@ -138,6 +141,10 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
           ? {}
           : { toolCatalog: this.options.toolCatalog }),
         ...(extraTools.length === 0 ? {} : { extraTools }),
+        ...(this.options.mcpTools === undefined ? {} : { mcpTools: this.options.mcpTools }),
+        ...(this.options.mcpToolCatalog === undefined
+          ? {}
+          : { mcpToolCatalog: this.options.mcpToolCatalog }),
       });
       const runner = new SdkAgentRunner(agent, {
         ...(this.options.modelProvider === undefined
@@ -149,11 +156,11 @@ export class LoopSubAgentExecutor implements SubAgentExecutor {
         prompt: context.task,
         projection: () => store.projection(),
         ...(this.options.control === undefined ? {} : { control: this.options.control }),
-        ...(this.options.bus === undefined
+        ...(this.options.mailbox === undefined
           ? {}
           : {
               inputFilter: createMessageDeliveryFilter({
-                bus: this.options.bus,
+                mailbox: this.options.mailbox,
                 agentId: context.id,
                 chain: context.chain,
                 store,

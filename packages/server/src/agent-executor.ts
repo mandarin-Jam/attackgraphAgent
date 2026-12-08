@@ -1,9 +1,7 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  AGENT_MESSAGE_LOG,
   AgentControl,
-  AgentMessageBus,
   AgentPresence,
   type AgentRunPort,
   buildTaskResumePrompt,
@@ -13,23 +11,24 @@ import {
   createMessageDeliveryFilter,
   createModelProvider,
   createProcessTools,
-  createShellTools,
   createTaskAgent,
   EMPTY_SKILL_CATALOG,
+  enabledMcpServers,
   LoopSubAgentExecutor,
   MultiAgentCoordinator,
+  mcpToolsForEndpoints,
+  type OpenMcpResult,
+  openMcpServers,
   type ProcessStartInput,
   type ProcessToolPort,
   parseModelRef,
   SdkAgentRunner,
-  type ShellToolPort,
   SingleAgentLoop,
   type SkillCatalog,
   SkillRegistry,
 } from "@attackgraph/agent";
 import {
   buildTaskSummary,
-  parseVulnerabilityList,
   ReportBook,
   TASK_RUN_DIRS,
   writeCoverageJson,
@@ -44,13 +43,12 @@ import {
   createTaskNetwork,
   type DockerPort,
   EMPTY_TOOL_CATALOG,
-  FileReader,
-  FileWriter,
   type ProcessExecResult,
   type ProcessReadResult,
   type ProcessStopResult,
   type ProcessWriteResult,
   parseToolCatalog,
+  SANDBOX_TOOL_CATALOG_PATH,
   SANDBOX_WORKSPACE_DIR,
   SandboxManager,
   ShellProcessManager,
@@ -60,15 +58,18 @@ import {
 } from "@attackgraph/sandbox";
 import {
   AttackgraphError,
+  type McpServerConfig,
   type ModelProviderSettings,
+  type StagedAttachment,
   type TaskRecord,
   type TaskSpec,
   toModelProviderSettings,
 } from "@attackgraph/shared";
-import type { Agent, ModelProvider } from "@openai/agents";
+import type { Agent, FunctionTool, ModelProvider, ToolInputParameters } from "@openai/agents";
 import type { ConfigStore } from "./config-store.js";
 import {
   createEventGraphToolStore,
+  type SandboxShellTarget,
   type TaskExecutionControl,
   type TaskExecutionOutcome,
   type TaskExecutionRequest,
@@ -102,8 +103,6 @@ export interface AgentTaskExecutorOptions {
    * all action tools run in the container instead of the host process.
    */
   toolsetImage?: string;
-  /** Host-side tool catalog, normally `~/.config/attackgraph/tools.json`. */
-  toolsFile?: string;
   /** Pre-built skill catalog; takes precedence over `skillsDir`. */
   skills?: SkillCatalog;
   /** User skill directory, normally `~/.config/attackgraph/skills`. */
@@ -114,39 +113,29 @@ function taskPromptOptions(
   task: TaskRecord,
   shell: TaskShellSession | undefined,
   description: string | undefined,
+  attachments: readonly StagedAttachment[] | undefined,
 ) {
   return {
     taskName: task.name,
     targets: task.targets,
     ...(description === undefined ? {} : { description }),
+    ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
     capabilities: {
       shell: shell !== undefined,
-      files: shell !== undefined,
       processes: shell !== undefined,
     },
   };
 }
 
-async function loadReportBook(runDir: string): Promise<ReportBook> {
-  try {
-    const parsed: unknown = JSON.parse(
-      await readFile(join(runDir, "vulnerabilities.json"), "utf8"),
-    );
-    return new ReportBook(parseVulnerabilityList(parsed).vulnerabilities);
-  } catch {
-    return new ReportBook();
-  }
-}
-
-/** Lazily created task sandbox; Docker is contacted only on first command. */
-class TaskShellSession implements ShellToolPort, ProcessToolPort {
+/**
+ * Task sandbox session. Opened eagerly when the task starts and kept alive
+ * across pauses; only terminal outcomes destroy the container.
+ */
+class TaskShellSession implements ProcessToolPort {
   private readonly manager: SandboxManager;
   private readonly runner: ShellRunner;
-  private readonly files: FileReader;
-  private readonly writer: FileWriter;
   private readonly processes: ShellProcessManager;
   private containerId: string | undefined;
-  private opening: Promise<string> | undefined;
   private network: TaskNetwork | undefined;
   private catalog: ToolCatalog | undefined;
   private loadingCatalog: Promise<ToolCatalog> | undefined;
@@ -158,7 +147,6 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
       spec?: TaskSpec;
       image: string;
       docker: DockerPort;
-      toolsFile?: string;
     },
   ) {
     this.manager = new SandboxManager({
@@ -169,56 +157,76 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
         : { extraHosts: options.spec.sandbox.extra_hosts }),
     });
     this.runner = new ShellRunner(options.docker);
-    this.files = new FileReader(options.docker);
-    this.writer = new FileWriter(options.docker);
     this.processes = new ShellProcessManager(options.docker);
   }
 
-  async run(input: { command: string; workingDir?: string; timeoutMs?: number }): Promise<{
-    exitCode: number;
-    stdout: string;
-    stderr: string;
-    truncated: boolean;
-    durationMs: number;
-  }> {
-    const containerId = await this.ensure();
-    return this.runner.run({
-      containerId,
-      command: input.command,
-      workingDir: input.workingDir ?? SANDBOX_WORKSPACE_DIR,
-      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
-    });
+  /** Create the container once; later calls (resume) are no-ops. */
+  async open(): Promise<void> {
+    if (this.closed) {
+      throw new AttackgraphError("SANDBOX_ERROR", "沙箱会话已关闭");
+    }
+    if (this.containerId !== undefined) return;
+
+    await this.manager.ensureAvailable();
+    const workspaceDir = join(this.options.task.runDir, TASK_RUN_DIRS.workspace);
+    await mkdir(workspaceDir, { recursive: true });
+
+    let network: TaskNetwork | undefined;
+    let sandboxId: string | undefined;
+    try {
+      network = await createTaskNetwork(this.options.docker, this.options.task.id);
+      const sandbox = await this.manager.create({
+        taskId: this.options.task.id,
+        command: ["sleep", "infinity"],
+        workingDir: SANDBOX_WORKSPACE_DIR,
+        network: network.name,
+        mounts: [{ source: workspaceDir, target: SANDBOX_WORKSPACE_DIR }],
+        ...(this.options.spec?.sandbox?.env === undefined
+          ? {}
+          : { env: this.options.spec.sandbox.env }),
+      });
+      sandboxId = sandbox.id;
+      await this.manager.start(sandbox.id);
+      const probe = await this.runner.run({
+        containerId: sandbox.id,
+        command: `test -w ${SANDBOX_WORKSPACE_DIR}`,
+        workingDir: SANDBOX_WORKSPACE_DIR,
+        timeoutMs: 10_000,
+      });
+      if (probe.exitCode !== 0) {
+        throw new AttackgraphError("SANDBOX_ERROR", "工具集镜像预检失败：/workspace 必须可写", {
+          exitCode: probe.exitCode,
+          stderr: probe.stderr.slice(0, 1000),
+        });
+      }
+      if (this.closed) {
+        throw new AttackgraphError("SANDBOX_ERROR", "沙箱会话在启动过程中被关闭");
+      }
+      this.network = network;
+      this.containerId = sandbox.id;
+    } catch (error) {
+      if (sandboxId !== undefined) await this.manager.destroy(sandboxId).catch(() => undefined);
+      await network?.remove().catch(() => undefined);
+      throw error;
+    }
   }
 
-  async readFile(input: {
-    path: string;
-    maxBytes?: number;
-  }): Promise<{ path: string; size: number; truncated: boolean; text: string }> {
-    const containerId = await this.ensure();
-    const file = await this.files.readText({
-      containerId,
-      path: input.path,
-      ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes }),
-    });
-    return { path: file.path, size: file.size, truncated: file.truncated, text: file.text };
+  private requireContainer(): string {
+    if (this.containerId === undefined) {
+      throw new AttackgraphError("SANDBOX_ERROR", "沙箱尚未创建");
+    }
+    return this.containerId;
   }
 
-  async writeFile(input: {
-    path: string;
-    content: string;
-    encoding?: "utf8" | "base64";
-    mode?: number;
-    maxBytes?: number;
-  }): Promise<{ path: string; size: number }> {
-    const containerId = await this.ensure();
-    return this.writer.writeFile({ containerId, ...input });
+  /** Container handle for host-side terminal bridges. */
+  container(): string {
+    return this.requireContainer();
   }
 
   async start(input: ProcessStartInput): Promise<ProcessExecResult> {
-    const containerId = await this.ensure();
     return this.processes.start({
       ...input,
-      containerId,
+      containerId: this.requireContainer(),
       workingDir: input.workingDir ?? SANDBOX_WORKSPACE_DIR,
     });
   }
@@ -235,16 +243,10 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     return this.processes.stop(sessionId);
   }
 
-  /**
-   * Stop and release every resource owned by this task. Sets the closed flag
-   * first so an in-flight `open()` cannot publish a container afterwards.
-   */
+  /** Stop and release every resource owned by this task. */
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-
-    const opening = this.opening;
-    if (opening !== undefined) await opening.catch(() => undefined);
     await this.processes.closeAll().catch(() => undefined);
 
     const failures: unknown[] = [];
@@ -269,31 +271,16 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
     }
 
     if (failures.length > 0) {
-      // Label-based sweep also catches containers/networks whose id we lost
-      // (for example during an interrupted open) or a transient destroy error.
       await this.manager.cleanupTask(this.options.task.id).catch(() => undefined);
       await cleanupTaskNetworks(this.options.docker, this.options.task.id).catch(() => undefined);
     }
   }
 
-  private ensure(): Promise<string> {
-    if (this.closed) {
-      return Promise.reject(new AttackgraphError("SANDBOX_ERROR", "沙箱会话已关闭"));
-    }
-    if (this.containerId !== undefined) return Promise.resolve(this.containerId);
-    if (this.opening !== undefined) return this.opening;
-    this.opening = this.open().catch((error: unknown) => {
-      this.opening = undefined;
-      throw error;
-    });
-    return this.opening;
-  }
-
-  /** Read the display-only catalog directly from the host config file. */
+  /** Read the display-only catalog from the sandbox image. */
   async prepareCatalog(): Promise<ToolCatalog> {
     if (this.catalog !== undefined) return this.catalog;
     if (this.loadingCatalog !== undefined) return this.loadingCatalog;
-    this.loadingCatalog = this.loadCatalog().catch((error: unknown) => {
+    this.loadingCatalog = this.loadCatalog().catch((error) => {
       this.loadingCatalog = undefined;
       throw error;
     });
@@ -301,92 +288,31 @@ class TaskShellSession implements ShellToolPort, ProcessToolPort {
   }
 
   private async loadCatalog(): Promise<ToolCatalog> {
-    const path = this.options.toolsFile;
-    if (path === undefined) return EMPTY_TOOL_CATALOG;
-
-    let text: string;
-    try {
-      text = await readFile(path, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return EMPTY_TOOL_CATALOG;
-      throw new AttackgraphError("SANDBOX_ERROR", "无法读取工具目录", {
-        path,
-        reason: error instanceof Error ? error.message : String(error),
-      });
-    }
+    const result = await this.runner.run({
+      containerId: this.requireContainer(),
+      command: `cat ${SANDBOX_TOOL_CATALOG_PATH}`,
+      timeoutMs: 10_000,
+      maxOutputBytes: 1_048_576,
+    });
+    // Images without a catalog simply contribute no prompt entries.
+    if (result.exitCode !== 0) return EMPTY_TOOL_CATALOG;
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(result.stdout);
     } catch (error) {
       throw new AttackgraphError("SANDBOX_ERROR", "工具目录不是有效 JSON", {
-        path,
+        path: SANDBOX_TOOL_CATALOG_PATH,
         reason: error instanceof Error ? error.message : String(error),
       });
     }
     this.catalog = parseToolCatalog(parsed);
     return this.catalog;
   }
-
-  private async open(): Promise<string> {
-    await this.manager.ensureAvailable();
-    // The host directory is task-specific; the container path never changes.
-    const workspaceDir = join(this.options.task.runDir, TASK_RUN_DIRS.workspace);
-    await mkdir(workspaceDir, { recursive: true });
-
-    let network: TaskNetwork | undefined;
-    let sandboxId: string | undefined;
-    try {
-      network = await createTaskNetwork(this.options.docker, this.options.task.id);
-      const sandbox = await this.manager.create({
-        taskId: this.options.task.id,
-        command: ["sleep", "infinity"],
-        workingDir: SANDBOX_WORKSPACE_DIR,
-        network: network.name,
-        mounts: [{ source: workspaceDir, target: SANDBOX_WORKSPACE_DIR }],
-        ...(this.options.spec?.sandbox?.env === undefined
-          ? {}
-          : { env: this.options.spec.sandbox.env }),
-      });
-      sandboxId = sandbox.id;
-      await this.manager.start(sandbox.id);
-      // Fail on first sandbox use if the image cannot write the fixed
-      // workspace. There is no host-side fallback path.
-      const probe = await this.runner.run({
-        containerId: sandbox.id,
-        command: `test -w ${SANDBOX_WORKSPACE_DIR}`,
-        workingDir: SANDBOX_WORKSPACE_DIR,
-        timeoutMs: 10_000,
-      });
-      if (probe.exitCode !== 0) {
-        throw new AttackgraphError("SANDBOX_ERROR", "工具集镜像预检失败：/workspace 必须可写", {
-          exitCode: probe.exitCode,
-          stderr: probe.stderr.slice(0, 1000),
-        });
-      }
-      // `close()` may have run while Docker was creating the resources; if so,
-      // release what was just created instead of publishing it.
-      if (this.closed) {
-        await this.manager.destroy(sandbox.id).catch(() => undefined);
-        await network.remove().catch(() => undefined);
-        sandboxId = undefined;
-        network = undefined;
-        throw new AttackgraphError("SANDBOX_ERROR", "沙箱会话在启动过程中被关闭");
-      }
-
-      this.network = network;
-      this.containerId = sandbox.id;
-      return sandbox.id;
-    } catch (error) {
-      if (sandboxId !== undefined) await this.manager.destroy(sandboxId).catch(() => undefined);
-      await network?.remove().catch(() => undefined);
-      throw error;
-    }
-  }
 }
-
 export class AgentTaskExecutor implements TaskExecutor {
   private readonly skills: SkillCatalog;
+  private readonly sandboxes = new Map<string, TaskShellSession>();
   private dockerPort: DockerPort | undefined;
 
   constructor(private readonly options: AgentTaskExecutorOptions = {}) {
@@ -411,7 +337,8 @@ export class AgentTaskExecutor implements TaskExecutor {
   async reap(): Promise<void> {
     const docker = this.getDocker();
     try {
-      await docker.ping();
+      // Docker can hang on a stale socket; reap is best effort, so bound it.
+      await withTimeout(docker.ping(), 1000);
     } catch {
       return;
     }
@@ -422,10 +349,11 @@ export class AgentTaskExecutor implements TaskExecutor {
 
   async start(request: TaskExecutionRequest): Promise<TaskExecutionControl> {
     const { task, spec, events, store } = request;
-    const runDir = task.runDir;
     const now = this.options.now ?? (() => new Date());
     const control = new AgentControl();
-    const reports = await loadReportBook(runDir);
+    const reports = new ReportBook(request.vulnerabilities?.initial ?? [], {
+      onCreated: (report) => request.vulnerabilities?.save(report),
+    });
 
     // Resolve config per start: the user may have just saved the API key or
     // changed the default image in the config page, without restarting.
@@ -438,24 +366,33 @@ export class AgentTaskExecutor implements TaskExecutor {
       liveConfig === undefined ? this.options.toolsetImage : liveConfig.sandbox?.image;
 
     const sandboxImage = spec?.sandbox?.image ?? defaultImage;
-    const shell =
-      sandboxImage === undefined
-        ? undefined
-        : new TaskShellSession({
-            task,
-            ...(spec === undefined ? {} : { spec }),
-            image: sandboxImage,
-            docker: this.getDocker(),
-            ...(this.options.toolsFile === undefined ? {} : { toolsFile: this.options.toolsFile }),
-          });
+    const shell = await this.openSandbox(task, spec, sandboxImage);
     // No sandbox image means no action tools at all. Every command and network
     // path stays inside the task sandbox; there is no host-side fallback.
-    const actionTools =
-      shell === undefined ? [] : [...createShellTools(shell), ...createProcessTools(shell)];
+    const actionTools = shell === undefined ? [] : createProcessTools(shell);
     // The image's catalog is display only: it is validated and rendered into
-    // the system prompt so the model can compose `run_command` invocations.
+    // the system prompt so the model can compose `exec_command` invocations.
     // A malformed catalog aborts task start instead of degrading.
     const toolCatalog = shell === undefined ? [] : (await shell.prepareCatalog()).tools;
+
+    // MCP servers are opened per run (config may have changed since last run)
+    // and closed when this run settles; run-scoped so there is no leak.
+    const openedMcp =
+      request.mcp === undefined && liveConfig !== undefined
+        ? await this.openMcp(liveConfig.mcp?.servers)
+        : undefined;
+    // Only our own run-scoped set is closed later (see `request.mcp` below).
+    const mcp =
+      request.mcp ??
+      (openedMcp === undefined
+        ? undefined
+        : { endpoints: openedMcp.endpoints, close: openedMcp.close });
+    const mcpTools = request.mcpTools ?? (openedMcp === undefined ? [] : await openedMcp.tools());
+    // Display-only listing so the system prompt names each MCP tool.
+    const mcpToolCatalog = mcpTools.map((item) => ({
+      name: item.name,
+      description: item.description ?? "",
+    }));
 
     const providerBundle =
       this.options.modelProvider === undefined
@@ -472,23 +409,20 @@ export class AgentTaskExecutor implements TaskExecutor {
         : createEventGraphToolStore(events, task.chains[0] ?? "root", store.agent);
     const runtimeTools = actionTools;
 
-    // Durable mailbox shared with the user-proxy service through the run dir.
-    const messageBus = new AgentMessageBus({
-      path: join(runDir, AGENT_MESSAGE_LOG),
-      now,
-    });
+    // Durable mailbox owned by TaskService; shared with the chat panel and
+    // every agent of this task.
+    const mailbox = request.mailbox;
     const presence = new AgentPresence();
     presence.register({
       id: "root",
       name: "root",
       chain: rootStore.chain,
-      role: "root",
+      role: "composer",
     });
     const communication = createCommunicationTool({
-      bus: messageBus,
+      mailbox,
       presence,
-      sender: { id: "root", name: "root", chain: rootStore.chain, role: "root" },
-      store: rootStore,
+      sender: { id: "root", name: "root", chain: rootStore.chain, role: "composer" },
     });
 
     // Every task runs as a multi-agent engagement: the root orchestrates and
@@ -506,8 +440,10 @@ export class AgentTaskExecutor implements TaskExecutor {
       reports,
       control,
       extraTools: runtimeTools,
+      ...(mcpTools.length === 0 ? {} : { mcpTools }),
+      ...(mcpToolCatalog.length === 0 ? {} : { mcpToolCatalog }),
       ...(toolCatalog.length === 0 ? {} : { toolCatalog }),
-      bus: messageBus,
+      mailbox,
       presence,
     });
     const coordinator = new MultiAgentCoordinator({
@@ -530,6 +466,8 @@ export class AgentTaskExecutor implements TaskExecutor {
       ...(this.options.language === undefined ? {} : { language: this.options.language }),
       ...(toolCatalog.length === 0 ? {} : { toolCatalog }),
       ...(extraTools.length === 0 ? {} : { extraTools }),
+      ...(mcpTools.length === 0 ? {} : { mcpTools }),
+      ...(mcpToolCatalog.length === 0 ? {} : { mcpToolCatalog }),
     });
     const runner =
       this.options.runnerFactory?.(agent, request) ??
@@ -538,12 +476,16 @@ export class AgentTaskExecutor implements TaskExecutor {
       runner,
       prompt:
         request.resume === true
-          ? buildTaskResumePrompt(taskPromptOptions(task, shell, spec?.description))
-          : buildTaskStartPrompt(taskPromptOptions(task, shell, spec?.description)),
+          ? buildTaskResumePrompt(
+              taskPromptOptions(task, shell, spec?.description, request.stagedAttachments),
+            )
+          : buildTaskStartPrompt(
+              taskPromptOptions(task, shell, spec?.description, request.stagedAttachments),
+            ),
       control,
       projection: () => rootStore.projection(),
       inputFilter: createMessageDeliveryFilter({
-        bus: messageBus,
+        mailbox,
         agentId: "root",
         chain: rootStore.chain,
         store: rootStore,
@@ -552,7 +494,14 @@ export class AgentTaskExecutor implements TaskExecutor {
       }),
     });
 
-    const result = this.execute(request, loop, reports, shell, now);
+    const result = this.execute(request, loop, reports, now);
+    // Only close servers this run opened; a caller-provided set owns its own.
+    if (request.mcp === undefined) {
+      result.then(
+        () => mcp?.close(),
+        () => mcp?.close(),
+      );
+    }
     return {
       result,
       pause: () => {
@@ -564,15 +513,122 @@ export class AgentTaskExecutor implements TaskExecutor {
     };
   }
 
+  /**
+   * Connect the configured MCP servers and wrap their tools for the model.
+   * Failures are logged and skipped so a broken server never blocks a task.
+   */
+  private async openMcp(servers: readonly McpServerConfig[] | undefined): Promise<
+    | (OpenMcpResult & {
+        tools: () => Promise<FunctionTool<unknown, ToolInputParameters, unknown>[]>;
+      })
+    | undefined
+  > {
+    if (servers === undefined || enabledMcpServers(servers).length === 0) return undefined;
+    const opened = await openMcpServers(servers, {
+      onError: (server, error) => {
+        console.warn(
+          `[mcp] 连接 ${server} 失败：${error instanceof Error ? error.message : error}`,
+        );
+      },
+    });
+    let cached: FunctionTool<unknown, ToolInputParameters, unknown>[] | undefined;
+    return {
+      ...opened,
+      tools: async () => {
+        cached ??= await mcpToolsForEndpoints(opened.endpoints, {
+          onError: (server, toolName, error) => {
+            console.warn(
+              `[mcp] ${server}/${toolName} 调用失败：${error instanceof Error ? error.message : error}`,
+            );
+          },
+        });
+        return cached;
+      },
+    };
+  }
+
+  /** Open the task sandbox eagerly, reusing it across pause/resume. */
+  private async openSandbox(
+    task: TaskRecord,
+    spec: TaskSpec | undefined,
+    image: string | undefined,
+  ): Promise<TaskShellSession | undefined> {
+    if (image === undefined) return undefined;
+    const existing = this.sandboxes.get(task.id);
+    if (existing !== undefined) {
+      await existing.open();
+      return existing;
+    }
+    const shell = new TaskShellSession({
+      task,
+      ...(spec === undefined ? {} : { spec }),
+      image,
+      docker: this.getDocker(),
+    });
+    this.sandboxes.set(task.id, shell);
+    try {
+      await shell.open();
+      return shell;
+    } catch (error) {
+      this.sandboxes.delete(task.id);
+      await shell.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async releaseSandbox(taskId: string): Promise<void> {
+    const shell = this.sandboxes.get(taskId);
+    if (shell === undefined) return;
+    this.sandboxes.delete(taskId);
+    await shell.close();
+  }
+
+  /** Task deletion: close a paused task's retained sandbox. */
+  async dispose(taskId: string): Promise<void> {
+    await this.releaseSandbox(taskId);
+  }
+
+  /**
+   * Application shutdown: paused tasks keep their containers while the app is
+   * alive, but must not leak them across process exit. The next resume starts
+   * from an empty map and therefore rebuilds container resources.
+   */
+  async shutdown(): Promise<void> {
+    const shells = [...this.sandboxes.values()];
+    this.sandboxes.clear();
+    await Promise.allSettled(shells.map((shell) => shell.close()));
+  }
+
+  /** Container id for the host-side ttyd terminal. */
+  async shellTarget(taskId: string): Promise<SandboxShellTarget> {
+    return { containerId: this.requireShell(taskId).container() };
+  }
+
+  private requireShell(taskId: string): TaskShellSession {
+    const shell = this.sandboxes.get(taskId);
+    if (shell === undefined) {
+      throw new AttackgraphError(
+        "INVALID_STATE",
+        "任务沙箱未启动；请先启动或恢复任务，再打开沙箱终端",
+        { task: taskId },
+      );
+    }
+    return shell;
+  }
+
   private async execute(
     request: TaskExecutionRequest,
     loop: SingleAgentLoop,
     reports: ReportBook,
-    shell: TaskShellSession | undefined,
     now: () => Date,
   ): Promise<TaskExecutionOutcome> {
+    let keepSandbox = false;
     try {
       const result = await loop.start();
+      // Keep the container when the task can continue: paused, or completed
+      // (the agent summarized and waits for instructions). It is released on
+      // archive, cancel, error, or app shutdown.
+      keepSandbox = result.status === "paused" || result.status === "completed";
       if (
         result.status === "completed" ||
         result.status === "error" ||
@@ -594,7 +650,8 @@ export class AgentTaskExecutor implements TaskExecutor {
         },
       };
     } finally {
-      await shell?.close();
+      // Paused runs keep the container and process sessions alive.
+      if (!keepSandbox) await this.releaseSandbox(request.task.id);
     }
   }
 
@@ -627,4 +684,20 @@ export class AgentTaskExecutor implements TaskExecutor {
       vulnerabilityCount: all.length,
     });
   }
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }

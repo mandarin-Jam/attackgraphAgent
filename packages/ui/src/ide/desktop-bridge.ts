@@ -11,6 +11,9 @@ export interface DesktopBridge {
   subscribe(taskId: string, handler: (envelope: AttackgraphEventEnvelope) => void): () => void;
   openConfigFile?: () => Promise<{ path: string }>;
   dataRoot?: () => Promise<{ root: string }>;
+  pickAttachments?: () => Promise<{ name: string; path: string; bytes: number }[]>;
+  /** 把拖入的 `File` 换成宿主路径（Electron `webUtils.getPathForFile`）。 */
+  getFilePath?: (file: File) => string;
   onNewTask: (handler: () => void) => () => void;
   onOpenConfig: (handler: () => void) => () => void;
   /** 同步原生窗口底色（浅/深），避免切换主题时白闪；非桌面端可缺省。 */
