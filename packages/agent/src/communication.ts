@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { dirname } from "node:path";
-import { AttackgraphError, RefsSchema } from "@attackgraph/shared";
+import type { CommunicationRole, MailboxMessage } from "@attackgraph/shared";
+import { AttackgraphError, RefsSchema, USER_PARTICIPANT_ID } from "@attackgraph/shared";
 import {
   type CallModelInputFilter,
   type FunctionTool,
@@ -11,21 +10,18 @@ import {
 } from "@openai/agents";
 import { z } from "zod";
 import { GraphToolService, type GraphToolStore } from "./graph-tools.js";
+import type { Mailbox, MailboxParticipant } from "./mailbox.js";
 
 /**
- * Agent-to-agent communication. Messages are queued durably in the task run
- * directory; graph effects stay separate: normal messages create a sender node
- * plus a recipient receipt, user-proxy messages create a single source-only
- * node and never a receipt.
+ * Agent-to-agent communication. Every agent of a task writes to the same
+ * `Mailbox` (`messages/mailbox.jsonl`); graph effects stay separate: normal
+ * messages create a sender node plus a recipient receipt, operator messages
+ * create a single source-only node and never a receipt.
  */
 
 export const COMMUNICATE_TOOL = "communicate";
-export const AGENT_MESSAGE_LOG = "agent-messages.jsonl";
-/** Offline reply target for the operator's user proxy. */
-export const USER_PROXY_TARGET = "user-proxy";
-
-export type CommunicationRole = "root" | "subagent" | "user-proxy";
-export type CommunicationIntent = "inform" | "delegate";
+/** Mailbox id of the operator; replies addressed here stay out of the agent log. */
+export const USER_TARGET = USER_PARTICIPANT_ID;
 
 export interface CommunicationParticipant {
   id: string;
@@ -40,141 +36,12 @@ export interface CommunicationPeer {
   chain: string;
 }
 
-export interface AgentMessage {
-  id: string;
-  from: CommunicationParticipant;
-  to: CommunicationPeer;
-  intent: CommunicationIntent;
-  content: string;
-  refs: string[];
-  createdAt: string;
-}
-
-type MessageLogRecord =
-  | { type: "send"; message: AgentMessage }
-  | { type: "consume"; ids: string[]; at: string };
-
-export interface AgentMessageBusOptions {
-  /** Durable JSONL path; omit for an in-memory bus in focused tests. */
-  path?: string;
-  now?: () => Date;
-}
-
-export interface EnqueueMessageInput {
-  id?: string;
-  from: CommunicationParticipant;
-  to: CommunicationPeer;
-  intent: CommunicationIntent;
-  content: string;
-  refs?: readonly string[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function parseRecords(text: string, path: string): MessageLogRecord[] {
-  const records: MessageLogRecord[] = [];
-  for (const line of text.split("\n")) {
-    if (line.trim().length === 0) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      throw new AttackgraphError("INTERNAL_ERROR", "通信日志包含无效 JSON", { path });
-    }
-    if (!isRecord(parsed) || (parsed.type !== "send" && parsed.type !== "consume")) {
-      throw new AttackgraphError("INTERNAL_ERROR", "通信日志包含未知记录", { path });
-    }
-    records.push(parsed as MessageLogRecord);
-  }
-  return records;
-}
-
-/**
- * Append-only mailbox shared by the runtime and the user-proxy service. It is
- * deliberately file-backed so a proxy session can enqueue messages while a
- * paused task has no executor object alive.
- */
-export class AgentMessageBus {
-  private readonly path: string | undefined;
-  private readonly now: () => Date;
-  private memory: MessageLogRecord[] = [];
-
-  constructor(options: AgentMessageBusOptions = {}) {
-    this.path = options.path;
-    this.now = options.now ?? (() => new Date());
-  }
-
-  private async readRecords(): Promise<MessageLogRecord[]> {
-    if (this.path === undefined) return this.memory;
-    try {
-      return parseRecords(await readFile(this.path, "utf8"), this.path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
-  }
-
-  private async appendRecord(record: MessageLogRecord): Promise<void> {
-    if (this.path === undefined) {
-      this.memory.push(record);
-      return;
-    }
-    await mkdir(dirname(this.path), { recursive: true });
-    await appendFile(this.path, `${JSON.stringify(record)}\n`, "utf8");
-  }
-
-  async send(input: EnqueueMessageInput): Promise<AgentMessage> {
-    const message: AgentMessage = {
-      id: input.id ?? randomUUID(),
-      from: input.from,
-      to: input.to,
-      intent: input.intent,
-      content: input.content,
-      refs: [...(input.refs ?? [])],
-      createdAt: this.now().toISOString(),
-    };
-    await this.appendRecord({ type: "send", message });
-    return message;
-  }
-
-  /** Pending messages addressed to this agent, in enqueue order. */
-  async pendingFor(
-    target: { id: string; chain: string },
-    options: {
-      /** Root fallback: also take messages for chains with no active agent. */
-      includeOrphans?: boolean;
-      activeChain?: (chain: string) => boolean;
-    } = {},
-  ): Promise<AgentMessage[]> {
-    const records = await this.readRecords();
-    const consumed = new Set<string>();
-    const sent: AgentMessage[] = [];
-    for (const record of records) {
-      if (record.type === "consume") {
-        for (const id of record.ids) consumed.add(id);
-      } else {
-        sent.push(record.message);
-      }
-    }
-    return sent.filter((message) => {
-      if (consumed.has(message.id)) return false;
-      if (message.from.id === target.id) return false;
-      if (message.to.id === target.id || message.to.chain === target.chain) return true;
-      // Replies to the user proxy are addressed to an offline participant and
-      // must never be adopted by the root orphan fallback.
-      if (message.to.id === USER_PROXY_TARGET) return false;
-      if (options.includeOrphans !== true) return false;
-      // A completed subagent leaves no consumer; root picks its messages up.
-      return options.activeChain?.(message.to.chain) !== true;
-    });
-  }
-
-  async consume(ids: readonly string[]): Promise<void> {
-    if (ids.length === 0) return;
-    await this.appendRecord({ type: "consume", ids: [...ids], at: this.now().toISOString() });
-  }
+function peerFrom(message: MailboxMessage): CommunicationPeer {
+  return {
+    id: message.to,
+    name: message.toName ?? message.to,
+    chain: message.toChain ?? "",
+  };
 }
 
 /** Active agent identities used to resolve `communicate` targets. */
@@ -190,8 +57,8 @@ export class AgentPresence {
 
   resolve(target: string): CommunicationParticipant | undefined {
     if (target === "root") {
-      const root = [...this.agents.values()].find((agent) => agent.role === "root");
-      if (root !== undefined) return root;
+      const composer = [...this.agents.values()].find((agent) => agent.role === "composer");
+      if (composer !== undefined) return composer;
     }
     const direct = this.agents.get(target);
     if (direct !== undefined) return direct;
@@ -206,17 +73,9 @@ export class AgentPresence {
 }
 
 export interface CommunicationToolOptions {
-  bus: AgentMessageBus;
+  mailbox: Mailbox;
   sender: CommunicationParticipant;
-  /** Sender graph store; omitted for the user proxy, which must not draw. */
-  store?: GraphToolStore;
   presence?: AgentPresence;
-  /** User-proxy target is fixed and may be offline (root will consume later). */
-  fixedTarget?: CommunicationPeer;
-  /** Sources appended to every message, e.g. the originating note ref. */
-  defaultRefs?: readonly string[];
-  onSent?: (message: AgentMessage) => void;
-  now?: () => Date;
   idFactory?: () => string;
 }
 
@@ -226,10 +85,8 @@ const CommunicationInputSchema = z.strictObject({
     .min(1)
     .max(64)
     .optional()
-    .describe(
-      "目标 agent 的 id、名称或 chain；回复用户代理用 user-proxy；用户代理自身会忽略此字段",
-    ),
-  intent: z.enum(["inform", "delegate"]).default("inform"),
+    .describe("目标 agent 的 id、名称或 chain；回复操作者用 user"),
+  kind: z.enum(["request", "reply", "inform"]).default("inform"),
   message: z.string().trim().min(1).max(8000).describe("要传递的信息或委托内容"),
   refs: RefsSchema.max(8).optional().describe("可选：附加来源引用（chain 或 chain/node）"),
 });
@@ -237,78 +94,53 @@ const CommunicationInputSchema = z.strictObject({
 export interface CommunicationToolResult {
   message_id: string;
   target: CommunicationPeer;
-  sender_node?: string;
 }
 
-/** Build the single communication tool shared by agents and the user proxy. */
+/** Build the single communication tool shared by every agent. */
 export function createCommunicationTool(
   options: CommunicationToolOptions,
 ): FunctionTool<unknown, ToolInputParameters, unknown> {
   return tool({
     name: COMMUNICATE_TOOL,
     description:
-      "向另一个 agent 传递信息或委托任务。普通 agent 的通信会在发送方 chain 记录 communication 节点，接收方会创建回执；用户代理的转交只有接收方一条来源节点，没有回执。回复用户代理时 target 用 user-proxy。目标必须处于活跃状态（root 始终活跃，user-proxy 可离线接收）。",
+      "向任意 agent 发送 request / reply / inform 消息。request 与 reply 成对，接收方会创建回执，inform 只是通知、不产生回执。回复操作者时 target 用 user。目标必须处于活跃状态（composer 始终活跃，user 可离线接收）。",
     parameters: CommunicationInputSchema,
     execute: async (input) => {
-      const targetName = options.fixedTarget?.chain ?? input.target;
+      const targetName = input.target;
       if (targetName === undefined) {
         throw new AttackgraphError("VALIDATION_ERROR", "communicate 必须指定 target");
       }
-      const userProxy =
-        targetName === USER_PROXY_TARGET || targetName === "用户通信代理"
-          ? { id: USER_PROXY_TARGET, name: "用户通信代理", chain: "" }
+      const operator =
+        targetName === USER_TARGET || targetName === "操作者"
+          ? { id: USER_TARGET, name: "操作者", chain: "" }
           : undefined;
-      const resolved =
-        options.fixedTarget ??
-        userProxy ??
-        options.presence?.resolve(targetName) ??
-        (options.store === undefined
-          ? { id: targetName, name: targetName, chain: targetName }
-          : undefined);
-      if (resolved === undefined) {
-        throw new AttackgraphError("AGENT_ERROR", `目标 agent 不在运行: ${targetName}`, {
-          target: targetName,
-        });
-      }
+      const resolved = operator ??
+        options.presence?.resolve(targetName) ?? {
+          id: targetName,
+          name: targetName,
+          chain: targetName,
+        };
 
-      const refs = [...new Set([...(options.defaultRefs ?? []), ...(input.refs ?? [])])].slice(
-        0,
-        8,
-      );
+      const refs = [...new Set(input.refs ?? [])].slice(0, 8);
       const id = options.idFactory?.() ?? randomUUID();
-      const targetRefs = [
-        ...new Set(resolved.chain.length === 0 ? refs : [resolved.chain, ...refs]),
-      ];
-      let senderNode: string | undefined;
-      if (options.store !== undefined && targetRefs.length > 0) {
-        const linked = await new GraphToolService(options.store).link({
-          title: `通信：${resolved.name}`,
-          lines: [
-            `意图：${input.intent}`,
-            `消息：${clip(input.message, 1900)}`,
-            resolved.chain.length === 0 ? "目标：用户代理" : `目标 chain：${resolved.chain}`,
-          ],
-          status: "success",
-          refs: targetRefs.slice(0, 8),
-          client_event_id: `msg:${id}:send`,
-        });
-        senderNode = linked.id;
-      }
 
-      const message = await options.bus.send({
+      const stored = await options.mailbox.append({
         id,
-        from: options.sender,
-        to: { id: resolved.id, name: resolved.name, chain: resolved.chain },
-        intent: input.intent,
-        content: input.message,
+        from: options.sender.id,
+        fromName: options.sender.name,
+        fromChain: options.sender.chain,
+        fromRole: options.sender.role,
+        to: resolved.id,
+        toName: resolved.name,
+        toChain: resolved.chain,
+        kind: input.kind,
+        body: input.message,
         refs,
       });
-      options.onSent?.(message);
 
       const result: CommunicationToolResult = {
-        message_id: message.id,
-        target: message.to,
-        ...(senderNode === undefined ? {} : { sender_node: senderNode }),
+        message_id: stored.id,
+        target: peerFrom(stored),
       };
       return JSON.stringify(result);
     },
@@ -316,7 +148,7 @@ export function createCommunicationTool(
 }
 
 export interface MessageDeliveryFilterOptions {
-  bus: AgentMessageBus;
+  mailbox: Mailbox;
   agentId: string;
   chain: string;
   store: GraphToolStore;
@@ -327,6 +159,18 @@ export interface MessageDeliveryFilterOptions {
 
 function clip(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+}
+
+function maxSeq(messages: readonly MailboxMessage[]): number {
+  return messages.reduce((max, message) => Math.max(max, message.seq), 0);
+}
+
+function isOperatorMessage(message: MailboxMessage): boolean {
+  return message.from === USER_PARTICIPANT_ID;
+}
+
+function needsReceipt(kind: MailboxMessage["kind"]): boolean {
+  return kind === "request" || kind === "reply";
 }
 
 /**
@@ -364,16 +208,24 @@ export function createMessageDeliveryFilter(
     }
   };
 
+  const participant: MailboxParticipant = { id: options.agentId, chain: options.chain };
+
   const filter = (async ({ modelData }: { modelData: ModelInputData }): Promise<ModelInputData> => {
     await settle(true);
-    const messages = await options.bus.pendingFor(
-      { id: options.agentId, chain: options.chain },
-      {
-        ...(options.includeOrphans === undefined ? {} : { includeOrphans: options.includeOrphans }),
-        ...(options.activeChain === undefined ? {} : { activeChain: options.activeChain }),
-      },
-    );
-    if (messages.length === 0) return modelData;
+    const direct = await options.mailbox.pendingFor(participant);
+    const orphanRead =
+      options.includeOrphans === true
+        ? await options.mailbox.pendingOrphans(options.agentId, options.activeChain ?? (() => true))
+        : undefined;
+
+    const merged = new Map<string, MailboxMessage>();
+    for (const message of direct.messages) merged.set(message.id, message);
+    for (const message of orphanRead?.messages ?? []) {
+      if (!merged.has(message.id)) merged.set(message.id, message);
+    }
+    const records = [...merged.values()].sort((left, right) => left.seq - right.seq);
+    if (records.length === 0) return modelData;
+    const messages = records;
 
     const links = new GraphToolService(options.store);
     const currentlyRunning = options.store
@@ -382,64 +234,97 @@ export function createMessageDeliveryFilter(
     for (const node of currentlyRunning) {
       await links.update({ id: node.id, status: "suspended" });
     }
-    const proxyCount = messages.filter((message) => message.from.role === "user-proxy").length;
+    const operatorCount = messages.filter(isOperatorMessage).length;
     const ordered = [
-      ...messages.filter((message) => message.from.role === "user-proxy"),
-      ...messages.filter((message) => message.from.role !== "user-proxy"),
+      ...messages.filter(isOperatorMessage),
+      ...messages.filter((message) => !isOperatorMessage(message)),
     ];
     const blocks: string[] = [];
     const communicationIds: string[] = [];
     for (const message of ordered) {
-      const userProxy = message.from.role === "user-proxy";
-      const refs = message.refs.length > 0 ? message.refs : userProxy ? [] : [message.from.chain];
-      if (refs.length === 0) {
-        throw new AttackgraphError("VALIDATION_ERROR", "用户代理消息缺少来源引用", {
+      const operator = isOperatorMessage(message);
+      const kind = message.kind;
+      const receipt = needsReceipt(kind);
+      const content = message.body;
+      const fromName = message.fromName ?? message.from;
+      const fromChain = message.fromChain ?? "";
+      const refs = message.refs.length > 0 ? message.refs : operator ? [] : [fromChain];
+      if (refs.length === 0 && !operator) {
+        throw new AttackgraphError("VALIDATION_ERROR", "通信消息缺少来源引用", {
           message: message.id,
         });
       }
-      const node = await links.link({
-        title: userProxy ? "来自用户代理" : `通信回执：${message.from.name}`,
-        lines: [
-          `意图：${message.intent}`,
-          `消息：${clip(message.content, 1900)}`,
-          ...(userProxy
-            ? ["来源：用户注释（单向引用，无回执）"]
-            : [`来源 chain：${message.from.chain}`]),
-        ],
-        status: "running",
-        refs,
-        client_event_id: userProxy ? `msg:${message.id}:in` : `msg:${message.id}:receipt`,
-      });
-      communicationIds.push(node.id);
+      const node =
+        refs.length === 0
+          ? undefined
+          : await links.link({
+              title:
+                kind === "request"
+                  ? `通信请求：${fromName}`
+                  : kind === "reply"
+                    ? `通信回执：${fromName}`
+                    : `通信通知：${fromName}`,
+              lines: [
+                `类型：${kind}`,
+                `消息：${clip(content, 1900)}`,
+                ...(operator ? ["来源：操作者"] : [`来源 chain：${fromChain}`]),
+              ],
+              status: "running",
+              refs,
+              // request/inform are the sender's message and belong to the
+              // inference chain; reply is the receipt for the message this
+              // agent is handling and anchors to the node it interrupted.
+              communicationKind: kind,
+              client_event_id: receipt ? `msg:${message.id}:receipt` : `msg:${message.id}:in`,
+            });
+      if (node !== undefined) communicationIds.push(node.id);
       blocks.push(
-        userProxy
+        operator
           ? [
-              `- 来自 用户代理（${message.intent}，节点 ${node.id}）【最高优先级】`,
-              `  ${clip(message.content, 2000)}`,
-              `  来源引用：${refs.join(", ")}`,
-              "  处理：这是操作者通过用户代理下达的最新指令，优先级高于当前计划和其他通信。",
+              `- 来自 操作者（${kind}，${node === undefined ? "无图引用" : `节点 ${node.id}`}）【最高优先级】`,
+              `  ${clip(content, 2000)}`,
+              ...(refs.length === 0 ? [] : [`  来源引用：${refs.join(", ")}`]),
+              "  处理：这是操作者下达的最新指令，优先级高于当前计划和其他通信。",
               "  立即按其中要求调整执行轨迹；与现有计划冲突时以该指令为准。",
-              "  若需要回复或确认，先调用 communicate（target: user-proxy，refs 使用上面的来源引用）回复，再继续其他动作，不要等任务结束。",
-              `  处理完后把通信节点 ${node.id} 置为 success；被挂起的节点由运行时恢复，不要立即新建同义节点。`,
-              "  已在当前 chain 创建单向来源节点，不要创建回执。",
+              "  若需要回复或确认，先调用 communicate（target: user，kind: reply，refs 使用上面的来源引用），再继续其他动作，不要等任务结束。",
+              ...(node === undefined
+                ? ["  本消息没有图引用，未创建通信节点。"]
+                : [
+                    `  处理完后把通信节点 ${node.id} 置为 success；被挂起的节点由运行时恢复，不要立即新建同义节点。`,
+                    receipt
+                      ? "  request/reply 已按 kind 创建回执节点。"
+                      : "  inform 仅为通知，不产生回执。",
+                  ]),
             ].join("\n")
           : [
-              `- 来自 ${message.from.name}（${message.intent}，节点 ${node.id}）`,
-              `  ${clip(message.content, 2000)}`,
-              `  处理：已创建回执；delegate 视为任务要求继续执行，inform 作为上下文。处理完后把节点 ${node.id} 置为 success。`,
+              `- 来自 ${fromName}（${kind}，节点 ${node?.id}）`,
+              `  ${clip(content, 2000)}`,
+              receipt
+                ? `  处理：已创建回执；request 视为需要处理/答复，reply 作为对 request 的答复。处理完后把节点 ${node?.id} 置为 success。`
+                : `  处理：inform 仅为通知/上下文，不产生回执。处理完后把节点 ${node?.id} 置为 success。`,
             ].join("\n"),
       );
     }
-    await options.bus.consume(messages.map((message) => message.id));
+
+    if (direct.messages.length > 0) {
+      const directMax = maxSeq(direct.messages);
+      await options.mailbox.acknowledge(options.agentId, directMax);
+      // Also mark the chain so root's orphan scan can tell that a finished
+      // agent already handled chain-addressed messages.
+      if (options.chain.length > 0) await options.mailbox.acknowledge(options.chain, directMax);
+    }
+    if (orphanRead !== undefined && orphanRead.messages.length > 0) {
+      await options.mailbox.acknowledgeOrphans(options.agentId, maxSeq(orphanRead.messages));
+    }
     focus = {
       communicationIds,
       suspendedIds: currentlyRunning.map((node) => node.id),
     };
 
     const header =
-      proxyCount === 0
+      operatorCount === 0
         ? `## 待处理通信（${messages.length}）`
-        : `## 待处理通信（${messages.length}）\n其中 ${proxyCount} 条来自用户代理，优先级最高：先按用户代理指令调整执行轨迹，再处理其他通信。`;
+        : `## 待处理通信（${messages.length}）\n其中 ${operatorCount} 条来自操作者，优先级最高：先按操作者指令调整执行轨迹，再处理其他通信。`;
     const block = `${header}\n${blocks.join("\n")}`;
     return {
       ...modelData,

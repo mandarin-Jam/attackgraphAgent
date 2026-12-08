@@ -5,7 +5,7 @@ import {
   type GraphNode,
   type GraphProjection,
 } from "@attackgraph/shared";
-import { nextMilestoneNodeId, nextNodeId } from "./ids.js";
+import { nextNodeId } from "./ids.js";
 
 export interface ProjectOptions {
   /** Required only when the event list is empty. */
@@ -70,7 +70,7 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
     }
 
     case "node.add": {
-      const id = event.data.id ?? nextNodeId(new Set(projection.nodes.keys()));
+      const id = event.data.id ?? nextNodeId(new Set(projection.nodes.keys()), event.data.type);
       invariant(!projection.nodes.has(id), `duplicate node id: ${id}`, { id });
 
       const node: GraphNode = {
@@ -82,6 +82,9 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
         refs: [...event.data.refs],
         significance: null,
         archived: false,
+        ...(event.data.communicationKind === undefined
+          ? {}
+          : { communicationKind: event.data.communicationKind }),
       };
 
       projection.nodes.set(id, node);
@@ -145,10 +148,7 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
     }
 
     case "milestone.add": {
-      const id = nextMilestoneNodeId(
-        new Set(projection.nodes.keys()),
-        event.data.significance.kind,
-      );
+      const id = nextNodeId(new Set(projection.nodes.keys()), "milestone");
       const node: GraphNode = {
         id,
         type: "milestone",

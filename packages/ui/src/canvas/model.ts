@@ -121,8 +121,10 @@ export function buildFlowGraph(
         },
       };
     }),
-    edges: edges.map((edge) => ({
-      id: `${edge.from}->${edge.to}`,
+    edges: edges.map((edge, index) => ({
+      // Index keeps two edges between the same pair (e.g. a message node and a
+      // link back to it) as separate routes instead of merging them.
+      id: `${edge.from}->${edge.to}#${index}`,
       type: "routedEdge",
       source: edge.from,
       target: edge.to,

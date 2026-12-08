@@ -5,7 +5,12 @@ import {
   MAX_TITLE_LENGTH,
   SIGNIFICANCE_KIND_PATTERN,
 } from "./constants.js";
-import { EdgeStyleSchema, NodeStatusSchema, NodeTypeSchema } from "./ontology.js";
+import {
+  CommunicationKindSchema,
+  EdgeStyleSchema,
+  NodeStatusSchema,
+  NodeTypeSchema,
+} from "./ontology.js";
 import { ChainNameSchema, NodeIdSchema, RefsSchema } from "./refs.js";
 
 export const LinesSchema = z.array(z.string().max(MAX_LINE_LENGTH)).max(MAX_LINES);
@@ -31,6 +36,8 @@ export const GraphNodeSchema = z.strictObject({
   refs: RefsSchema,
   significance: SignificanceSchema.nullable(),
   archived: z.boolean(),
+  /** Only on `communication` nodes: which mailbox kind produced it. */
+  communicationKind: CommunicationKindSchema.optional(),
 });
 
 export type GraphNode = z.infer<typeof GraphNodeSchema>;
@@ -65,16 +72,27 @@ function nodeAddShape<T extends z.ZodTypeAny>(type: T) {
     title: TitleSchema,
     lines: LinesSchema.default([]),
     refs: RefsSchema.default([]),
+    communicationKind: CommunicationKindSchema.optional(),
     after: NodeIdSchema.optional(),
   };
 }
 
-function refineNodeAdd(value: { refs: string[]; type: string }, ctx: z.RefinementCtx): void {
+function refineNodeAdd(
+  value: { refs: string[]; type: string; communicationKind?: string },
+  ctx: z.RefinementCtx,
+): void {
   if (value.refs.length > 0 && value.type !== "communication") {
     ctx.addIssue({
       code: "custom",
       path: ["refs"],
       message: "refs are only allowed on communication nodes",
+    });
+  }
+  if (value.communicationKind !== undefined && value.type !== "communication") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["communicationKind"],
+      message: "communicationKind is only allowed on communication nodes",
     });
   }
 }
