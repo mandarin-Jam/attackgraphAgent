@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +57,15 @@ await build({
 
 // The renderer loads the prebuilt React bundle over HTTP; copy it in place.
 await cp(uiDist, packagedUi, { recursive: true });
+
+// ttyd (Web terminal bridge) ships next to main.cjs as an executable resource.
+const ttydName = process.platform === "win32" ? "ttyd.exe" : "ttyd";
+const ttydSource = join(packageDir, "vendor", `${process.platform}-${process.arch}`, ttydName);
+if (existsSync(ttydSource)) {
+  await cp(ttydSource, join(distDir, ttydName));
+} else {
+  console.warn(`ttyd binary missing: ${ttydSource} (sandbox terminal will be unavailable)`);
+}
 
 const entries = await readdir(packagedUi);
 if (entries.length === 0) throw new Error("UI 构建产物为空，请先执行 pnpm build");

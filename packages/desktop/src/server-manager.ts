@@ -19,12 +19,12 @@ export const APP_ORIGIN = `${APP_SCHEME}://bundle`;
 export interface ServerManagerOptions {
   /** 数据根目录（由 data-dir.ts 按 OS 惯例给出）。 */
   dataRoot: string;
-  /** Built UI directory bundled with the app. */
-  uiDir?: string;
   /** 用数据目录布局创建任务服务。 */
   createService: (layout: DataLayout) => TaskService;
   /** 配置存储；由主进程注入，使 config 通道可读写真实 config.yaml。 */
   configStore?: ConfigStore;
+  /** Host-owned channels (for example the ttyd terminal bridge). */
+  extra?: Partial<Record<string, (input: never) => Promise<unknown>>>;
 }
 
 export interface RunningService {
@@ -57,6 +57,7 @@ export class ServerManager {
     const bridge = createIpcBridge({
       service,
       ...(options.configStore === undefined ? {} : { configStore: options.configStore }),
+      ...(options.extra === undefined ? {} : { extra: options.extra }),
     });
 
     this.running = { bridge, service, data: layout };
@@ -69,11 +70,6 @@ export class ServerManager {
     this.running = null;
     await running.service.stop();
   }
-}
-
-/** Where the packaged UI lives relative to the built main process. */
-export function defaultUiDir(mainDir: string): string {
-  return join(mainDir, "..", "web");
 }
 
 const MIME: Readonly<Record<string, string>> = Object.freeze({

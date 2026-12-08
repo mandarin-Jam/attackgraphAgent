@@ -14,6 +14,9 @@ files:
   - package.json
   - "!**/*.tsbuildinfo"
   - "!**/*.map"
+extraResources:
+  - from: dist/ttyd.exe
+    to: ttyd.exe
 linux:
   target: [AppImage]
   category: Development

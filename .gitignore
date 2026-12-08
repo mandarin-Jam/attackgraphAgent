@@ -35,3 +35,6 @@ Thumbs.db
 # local scratch files
 .scratch/
 *.png
+
+# vendored terminal bridge binaries (fetched per platform)
+packages/desktop/vendor/

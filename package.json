@@ -28,6 +28,7 @@
     "build:toolset": "bash scripts/build-toolset.sh",
     "publish:toolset": "bash scripts/publish-toolset.sh",
     "test:toolset": "bash scripts/smoke-toolset.sh",
+    "fetch:ttyd": "node scripts/fetch-ttyd.mjs",
     "lab:web-ctf": "node fixtures/web-ctf-lab/server.mjs",
     "package": "pnpm --filter @attackgraph/desktop package"
   },
