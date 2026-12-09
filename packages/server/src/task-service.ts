@@ -230,6 +230,8 @@ export class TaskService {
   private readonly runtimePromises = new Map<string, Promise<TaskRuntime>>();
   private readonly executions = new Map<string, ActiveExecution>();
   private readonly specs = new Map<string, TaskSpec>();
+  /** 进行中的销毁操作：并发取消/删除合并成一次，避免两个 rm 抢同一个目录。 */
+  private readonly discards = new Map<string, Promise<void>>();
   private readonly executor: TaskExecutor | undefined;
   private initialized = false;
   private shuttingDown = false;
@@ -455,20 +457,7 @@ export class TaskService {
    * delete the run directory. It never leaves a `cancelled` record behind.
    */
   async cancelTask(id: string): Promise<void> {
-    this.getTask(id);
-    const execution = this.executions.get(id);
-    if (execution !== undefined) {
-      execution.control.cancel("user");
-      await execution.settled;
-    }
-    await this.registry.delete(id);
-    this.vulnIndex?.deleteTask(id);
-    await this.executor?.dispose?.(id);
-    this.runtimes.delete(id);
-    this.runtimePromises.delete(id);
-    this.specs.delete(id);
-    this.executions.delete(id);
-    this.logger.info("task", `取消并删除任务 ${id}`);
+    await this.discardTask(id, "user", "取消并删除任务");
   }
 
   /**
@@ -476,20 +465,43 @@ export class TaskService {
    * The index delete cascades from the task row.
    */
   async deleteTask(id: string): Promise<void> {
+    await this.discardTask(id, "delete", "删除任务");
+  }
+
+  /**
+   * Stop the loop, release the sandbox, then drop the run directory.
+   *
+   * 顺序不能反：沙箱把 `<runDir>/workspace` 以 bind mount 挂进容器，容器还在
+   * 运行时删除该目录，Windows 会返回 EPERM（目录被占用）。必须先拆沙箱。
+   */
+  private async discardTask(id: string, reason: string, logLabel: string): Promise<void> {
+    // 并发调用（重复点击、列表与详情同时触发）复用同一次销毁：两条 rm 同时
+    // 删除同一目录时 Windows 会返回 EPERM。
+    const running = this.discards.get(id);
+    if (running !== undefined) return running;
+
+    const operation = this.runDiscard(id, reason, logLabel).finally(() => {
+      this.discards.delete(id);
+    });
+    this.discards.set(id, operation);
+    return operation;
+  }
+
+  private async runDiscard(id: string, reason: string, logLabel: string): Promise<void> {
     this.getTask(id);
     const execution = this.executions.get(id);
     if (execution !== undefined) {
-      execution.control.cancel("delete");
+      execution.control.cancel(reason);
       await execution.settled;
     }
+    await this.executor?.dispose?.(id);
     await this.registry.delete(id);
     this.vulnIndex?.deleteTask(id);
-    await this.executor?.dispose?.(id);
     this.runtimes.delete(id);
     this.runtimePromises.delete(id);
     this.specs.delete(id);
     this.executions.delete(id);
-    this.logger.info("task", `删除任务 ${id}`);
+    this.logger.info("task", `${logLabel} ${id}`);
   }
 
   /** Vulnerability search over the task-keyed index. */

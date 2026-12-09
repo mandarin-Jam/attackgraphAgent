@@ -102,14 +102,13 @@ describe("ChatPanel", () => {
     expect(screen.getByText("目录扫描完成")).toBeTruthy();
   });
 
-  it("explains an empty conversation instead of looking unresponsive", async () => {
+  it("renders no placeholder text when no message is visible", async () => {
     const api = client({ messages: vi.fn(async () => ({ messages: HISTORY.slice(1, 2) })) });
 
     render(<ChatPanel taskId="t1" api={api} references={[]} onRemoveReference={vi.fn()} />);
     await waitFor(() => expect(api.messages).toHaveBeenCalled());
-    // 只有 agent 间通信时，对话区给出解释而不是空白。
-    expect(await screen.findByText(/还没有面向你的对话/)).toBeTruthy();
     expect(screen.queryAllByRole("article")).toHaveLength(0);
+    expect(screen.queryByText(/还没有面向你的对话/)).toBeNull();
 
     fireEvent.change(screen.getByRole("combobox", { name: "消息过滤" }), {
       target: { value: "all" },

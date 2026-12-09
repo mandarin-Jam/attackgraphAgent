@@ -2018,15 +2018,6 @@ button:disabled {
   font-size: 12px;
 }
 
-/* 空状态：对话区在没有面向操作者的消息时给出解释，避免看起来"没有反应"。 */
-.chat-empty {
-  margin: 0;
-  padding: 12px 10px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-
 /* 路由提示：`@agent` 定向单发，否则全体通告。 */
 .chat-route {
   margin: 0;
@@ -2221,7 +2212,8 @@ button:disabled {
   grid-template-columns: var(--side-width, 280px) auto minmax(0, 1fr) 0 0;
 }
 
-/* 与 `.ide-shell .ide-body` 同权重且在其后，确保空态确实收掉对话区两列。 */
+/* 与 `.ide-shell .ide-body` 同权重且在其后，确保空态确实收掉对话区两列。
+ * 折叠侧栏的规则在文件更靠后，二者叠加时由下方组合规则兜底。 */
 .ide-shell .ide-body.is-chat-hidden {
   grid-template-columns: var(--side-width, 280px) auto minmax(0, 1fr) 0 0;
 }
@@ -2350,8 +2342,8 @@ button:disabled {
 }
 
 .ide-main {
-  /* 显式占第 3 列：第 1 列侧栏、第 2 列 splitter；折叠侧栏时网格降为 4 列，
-     此处仍安全落在主内容列（见 .is-sidebar-hidden 的列定义）。 */
+  /* 显式占第 3 列：第 1 列侧栏、第 2 列 splitter；折叠侧栏时列结构不变、
+     仅把第 1、2 列宽度置 0（见 .is-sidebar-hidden 的列定义）。 */
   grid-column: 3;
   min-width: 0;
   min-height: 0;
@@ -2918,6 +2910,12 @@ html[data-theme="light"] .ide-shell {
 .ide-shell.is-sidebar-hidden .ide-body {
   /* 保留 5 列结构（侧栏位宽置 0），主区与对话区的位置不因折叠而跳列。 */
   grid-template-columns: 0 0 minmax(0, 1fr) auto var(--chat-width, 340px);
+}
+
+/* 侧栏与对话区同时收起：两条规则权重相同，上面的规则在文件靠后会覆盖
+ * `.is-chat-hidden`，于是右侧仍预留 `--chat-width` 的空白黑列。必须显式收掉。 */
+.ide-shell.is-sidebar-hidden .ide-body.is-chat-hidden {
+  grid-template-columns: 0 0 minmax(0, 1fr) 0 0;
 }
 
 .ide-shell.is-sidebar-hidden .ide-sidebar {

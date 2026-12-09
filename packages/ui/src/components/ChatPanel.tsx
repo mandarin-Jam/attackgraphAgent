@@ -371,13 +371,6 @@ export function ChatPanel({
       {header}
 
       <div className="chat-messages" ref={listRef}>
-        {visibleMessages.length === 0 && typing === null && (
-          <p className="chat-empty">
-            {filter === "conversation"
-              ? "还没有面向你的对话。发送消息后，agent 的答复会出现在这里；若只看到画布更新，可切换到「全部」查看 agent 间通信。"
-              : "当前过滤条件下没有消息。"}
-          </p>
-        )}
         {visibleMessages.map((message) => {
           const isUser = message.from === OPERATOR_PARTICIPANT;
           return (

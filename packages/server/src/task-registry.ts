@@ -30,6 +30,10 @@ export interface TaskRegistryOptions {
   idFactory?: (now: Date) => string;
 }
 
+/** 删除任务目录的退避重试：Windows 上目录可能被短暂占用（EPERM/EBUSY）。 */
+const RUN_DIR_REMOVE_RETRIES = 10;
+const RUN_DIR_REMOVE_RETRY_DELAY_MS = 100;
+
 function defaultIdFactory(now: Date): string {
   const stamp = now.toISOString().replace(/\D/g, "").slice(0, 14);
   return `task-${stamp}-${randomUUID().slice(0, 8)}`;
@@ -143,7 +147,14 @@ export class TaskRegistry {
   async delete(id: string): Promise<TaskRecord> {
     const record = this.tasks.get(id) ?? (await this.load(id));
     this.tasks.delete(record.id);
-    await rm(taskRunDir(this.runsRoot, id), { recursive: true, force: true });
+    await rm(taskRunDir(this.runsRoot, id), {
+      recursive: true,
+      force: true,
+      // Windows 上 Docker bind mount、杀毒扫描会短暂占住目录（EPERM/EBUSY），
+      // 原生 rm 在这里带退避重试即可，不必让取消/删除直接失败。
+      maxRetries: RUN_DIR_REMOVE_RETRIES,
+      retryDelay: RUN_DIR_REMOVE_RETRY_DELAY_MS,
+    });
     return record;
   }
 

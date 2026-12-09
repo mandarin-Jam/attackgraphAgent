@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -180,6 +181,64 @@ describe("TaskService tasks", () => {
 
     await tasks.deleteTask("task-2");
     await expect(readdir(join(root, "task-2"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("releases retained sandboxes before deleting run directories", async () => {
+    const disposed: string[] = [];
+    const dirPresent: boolean[] = [];
+    const executor: TaskExecutor = {
+      start: () => {
+        throw new Error("tasks are not started in this test");
+      },
+      dispose: async (taskId) => {
+        disposed.push(taskId);
+        dirPresent.push(existsSync(join(root, taskId)));
+      },
+    };
+    id = 0;
+    const tasks = new TaskService({
+      runsRoot: root,
+      idFactory: () => `task-${++id}`,
+      executor,
+    });
+    await tasks.createTask(config());
+    await tasks.createTask(config());
+
+    await tasks.cancelTask("task-1");
+    await tasks.deleteTask("task-2");
+
+    // Sandbox teardown must run while the directory still exists: a live
+    // container bind-mounts `workspace/`, and Windows then refuses to rmdir.
+    expect(disposed).toEqual(["task-1", "task-2"]);
+    expect(dirPresent).toEqual([true, true]);
+    await expect(readdir(join(root, "task-1"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readdir(join(root, "task-2"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("coalesces concurrent cancel calls into a single teardown", async () => {
+    let disposeCount = 0;
+    const executor: TaskExecutor = {
+      start: () => {
+        throw new Error("tasks are not started in this test");
+      },
+      dispose: async () => {
+        disposeCount += 1;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      },
+    };
+    id = 0;
+    const tasks = new TaskService({
+      runsRoot: root,
+      idFactory: () => `task-${++id}`,
+      executor,
+    });
+    await tasks.createTask(config());
+
+    await Promise.all([tasks.cancelTask("task-1"), tasks.cancelTask("task-1")]);
+
+    expect(disposeCount).toBe(1);
+    expect(() => tasks.getTask("task-1")).toThrow(/task not found/);
+    await expect(readdir(join(root, "task-1"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
