@@ -385,7 +385,7 @@ export class TaskService {
     await writeJsonAtomic(join(record.runDir, TASK_SPEC_FILE), parsed);
     this.vulnIndex?.createTask(record);
     this.publishTaskStatus(record);
-    this.logger.info("task", `???? ${record.id}?${record.name}?`);
+    this.logger.info("task", `创建任务 ${record.id}：${record.name}`);
     return record;
   }
 
@@ -436,7 +436,7 @@ export class TaskService {
       await writeFile(join(dir, names[index] as string), file.buffer);
     }
 
-    this.logger.info("task", `?? ${record.id} ???? ${decoded.length} ???`);
+    this.logger.info("task", `暂存附件 ${record.id}：${decoded.length} 个文件`);
     return listStagedAttachments(record.runDir);
   }
 
@@ -450,7 +450,7 @@ export class TaskService {
     const record = await this.registry.transition(id, "paused", { pauseReason: "user" });
     this.publishTaskStatus(record);
     execution?.control.pause();
-    this.logger.info("task", `???? ${id}`);
+    this.logger.info("task", `暂停任务 ${id}`);
     return record;
   }
 
@@ -645,7 +645,7 @@ export class TaskService {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error("task", `?? ${record.id} ?????${message}`);
+      this.logger.error("task", `启动失败 ${record.id}：${message}`);
       await this.finishExecution(record.id, {
         status: "error",
         error: { code: "AGENT_ERROR", message },
@@ -663,7 +663,7 @@ export class TaskService {
       .then((outcome) => this.finishExecution(record.id, outcome))
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
-        this.logger.error("task", `?? ${record.id} ?????${message}`);
+        this.logger.error("task", `运行异常 ${record.id}：${message}`);
         return this.finishExecution(record.id, {
           status: "error",
           error: { code: "AGENT_ERROR", message },
@@ -699,11 +699,11 @@ export class TaskService {
         next = await this.registry.transition(id, "paused", { pauseReason: "user" });
       }
       if (next !== undefined) {
-        this.logger.info("task", `?? ${id} ???${next.status}`);
+        this.logger.info("task", `任务 ${id} 状态：${next.status}`);
         this.publishTaskStatus(next);
       }
       if (outcome.status === "error") {
-        this.logger.error("task", `?? ${id} ???${outcome.error?.message ?? "????"}`);
+        this.logger.error("task", `任务 ${id} 失败：${outcome.error?.message ?? "未知错误"}`);
       }
     } catch {
       // A concurrent explicit transition already persisted the terminal state.
