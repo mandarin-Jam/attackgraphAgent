@@ -2,7 +2,7 @@
 
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type SandboxTerminalApi, SandboxShell } from "./SandboxShell.js";
+import { SandboxShell, type SandboxTerminalApi } from "./SandboxShell.js";
 
 afterEach(() => {
   cleanup();

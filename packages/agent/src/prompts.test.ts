@@ -75,18 +75,34 @@ describe("buildSystemPrompt", () => {
     expect(disciplineAt).toBeLessThan(recordingAt);
   });
 
-  it("mandates per-round graph maintenance while leaving actions to agent judgement", () => {
+  it("decides update-vs-add with one tree instead of mandatory per-round maintenance", () => {
     const prompt = buildSystemPrompt(base);
-    expect(prompt).toContain("每轮固定流程");
-    expect(prompt).toContain("强制图维护");
-    expect(prompt).toContain("图维护本身是强制的");
-    // 维护动作由 agent 自主决定，而不是强制调用特定工具
-    expect(prompt).toContain("由你结合本轮推理自主判断");
-    expect(prompt).toContain("不要求调用任何一个");
-    // 健康检查要点仍在
-    expect(prompt).toContain("孤立节点");
-    // 明确「强制的是维护，不是必须新增/修改节点」
-    expect(prompt).toContain('不是"必须新增/修改节点"');
+    expect(prompt).toContain("## 更新还是新建");
+    // 判定树的关键分支：同一语义 update，新语义 add，无新信息不动图。
+    expect(prompt).toContain("同一语义单元的过程推进改 status");
+    expect(prompt).toContain("本轮不动图");
+    expect(prompt).toContain("图维护不是义务");
+    // 旧的“每轮强制维护”表述已删除，避免与判定树冲突。
+    expect(prompt).not.toContain("强制图维护");
+    expect(prompt).not.toContain("每轮固定流程");
+  });
+
+  it("gates success on the goal, not on having made progress", () => {
+    const prompt = buildSystemPrompt(base);
+    expect(prompt).toContain("## 完成判定");
+    // 部分完成必须 partial 并保留 running，不能用 success 收尾。
+    expect(prompt).toContain("已得 6 / 目标 10 → partial");
+    expect(prompt).toContain('不得因"有进展"就报 success');
+    expect(prompt).toContain("保留一个 running 的 intent");
+    // “下一步将会……”不能当作完成。
+    expect(prompt).toContain('只在对话里说"下一步我会……"不算完成');
+  });
+
+  it("answers the operator in chat before touching the graph", () => {
+    const prompt = buildSystemPrompt(base);
+    expect(prompt).toContain("## 对话与图是两条独立输出");
+    expect(prompt).toContain("只更新图 ≠ 答复操作者");
+    expect(prompt).toContain("回答期间不要新建 running 节点");
   });
 
   it("lists the concrete node types and makes operator instructions top priority", () => {
@@ -237,8 +253,8 @@ describe("buildTaskStartPrompt", () => {
     // Web CTF 工作流已移除。
     expect(prompt).not.toContain("Web CTF 工作流");
     expect(prompt).not.toContain("编排：先判断任务性质与用户指令");
-    // 固定图维护流程属于系统层，任务提示词只引用而不重复。
-    expect(prompt).toContain("每轮固定流程");
+    // 图更新判定属于系统层，任务提示词只引用而不重复。
+    expect(prompt).toContain("更新还是新建");
     expect(prompt).not.toContain("先创建 running 的 intent");
     // 编排意图仍通过 flow-pointer 传达。
     expect(prompt).toContain("create_agent 分派");
@@ -278,15 +294,16 @@ describe("buildTaskStartPrompt", () => {
     expect(prompt).toContain("/workspace 中的文件会保留");
     expect(prompt).toContain("按任务性质和用户指令决定");
     expect(prompt).toContain("不要重复已记录的步骤");
-    // (D) 固定流程引用系统层，不再内联 graph_status 步骤。
-    expect(prompt).toContain("每轮固定流程");
+    // (D) 判定树引用系统层，不再内联 graph_status 步骤。
+    expect(prompt).toContain("更新还是新建");
   });
 
-  it("tells a waiting task to act on the operator instruction instead of self-driving", () => {
+  it("tells a waiting task to answer the operator before acting", () => {
     const prompt = buildTaskResumePrompt({ ...taskPrompt, awaitingInstruction: true });
     expect(prompt).toContain("等待状态，不会自行推进");
-    expect(prompt).toContain("据此完成后续动作");
-    expect(prompt).toContain("不要自行扩展");
+    expect(prompt).toContain("第一件事是回答操作者");
+    // 纯提问不得推进任务，也不得为回答而新建节点。
+    expect(prompt).toContain("不要推进任务");
     expect(prompt).not.toContain("按任务性质和用户指令决定");
     // 普通暂停/重启恢复仍沿用原措辞。
     expect(buildTaskResumePrompt(taskPrompt)).not.toContain("等待状态，不会自行推进");

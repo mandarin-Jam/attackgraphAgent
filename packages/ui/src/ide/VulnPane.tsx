@@ -1,4 +1,4 @@
-import type { AttackgraphEventEnvelope } from "@attackgraph/ipc";
+﻿import type { AttackgraphEventEnvelope } from "@attackgraph/ipc";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IndexedVulnerability, VulnStats } from "../api/client.js";
 import { SEVERITY_LABELS, SEVERITY_ORDER } from "../components/PocPanel.js";
@@ -49,8 +49,10 @@ export function VulnPane({
   const [error, setError] = useState<string | null>(null);
   const activeRef = useRef(true);
 
+  // `refreshKey` is a reload trigger only: it is not sent to the server, it just
+  // makes the effect below re-run when the caller asks for fresh data.
   const load = useCallback(
-    (nextSeverity: string) => {
+    (nextSeverity: string, _refresh: number) => {
       setLoading(true);
       void client
         .listVulnerabilities({
@@ -76,7 +78,7 @@ export function VulnPane({
 
   useEffect(() => {
     activeRef.current = true;
-    load(severity);
+    load(severity, refreshKey ?? 0);
     return () => {
       activeRef.current = false;
     };
@@ -86,7 +88,7 @@ export function VulnPane({
   useEffect(() => {
     if (taskId === undefined || taskId === null || client.watchTask === undefined) return;
     const off = client.watchTask(taskId, (envelope) => {
-      if (envelope.event === "vulnerability.created") load(severity);
+      if (envelope.event === "vulnerability.created") load(severity, 0);
     });
     return off;
   }, [client, taskId, load, severity]);

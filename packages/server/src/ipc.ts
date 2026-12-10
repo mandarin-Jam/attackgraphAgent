@@ -89,7 +89,7 @@ class EventFanout {
     if (set === undefined || set.size === 0) return;
     const envelope: AttackgraphEventEnvelope = {
       taskId,
-      event: event.event,
+      event: event.event as AttackgraphEventName,
       payload: event.payload as AttackgraphEventMap[AttackgraphEventName],
     };
     for (const sink of [...set]) sink(envelope);

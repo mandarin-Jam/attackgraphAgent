@@ -1,5 +1,6 @@
+import type { AttackgraphEventEnvelope } from "@attackgraph/ipc";
 import { describe, expect, it, vi } from "vitest";
-import type { IpcTransport } from "./client.js";
+import type { IpcTransport, TaskEventSink } from "./client.js";
 import { ApiClientError, AttackgraphApiClient } from "./client.js";
 
 /** 记录频道与入参的假传输层。 */
@@ -152,5 +153,38 @@ describe("AttackgraphApiClient", () => {
     const off = client.watchTask("t-1", () => undefined);
     expect(transport.subscribe).toHaveBeenCalledWith("t-1", expect.any(Function));
     expect(typeof off).toBe("function");
+  });
+
+  it("forwards only progress events to the progress subscriber", () => {
+    let deliver: TaskEventSink | undefined;
+    const transport = fakeTransport();
+    transport.subscribe = vi.fn((_taskId: string, handler: TaskEventSink) => {
+      deliver = handler;
+      return () => undefined;
+    });
+    const client = new AttackgraphApiClient({ transport });
+    const received: string[] = [];
+    client.subscribeProgress("t-1", (progress) => {
+      received.push(progress.event);
+    });
+
+    // Only envelopes shaped like `AttackgraphEventEnvelope` reach the handler.
+    deliver?.({
+      taskId: "t-1",
+      event: "task.status",
+      payload: { status: "paused" },
+    } as unknown as AttackgraphEventEnvelope);
+    deliver?.({
+      taskId: "t-1",
+      event: "agent.activity",
+      payload: { kind: "tool_start", tool: "shell" },
+    } as unknown as AttackgraphEventEnvelope);
+    deliver?.({
+      taskId: "t-1",
+      event: "graph.progress",
+      payload: { chain: "composer", revision: 1, nodeId: "N1", status: "running", title: "x" },
+    } as unknown as AttackgraphEventEnvelope);
+
+    expect(received).toEqual(["agent.activity", "graph.progress"]);
   });
 });

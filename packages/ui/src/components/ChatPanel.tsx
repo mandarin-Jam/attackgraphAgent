@@ -36,10 +36,21 @@ export interface ChatMessage {
   broadcast?: boolean;
 }
 
+/** 运行进度：工具开始/结束、文本草稿、节点状态变化。 */
+export type ChatActivity =
+  | { event: "agent.activity"; payload: { kind: "tool_start" | "tool_end"; tool: string } }
+  | { event: "agent.activity"; payload: { kind: "text_delta"; text: string } }
+  | {
+      event: "graph.progress";
+      payload: { nodeId: string; status: string; title: string };
+    };
+
 export interface ChatClient {
   messages(taskId: string, agent?: string): Promise<{ messages: ChatMessage[] }>;
   /** 订阅新消息推送（SSE 式）；缺省时退化为一次性加载。 */
   subscribeMessages?(taskId: string, handler: (message: ChatMessage) => void): () => void;
+  /** 订阅运行进度；缺省时不显示进度条。 */
+  subscribeProgress?(taskId: string, handler: (progress: ChatActivity) => void): () => void;
   postMessage(
     taskId: string,
     input: {
@@ -217,6 +228,8 @@ export function ChatPanel({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 运行中提示：agent 正在调用什么工具 / 正在做哪个节点。 */
+  const [activity, setActivity] = useState<string | null>(null);
   /** 正在本地"打字"的消息：完整正文已落盘，这里只做呈现。 */
   const [typing, setTyping] = useState<{ id: string; shown: string } | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -280,6 +293,28 @@ export function ChatPanel({
         typewriterRef.current = typewriter;
         typewriter.push(incoming.body);
       }
+    });
+  }, [api, taskId]);
+
+  // 运行进度：工具开始即提示，结束或收到正式消息后清空。
+  useEffect(() => {
+    if (api.subscribeProgress === undefined) return;
+    return api.subscribeProgress(taskId, (progress) => {
+      if (progress.event === "graph.progress") {
+        setActivity(
+          progress.payload.status === "running"
+            ? `正在推进：${progress.payload.title}`
+            : `已${progress.payload.status === "success" ? "完成" : "更新"}：${progress.payload.title}`,
+        );
+        return;
+      }
+      const { payload } = progress;
+      // 结束、文本草稿或收到正式消息后清空，避免提示永远停在旧工具上。
+      if (payload.kind !== "tool_start") {
+        setActivity(null);
+        return;
+      }
+      setActivity(`正在调用 ${payload.tool}…`);
     });
   }, [api, taskId]);
 
@@ -410,6 +445,11 @@ export function ChatPanel({
               )}
             </div>
           </article>
+        )}
+        {activity !== null && (
+          <p className="chat-activity" role="status">
+            {activity}
+          </p>
         )}
       </div>
 

@@ -40,11 +40,12 @@ import {
 } from "@attackgraph/shared";
 import { AppLogger } from "./app-logger.js";
 import { EventHub } from "./event-hub.js";
-import { TaskEventStore } from "./event-store.js";
+import { type AppendedEvent, TaskEventStore } from "./event-store.js";
 import { RUN_DIRS, RUN_FILES } from "./run-dir.js";
 import {
   createEventGraphToolStore,
   type SandboxShellTarget,
+  type TaskActivityPayload,
   type TaskExecutionControl,
   type TaskExecutionOutcome,
   type TaskExecutor,
@@ -109,6 +110,8 @@ export interface TaskReports {
 export type TaskEvent =
   | { event: "task.status"; payload: TaskStatusPayload }
   | { event: "graph.revision"; payload: GraphRevisionPayload }
+  | { event: "graph.progress"; payload: GraphProgressPayload }
+  | { event: "agent.activity"; payload: AgentActivityPayload }
   | { event: "artifact.ready"; payload: ArtifactReadyPayload }
   | { event: "vulnerability.created"; payload: VulnerabilityCreatedPayload }
   | { event: "message.posted"; payload: MessagePostedPayload };
@@ -127,6 +130,18 @@ export interface GraphRevisionPayload {
   chain: string;
   revision: number;
 }
+
+/** 节点状态/标题变化：让对话区能显示"正在做什么"，而不只是画布闪一下。 */
+export interface GraphProgressPayload {
+  chain: string;
+  revision: number;
+  nodeId: string;
+  status: string;
+  title: string;
+}
+
+/** 运行期实时活动：工具开始/结束与尚未提交的文本草稿。 */
+export type AgentActivityPayload = TaskActivityPayload;
 
 export interface ArtifactReadyPayload {
   kind: string;
@@ -174,6 +189,24 @@ export function taskStatusEvent(record: TaskRecord): TaskEvent {
 export function graphRevisionEvent(chain: string, revision: number): TaskEvent {
   return { event: "graph.revision", payload: { chain, revision } };
 }
+
+export function graphProgressEvent(
+  chain: string,
+  revision: number,
+  node: { id: string; status: string; title: string },
+): TaskEvent {
+  return {
+    event: "graph.progress",
+    payload: { chain, revision, nodeId: node.id, status: node.status, title: node.title },
+  };
+}
+
+export function agentActivityEvent(activity: AgentActivityPayload): TaskEvent {
+  return { event: "agent.activity", payload: activity };
+}
+
+/** Node events that change what the operator can see on the canvas. */
+const PROGRESS_OPS = new Set(["node.add", "node.update"]);
 
 export function vulnerabilityCreatedEvent(id: string, title: string, severity: string): TaskEvent {
   return { event: "vulnerability.created", payload: { id, title, severity } };
@@ -266,8 +299,41 @@ export class TaskService {
     const records = this.registry.list();
     this.logger.info("app", `服务启动：${records.length} 个既有任务`);
     await Promise.all(records.map((record) => this.runtimeFor(record)));
+    await this.releaseStaleSuspends(records);
     this.initialized = true;
     return records;
+  }
+
+  /**
+   * A node suspended for an operator reply has no run to resume it after a
+   * restart (message delivery only resumes on the next turn), so it would stay
+   * frozen on the canvas. Record it as a partial result instead: the reasoning
+   * step survived, it just cannot continue. Replayed through the event log, so
+   * the graph stays an append-only fact.
+   */
+  private async releaseStaleSuspends(records: readonly TaskRecord[]): Promise<void> {
+    for (const record of records) {
+      if (record.status === "archived") continue;
+      try {
+        const runtime = await this.runtimeFor(record);
+        for (const chain of record.chains) {
+          const suspended = runtime.events
+            .projectionOf(chain)
+            .nodes.filter((node) => node.status === "suspended");
+          if (suspended.length === 0) continue;
+          await runtime.events.append(
+            chain,
+            suspended.map((node) => ({
+              op: "node.update" as const,
+              data: { id: node.id, status: "partial" as const },
+            })),
+          );
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.warn("app", `恢复 ${record.id} 的 suspended 节点失败：${message}`);
+      }
+    }
   }
 
   /**
@@ -575,6 +641,7 @@ export class TaskService {
         ...(vulnerabilities === undefined ? {} : { vulnerabilities }),
         ...(resume ? { resume: true } : {}),
         ...(options.awaitingInstruction === true ? { awaitingInstruction: true } : {}),
+        onActivity: (activity) => this.publishAgentActivity(record.id, activity),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -779,11 +846,25 @@ export class TaskService {
     if (record.status === "cancelled" || record.status === "archived") {
       throw new AttackgraphError("INVALID_STATE", "task is finished", { task: id });
     }
-    // `completed` 是等待态：任务已总结且不会自行推进，需要操作者的新指令才继续。
-    const waking = record.status === "completed" && input.from === USER_PARTICIPANT_ID;
+    // Any waiting state wakes on an operator message: `completed` acts on the
+    // instruction, `paused` is told to answer first (chat-only). A run that
+    // ended with `outcome: "error"` and a `pending` task are not resumable here:
+    // accepting the message would leave the operator waiting forever, so reject
+    // it and say what to do instead.
+    const operator = input.from === USER_PARTICIPANT_ID;
+    const failed = record.status === "completed" && record.outcome === "error";
+    if (operator && (failed || record.status === "pending")) {
+      throw new AttackgraphError(
+        "INVALID_STATE",
+        failed
+          ? "任务已因错误结束，消息未发送；请新建任务或重新发起"
+          : "任务尚未启动，消息未发送；请先启动任务",
+        { task: id, status: record.status },
+      );
+    }
+    const waking = operator && (record.status === "completed" || record.status === "paused");
     const runtime = await this.runtimeFor(record);
     const refs = [...new Set(input.refs ?? [])];
-    const operator = input.from === USER_PARTICIPANT_ID;
     if (!operator) {
       // Non-operator callers keep the explicit target (tests / host tools).
       return [
@@ -903,6 +984,8 @@ export class TaskService {
       filePath: join(record.runDir, RUN_FILES.events),
       agent: "attackgraph",
       onRevision: (chain, revision) => this.publishGraphRevision(record.id, chain, revision),
+      onAppend: (chain, revision, appended) =>
+        this.publishGraphProgress(record.id, chain, revision, appended),
     });
     const runtime: TaskRuntime = {
       events,
@@ -934,6 +1017,33 @@ export class TaskService {
     this.hub.publish(taskId, runtime.streamSeq, graphRevisionEvent(chain, revision));
   }
 
+  /**
+   * Announce the last visible node of an appended batch, so the chat panel can
+   * show "正在做什么" without waiting for the next poll.
+   */
+  private publishGraphProgress(
+    taskId: string,
+    chain: string,
+    revision: number,
+    appended: readonly AppendedEvent[],
+  ): void {
+    const runtime = this.runtimes.get(taskId);
+    if (runtime === undefined) return;
+    const touched = appended
+      .filter((event) => PROGRESS_OPS.has(event.op) && event.id !== undefined)
+      .at(-1);
+    const nodeId = touched?.id;
+    if (nodeId === undefined) return;
+    const node = runtime.events.projectionOf(chain).nodes.find((entry) => entry.id === nodeId);
+    if (node === undefined || node.archived) return;
+    runtime.streamSeq += 1;
+    this.hub.publish(
+      taskId,
+      runtime.streamSeq,
+      graphProgressEvent(chain, revision, { id: node.id, status: node.status, title: node.title }),
+    );
+  }
+
   private publishVulnerabilityCreated(taskId: string, report: Vulnerability): void {
     const runtime = this.runtimes.get(taskId);
     if (runtime === undefined) return;
@@ -943,6 +1053,13 @@ export class TaskService {
       runtime.streamSeq,
       vulnerabilityCreatedEvent(report.id, report.title, report.severity),
     );
+  }
+
+  private publishAgentActivity(taskId: string, activity: AgentActivityPayload): void {
+    const runtime = this.runtimes.get(taskId);
+    if (runtime === undefined) return;
+    runtime.streamSeq += 1;
+    this.hub.publish(taskId, runtime.streamSeq, agentActivityEvent(activity));
   }
 
   private publishMessagePosted(taskId: string, message: MailboxMessage): void {

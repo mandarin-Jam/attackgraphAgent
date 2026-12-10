@@ -236,6 +236,18 @@ export type TaskStatusPayload = {
 };
 
 export type GraphRevisionPayload = { chain: string; revision: number };
+/** 单个节点状态/标题变化，供对话区显示"正在做什么"。 */
+export type GraphProgressPayload = {
+  chain: string;
+  revision: number;
+  nodeId: string;
+  status: string;
+  title: string;
+};
+/** 运行期实时活动：工具开始/结束与尚未提交的文本草稿。 */
+export type AgentActivityPayload =
+  | { kind: "tool_start" | "tool_end"; tool: string }
+  | { kind: "text_delta"; text: string };
 export type ArtifactReadyPayload = { kind: string; path: string };
 export type VulnerabilityCreatedPayload = { id: string; title: string; severity: string };
 /** 对话区新消息（SSE 式推送，替代轮询）。 */
@@ -259,6 +271,8 @@ export type MessagePostedPayload = {
 export interface AttackgraphEventMap {
   "task.status": TaskStatusPayload;
   "graph.revision": GraphRevisionPayload;
+  "graph.progress": GraphProgressPayload;
+  "agent.activity": AgentActivityPayload;
   "artifact.ready": ArtifactReadyPayload;
   /** 任务内新增/更新一条漏洞报告（供漏洞栏实时刷新）。 */
   "vulnerability.created": VulnerabilityCreatedPayload;

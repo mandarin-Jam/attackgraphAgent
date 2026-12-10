@@ -114,6 +114,18 @@ describe("node projection", () => {
     });
   });
 
+  it("appends progress lines on node.update", () => {
+    const projection = project([
+      {
+        op: "node.add",
+        data: { id: "N1", type: "action", status: "running", title: "nmap", lines: ["start"] },
+      },
+      { op: "node.update", data: { id: "N1", append_lines: ["80 端口开放"] } },
+    ]);
+
+    expect(projection.nodes[0]).toMatchObject({ lines: ["start", "80 端口开放"] });
+  });
+
   it("rejects node.update that tries to change lines or refs", () => {
     expect(() =>
       project([

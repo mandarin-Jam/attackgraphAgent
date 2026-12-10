@@ -187,10 +187,13 @@ export function TaskDetail({
       return;
     }
     setStreamState("connecting");
-    const off = client.watchTask(task.id, () => {
+    const off = client.watchTask(task.id, (envelope) => {
       // 首帧到达即认为通道已通。
       setStreamState("open");
-      void refresh();
+      // 节点增删改立即重绘画布，其余事件（消息/活动）由各自面板处理。
+      if (envelope.event === "graph.revision") {
+        void refresh();
+      }
     });
     return () => {
       off();

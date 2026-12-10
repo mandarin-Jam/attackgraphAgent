@@ -20,6 +20,15 @@ export interface TaskEventStoreOptions {
   now?: () => string;
   /** Called after a batch is durable, with the chain's new revision. */
   onRevision?: (chain: string, revision: number) => void;
+  /** Called after a batch is durable, with the revision and the batch events. */
+  onAppend?: (chain: string, revision: number, events: readonly AppendedEvent[]) => void;
+}
+
+/** Minimal event shape the progress publisher needs (no core type import). */
+export interface AppendedEvent {
+  op: string;
+  id?: string;
+  status?: string;
 }
 
 interface ParsedTaskLog {
@@ -93,6 +102,9 @@ export class TaskEventStore {
   private readonly agent: string;
   private readonly now: () => string;
   private readonly onRevision: ((chain: string, revision: number) => void) | undefined;
+  private readonly onAppend:
+    | ((chain: string, revision: number, events: readonly AppendedEvent[]) => void)
+    | undefined;
   private readonly chains = new Map<string, ChainState>();
   private readonly startWarnings: EventLogWarning[];
   private byteLength: number;
@@ -103,6 +115,7 @@ export class TaskEventStore {
     this.agent = options.agent;
     this.now = options.now ?? (() => new Date().toISOString());
     this.onRevision = options.onRevision;
+    this.onAppend = options.onAppend;
     this.byteLength = Buffer.byteLength(text, "utf8");
 
     const { linesByChain, warnings } = parseTaskLog(text);
@@ -273,6 +286,18 @@ export class TaskEventStore {
 
     state.projection = replay.projection;
     this.onRevision?.(chain, result.revision);
+    this.onAppend?.(
+      chain,
+      result.revision,
+      result.applied.map((event): AppendedEvent => {
+        const data = event.data as { id?: string; status?: string };
+        return {
+          op: event.op,
+          ...(data.id === undefined ? {} : { id: data.id }),
+          ...(data.status === undefined ? {} : { status: data.status }),
+        };
+      }),
+    );
     return result;
   }
 

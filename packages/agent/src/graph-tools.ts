@@ -49,6 +49,8 @@ const GraphUpdateInputSchema = z.strictObject({
   id: NodeIdSchema,
   status: NodeStatusSchema.optional(),
   title: TitleSchema.optional(),
+  /** 追加进展行：只追加，不改写创建时的 lines。 */
+  append_lines: LinesSchema.min(1).optional(),
   agent: AgentArgSchema,
   client_event_id: ClientEventIdSchema.optional(),
 });
@@ -158,10 +160,22 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
     hints.push(`有 ${isolated.length} 个节点没有连线，检查是否需要补因果/时序边`);
   }
   if (visible.length > 0 && running.length === 0 && milestones.length === 0) {
-    hints.push("当前没有 running 节点；若仍在推理或执行，请先创建或恢复 running 节点");
+    hints.push(
+      "当前没有 running 节点；只有确实开始新的执行步骤时再建，回答操作者或只读思考时不要为此新建节点",
+    );
   }
   if (visible.length >= 4 && milestones.length === 0) {
-    hints.push("任务尚无里程碑总结；结果明确时调用 graph_summary");
+    hints.push(
+      "任务尚无里程碑总结；仅当目标已达成或明确失败时调用 graph_summary（未达成一律 partial）",
+    );
+  }
+  const openGoals = visible.filter(
+    (node) => (node.type === "intent" || node.type === "suspicion") && node.status === "running",
+  );
+  if (openGoals.length > 0 && milestones.length > 0) {
+    hints.push(
+      `仍有未收尾的目标节点（${openGoals.map((node) => node.id).join("、")}）；未达成时不要用 success 里程碑宣布完成，改用 partial 并保留 running`,
+    );
   }
 
   return {
@@ -308,6 +322,7 @@ export class GraphToolService {
       id: input.id,
       ...(input.status === undefined ? {} : { status: input.status }),
       ...(input.title === undefined ? {} : { title: input.title }),
+      ...(input.append_lines === undefined ? {} : { append_lines: input.append_lines }),
     };
     const agent = input.agent ?? this.store.agent;
     const events: NewEventInput[] =
@@ -416,21 +431,21 @@ export class GraphToolService {
       tool({
         name: "graph_add",
         description:
-          "记录动作/探索/疑点/证据节点与推理链边。开始步骤时先创建 running 节点，完成后再用 graph_update 收尾；禁止把进行中的工作直接写成 success。title 是画布上唯一可见的文本，写成一句话结论；细节放 lines。节点编号由服务端分配并在返回的 ids 中给出（按数组顺序），edges 必须引用这些返回的编号，不要自己编造或猜测 id。",
+          "新建语义单元（新疑点/新验证目标/改变攻击状态的动作）并连边。判定：同一件事推进用 graph_update；换了对象、假设或验证标准才用本工具。开始新步骤时建 running 节点，工具返回后立即用 graph_update 收尾；禁止把进行中的工作直接写成 success。回答操作者提问时不要调用本工具。title 是画布上唯一可见的文本，写成一句话结论；细节放 lines。节点编号由服务端分配并在返回的 ids 中给出（按数组顺序），edges 必须引用这些返回的编号，不要自己编造或猜测 id。",
         parameters: GraphAddInputSchema,
         execute: async (input) => json(await this.add(input)),
       }),
       tool({
         name: "graph_update",
         description:
-          "工具返回后立即推进节点状态或标题。节点类型与创建时的 lines/refs 均不可修改：语义变化时新建节点。必须用于收尾 running 节点。",
+          "推进已有节点的状态或标题（同一语义单元的过程），用 append_lines 追加一条进展（只追加，不改写原 lines）。工具返回后立即收尾 running 节点；新语义单元请改用 graph_add。节点类型与创建时的 lines/refs 不可修改。不要用它做例行维护或反复润色 title。",
         parameters: GraphUpdateInputSchema,
         execute: async (input) => json(await this.update(input)),
       }),
       tool({
         name: "graph_summary",
         description:
-          "任务收尾：原子创建里程碑总结节点，并自动连到最新的推理节点。不要传 node_ids，除非确实需要指向特定节点。",
+          "收尾/阶段总结：原子创建 milestone 节点并连到最新推理节点。先按完成判定核对目标：目标全部达成才用 success；明确不可达用 fail；只完成一部分（含数量未达标、条件受限）用 partial 并保留 running 的 intent。不要传 node_ids，除非确实需要指向特定节点。",
         parameters: GraphSummaryInputSchema,
         execute: async (input) => json(await this.summary(input)),
       }),

@@ -175,18 +175,17 @@ describe("active-chain persistence", () => {
 });
 
 describe("TaskDetail", () => {
-  it("reflects live status changes by refreshing the canvas list", async () => {
+  it("repaints the canvas on node events without refreshing on status events", async () => {
     const events = fakeEvents();
     const api: TaskDetailApi = { ...fakeApi([chain()]), watchTask: events.watchTask };
     render(<TaskDetail task={task()} client={api} refreshIntervalMs={1_000_000} />);
 
-    // 任务操作已移到侧栏右键菜单，头部不再显示状态徽章；
-    // 状态事件的作用变成触发一次画布列表刷新。
     await screen.findByRole("tab", { name: /主画布/ });
     expect(api.chains).toHaveBeenCalledTimes(1);
 
+    // 节点变化事件（graph.revision）立即重绘，用户不必等 10s 轮询。
     act(() => {
-      events.emit("task.status", { id: TASK_ID, status: "paused", pauseReason: "user" });
+      events.emit("graph.revision", { chain: "composer", revision: 3 });
     });
     await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(2));
   });
@@ -249,17 +248,20 @@ describe("TaskDetail", () => {
     );
 
     await screen.findByRole("tab", { name: /主画布/ });
+    // CanvasPane is lazy-loaded, so wait for it before reading the active chain.
+    await screen.findByTestId("canvas-pane");
+
     fireEvent.keyDown(window, { key: "2", code: "Digit2", altKey: true });
-    expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-1");
+    await waitFor(() => expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-1"));
 
     fireEvent.keyDown(window, { key: "3", code: "Numpad3", altKey: true });
-    expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-2");
+    await waitFor(() => expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-2"));
 
     fireEvent.keyDown(screen.getByRole("tab", { name: /子任务 B/ }), { key: "ArrowLeft" });
-    expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-1");
+    await waitFor(() => expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-1"));
 
     fireEvent.keyDown(screen.getByRole("tab", { name: /子任务 A/ }), { key: "ArrowRight" });
-    expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-2");
+    await waitFor(() => expect(screen.getByTestId("canvas-pane").textContent).toContain("sub-2"));
   });
 
   it("follows a cross-chain ref by switching tabs and highlighting the node", async () => {
@@ -312,12 +314,13 @@ describe("TaskDetail", () => {
     act(() => {
       events.emit("task.status", { id: TASK_ID, status: "paused", pauseReason: "user" });
     });
-    await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(2));
+    // 状态事件只更新状态栏，不再整页刷新：画布数据由 graph.revision 驱动。
+    await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(1));
 
     act(() => {
       events.emit("graph.revision", { chain: "composer", revision: 9 });
     });
-    await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(api.chains).toHaveBeenCalledTimes(2));
   });
 
   it("reports refs that point at a missing chain without leaving the canvas", async () => {

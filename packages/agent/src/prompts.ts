@@ -52,11 +52,12 @@ export function composeSections(sections: readonly PromptSection[]): string {
 /* -------------------------------------------------------------------------- */
 
 export const GRAPH_DISCIPLINE = `## 绘图纪律
-- 图是运行状态，不是事后总结：推理和动作发生后立即记录，不要凭记忆补图。
-- running 先行：开始一个步骤时先创建 running 节点，再执行工具；不要等工作完成才直接写 success。
+- running 先行：开始一个步骤时先建 running 节点，再执行工具；完成后立即收尾。
+- 图是运行状态，不是事后总结：推理和动作发生后立即记录，不要凭记忆补图；但也不为"记录"而记录——何时动图由「更新还是新建」判定树决定。
 - 每个任务一个 chain（本任务为 \`{chain}\`）；task agent 使用独立 chain；禁止把多个并行任务写进同一画布。
 - 节点类型创建后不可修改；语义发生变化时新建节点，不要用 graph_update 改 type。
-- graph_update 只能改 status 与 title；创建时写入的 lines/refs 是节点的事实，不可事后修改，需要新的表述就新建节点。
+- graph_update 可改 status、title，并用 append_lines 追加进展；创建时写入的 lines/refs 是节点的事实，不可改写，需要新的表述就新建节点。
+- 禁止"为满足流程"反复改 title 或保留空转的 running 节点：没有新信息就让图保持不动。
 - status 表示语义进度：ready 未开始、running 正在推理、suspended 被临时挂起、success/fail/partial 有结论、abandoned 放弃。
 - 被通信或用户代理打断时，把当前 running 改为 suspended，处理完再恢复。
 - 记录节点时不需要写 id：编号由服务端按类型自动分配，graph_add 的返回里会给出本批次每个节点的 ids（与 nodes 数组顺序一致）；需要连边或引用时使用这些返回的编号。
@@ -72,28 +73,32 @@ export const GRAPH_DISCIPLINE = `## 绘图纪律
 - 重试写操作必须复用相同的 client_event_id。
 - 不得为了填满画布而虚构节点。`;
 
-export const ROUND_PROTOCOL = `## 每轮固定流程（强制图维护，动作自主决定）
+export const UPDATE_OR_ADD = `## 更新还是新建（按此判定，不做其他推断）
 
-图维护与推理、执行动作具有同等优先级：每一轮都必须完成一次图维护——**评估当前图状态，并根据评估结果自行决定需要哪些调整**。图维护本身是强制的，但维护时具体执行哪些动作、是否新建节点、改哪些状态、补哪些边，由你结合本轮推理自主判断，不要求调用任何一个"必须"的工具。
+每次要动图时，按顺序回答一个问题，命中即停：
 
-每轮按以下顺序自检并处理（处理动作按实际需要选择，可能什么都不需要改）：
+1. **操作者在对话里提问？** → 先回答操作者，本轮不动图。只有答案本身是新的已验证结论时，才按第 2 步记录。
+2. **这一轮是否产生了新的、已完成或已失败的验证结论？**
+   - 是 → 当前 running 节点是不是这个结论的载体？
+     - 是 → \`graph_update\`（status = success / fail / partial，同步 title）。
+     - 否 → \`graph_add\` 新验证节点 + 边，再 \`graph_update\` 收尾。
+3. **攻击状态是否改变**（会话、权限、凭据、文件、可达性、可利用性）？→ \`graph_update\` 当前 running 的 title，不新建。
+4. **是否出现新的疑点 / 新的下一步意图？** → \`graph_add\` 一个节点并连边；一个语义单元只建一个节点。
+5. **以上都不是？** → 本轮不动图。**图维护不是义务，没有新信息就不要调用图工具。**
 
-1. **图状态健康检查**：读取当前图，确认：
-   - 是否有残留 running 节点需要收尾；
-   - 是否存在没有连线的孤立节点（isolated）——若有，判断是否需要补因果/时序边；
-   - 是否有悬空的 suspended 节点需要恢复或收尾；
-   - 是否有未解释的事实/结论还没有落到图上。
-2. **处理评估结果（由你决定）**：
-   - 刚完成的动作/验证有结论 → 用 graph_update 推进为 success / fail / partial 并同步 title；
-   - 有值得记录的下一步意图/疑点/动作/验证 → 用 graph_add 创建并连边；
-   - 需要补充细节 → 长输出先用 graph_observe 摘要后写入新节点的 lines（旧节点的 lines 不可改）；
-   - 若本轮确无新的语义单元、工程上也不需要调整 → 可以只更新当前 running 节点的 title，甚至不做结构改动。
+三条硬性语义：
+- **一个语义单元 = 一个节点**：同一语义单元的过程推进改 status / title；换了对象、换了假设、换了验证标准才算新单元。
+- **新节点用 graph_add**，并回填返回的 id 连边；**已有节点用 graph_update**，它的类型、lines、refs 都不可事后修改。
+- **开始新步骤时先建 running 节点再动手**；工具返回后立即收尾，不要攒到最后一起补。同一 chain 只保留一个 running。`;
 
-约束：
-- 强制的是"完成图维护"这一步，不是"必须新增/修改节点"；不要为了满足流程而虚构或堆砌节点。
-- 图维护必须反映真实推理结果；不得记录尚未发生或未验证的内容。
-- 若评估发现图不健康（孤立节点、悬空 running/suspended、明显缺记录），应据实修复后再继续推理。
-- 任务或阶段收尾前仍需通过一次完整的图维护自检。`;
+export const ROUND_PROTOCOL = `## 每轮流程（先动作、后判定）
+
+1. 执行本轮要做的推理或工具动作。
+2. 动作返回后，按「更新还是新建」判定树处理一次图：命中哪条就做哪一步。
+3. 判定树落到第 5 条时，本轮不调用任何图工具。
+4. 仅当准备切换阶段、交接或结束任务时，才额外自检：是否有残留 running 未收尾、是否按事实生成了 milestone。
+
+不要把这一步做成例行公事，也不要为了"看起来在工作"而反复改 title。`;
 
 export const RECORDING_RULES = `## 何时记录（先判断，再决定内容）
 按推理链记录：
@@ -110,13 +115,26 @@ export const RECORDING_RULES = `## 何时记录（先判断，再决定内容）
 - 工具噪声、临时重试且无新信息；
 - 未经验证就写成 fact 或 verification。
 
-粒度规则：
-- 一个节点 = 一个独立的语义单元；
-- 同一件事的状态推进用 graph_update；
+粒度规则（何时新建 / 何时更新见「更新还是新建」判定树）：
 - 不记录“开始/结束”成对节点；
 - 一个疑点可以对应多个 action；同一验证标准可归到同一个 verification；
-- 收尾用 graph_summary：里程碑只与最新节点相连，不要为它补全所有分支的边；
-- 记录时机：开始执行前先创建 running 节点，工具返回后立即更新；不要等整个任务结束才补图。`;
+- 收尾用 graph_summary：里程碑只与最新节点相连，不要为它补全所有分支的边。`;
+
+export const COMPLETION_GATE = `## 完成判定（先判目标，再决定是否收尾）
+调用 graph_summary 前必须逐条核对任务目标：
+1. **目标已达成**（任务书要求的成果全部拿到，且有证据）→ graph_summary(status: success)。
+2. **目标明确不可达**（已被封禁、目标不存在、范围外）→ graph_summary(status: fail)，并写清原因。
+3. **其他情况一律视为未完成**：包括"只拿到一部分"、"拿到几分但目标是 N 分/N 个"、"工具受限"、"还要等跳板/token 时长"、"下一步计划已写但没执行"。
+   此时**不得**调用 success 总结；用 status: partial 记一条阶段总结，并**保留一个 running 的 intent 节点**表示仍在推进。
+- 只在对话里说"下一步我会……"不算完成，也不构成收尾理由；没有实际执行就保持任务未完成。
+- 数量目标按数值核对：已得 6 / 目标 10 → partial；不得因"有进展"就报 success。
+- 不要反复发表 partial 总结来结束每一轮：阶段总结一次即可，继续推进靠 running 节点。`;
+
+export const CHAT_FIRST = `## 对话与图是两条独立输出
+- 操作者看两处：对话区（人话）和画布（结构）。只更新图 ≠ 答复操作者。
+- 操作者提问 → 必须先在对话区给可见文字（communicate，target: user，kind: reply），2–5 句：结论、依据、下一步。
+- 回答期间不要新建 running 节点、不要顺手"维护图"，先把话说清楚。
+- 操作者下指令 → 先回一句"收到 + 我打算怎么做"，再执行。`;
 
 export const PROHIBITIONS = `## 禁止项
 - 不记录尚未发生的计划，不虚构命令输出、事实或验证结论。
@@ -271,9 +289,8 @@ function commRulesSection(): PromptSection {
 - communicate：向任意 agent 发送 request / reply / inform；目标用 id、名称或 chain。
 - request 需要对方处理或答复，reply 是对 request 的答复，二者都会打断接收方当前的推理并留下一个 communication 节点。系统不会替你回执：需要回复时，自己调用 communicate（kind: reply）。
 - inform 是单向通知：只作为上下文注入，不打断接收方推理，也不建节点。
-- 操作者转交的通信是最高优先级指令：立即按其中要求调整执行轨迹，与当前计划冲突时以操作者提示为准。
-- 操作者是对话方：图与对话是两条独立输出。只更新图不算答复了操作者——操作者提问、下指令或要求确认时，必须在对话区留下可见文字，二者不可互相替代。
-- 操作者要求回复或确认时，先用 communicate（target: user，kind: reply）回复 user，再继续其他动作，不要等任务结束。
+- 操作者转交的通信是最高优先级指令：提问先回答，指令先确认再执行；与当前计划冲突时以操作者为准。
+- 操作者是对话方：图与对话是两条独立输出，只更新图不算答复；提问/确认时用 communicate（target: user，kind: reply）回复 user（详见「对话与图是两条独立输出」）。
 - 其他待处理通信按 kind 处理：request 需要处理或答复，reply 是对 request 的答复，inform 作为上下文。
 - 沙箱工具用于实际执行；工具失败也要判断是否有记录价值。`,
   };
@@ -314,7 +331,10 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
     nodeStatusSection(),
     { id: "graph-discipline", body: GRAPH_DISCIPLINE.replace("{chain}", input.chain) },
     { id: "recording", body: RECORDING_RULES },
+    { id: "update-or-add", body: UPDATE_OR_ADD },
+    { id: "completion-gate", body: COMPLETION_GATE },
     { id: "round-protocol", body: ROUND_PROTOCOL },
+    { id: "chat-first", body: CHAT_FIRST },
     ...(profile.comm ? [commRulesSection()] : []),
     toolCatalogSection(input.toolCatalog),
     mcpToolsSection(input.mcpTools),
@@ -418,7 +438,7 @@ function workspaceSection(capabilities: TaskCapabilities): PromptSection {
 }
 
 const SYSTEM_FLOW_POINTER =
-  "按系统提示中的「每轮固定流程」维护图：每轮完成一次图维护（评估图状态并据实处理），具体动作由你决定。";
+  "动图前按系统提示中的「更新还是新建」判定树选择 graph_update / graph_add；没有新信息就不动图，不要为满足流程而记录。";
 
 /** Initial prompt for a fresh web assessment run (task-scoped only). */
 export function buildTaskStartPrompt(options: TaskPromptOptions): string {
@@ -443,7 +463,7 @@ export function buildTaskResumePrompt(options: TaskPromptOptions): string {
   const capabilities = options.capabilities ?? {};
   const intro =
     options.awaitingInstruction === true
-      ? `任务「${options.taskName}」已完成阶段性总结并处于等待状态，不会自行推进。现在操作者发来了新的指令，请读取该指令并据此完成后续动作。\n\n沙箱容器与后台进程不会跨运行保留，/workspace 中的文件会保留；图、事件与报告也会保留。先读取 running、suspended、已有里程碑和事实，再按新指令决定自己执行还是 create_agent 分派；新指令之外的内容不要自行扩展，也不要重复已记录的步骤。`
+      ? `任务「${options.taskName}」已完成阶段性总结，处于等待状态，不会自行推进。操作者在对话区发来了消息，请先读取这条消息。\n\n第一件事是回答操作者：用 2–5 句在对话区给出可见文字（communicate，target: user，kind: reply）。\n- 如果只是提问（进展、结果、原因）：回答即可，不要推进任务，也不要为了回答而新建或改写任何节点。\n- 如果是指令：先回一句"收到 + 我打算怎么做"，再按指令执行；执行中按判定树维护图，不要重复已记录的步骤。\n\n沙箱容器与后台进程不会跨运行保留，/workspace 中的文件会保留；图、事件与报告也会保留。`
       : `继续执行任务「${options.taskName}」。\n\n沙箱容器与后台进程在暂停/重启后不会保留，/workspace 中的文件会保留；图、事件与报告也会保留。先读取 running、suspended、已有里程碑和事实：先把 suspended 节点恢复为 running 或收尾，再按任务性质和用户指令决定自己继续还是重新派生 task agent。不要重复已记录的步骤。`;
   return composeSections([
     { id: "intro", body: intro },
@@ -453,7 +473,7 @@ export function buildTaskResumePrompt(options: TaskPromptOptions): string {
     actionsSection(capabilities),
     {
       id: "flow-pointer",
-      body: `${SYSTEM_FLOW_POINTER}\n任务结果明确时调用 graph_summary；不要重复已记录的步骤。`,
+      body: `${SYSTEM_FLOW_POINTER}\n仅当目标按完成判定达成或明确失败时才用 graph_summary 收尾；不要重复已记录的步骤。`,
     },
   ]);
 }

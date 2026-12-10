@@ -1,9 +1,10 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   agentLabel,
+  type ChatActivity,
   type ChatClient,
   type ChatMessage,
   ChatPanel,
@@ -28,7 +29,7 @@ function client(overrides: Partial<ChatClient> = {}): ChatClient {
 const REF: ChatReference = { chain: "composer", nodeId: "N2", title: "登录接口" };
 
 describe("ChatPanel", () => {
-  const HISTORY = [
+  const HISTORY: ChatMessage[] = [
     {
       id: "m1",
       seq: 1,
@@ -118,9 +119,11 @@ describe("ChatPanel", () => {
   });
 
   it("collapses fan-out copies of one operator message", async () => {
-    const grouped = [
-      { ...HISTORY[0]!, groupId: "g1", to: "composer" },
-      { ...HISTORY[0]!, id: "m1b", groupId: "g1", to: "composer.recon", body: "检查 /admin 越权" },
+    const first = HISTORY[0];
+    if (first === undefined) throw new Error("HISTORY fixture is empty");
+    const grouped: ChatMessage[] = [
+      { ...first, groupId: "g1", to: "composer" },
+      { ...first, id: "m1b", groupId: "g1", to: "composer.recon", body: "检查 /admin 越权" },
     ];
     const api = client({ messages: vi.fn(async () => ({ messages: grouped })) });
     render(<ChatPanel taskId="t1" api={api} references={[]} onRemoveReference={vi.fn()} />);
@@ -315,6 +318,40 @@ describe("chat streaming", () => {
 
     push?.(reply);
     expect(container.querySelector(".chat-message-streaming")).toBeNull();
+  });
+});
+
+describe("live progress", () => {
+  it("shows what the agent is doing while the run is silent", async () => {
+    let progress: ((event: ChatActivity) => void) | undefined;
+    const api = client({
+      subscribeProgress: vi.fn((_taskId: string, handler: (event: ChatActivity) => void) => {
+        progress = handler;
+        return () => undefined;
+      }),
+    });
+    const { container } = render(
+      <ChatPanel taskId="t1" api={api} references={[]} onRemoveReference={vi.fn()} />,
+    );
+    await waitFor(() => expect(progress).toBeDefined());
+
+    act(() => {
+      progress?.({
+        event: "graph.progress",
+        payload: { nodeId: "A1", status: "running", title: "爆破登录接口" },
+      });
+    });
+    expect(container.querySelector(".chat-activity")?.textContent).toContain("爆破登录接口");
+
+    act(() => {
+      progress?.({ event: "agent.activity", payload: { kind: "tool_start", tool: "shell" } });
+    });
+    expect(container.querySelector(".chat-activity")?.textContent).toContain("shell");
+
+    act(() => {
+      progress?.({ event: "agent.activity", payload: { kind: "tool_end", tool: "shell" } });
+    });
+    expect(container.querySelector(".chat-activity")).toBeNull();
   });
 });
 

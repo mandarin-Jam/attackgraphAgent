@@ -93,39 +93,52 @@ export function buildCheckpoint(
     if (status.isolated.length >= 2) problems.push(`${status.isolated.length} 个节点无连线`);
 
     return `## 阶段检查点（软提醒）
-在切换目标/交接/结束前自检：里程碑总结、running/suspended 收尾、孤立节点解释。
-${problems.length === 0 ? "当前检查未发现问题；如任务结果已明确，调用 graph_summary 收尾。" : `当前发现：${problems.join("；")}。请先补齐记录或说明，再继续。`}
-这一步不会阻塞；但不要用编造内容通过检查。`;
+只有在切换阶段、交接或结束任务时才需要看这一段：里程碑是否已生成、残留 running/suspended 是否收尾、孤立节点是否需要补边。
+${problems.length === 0 ? "当前未发现问题；若结果已明确，用 graph_summary 收尾。" : `当前发现：${problems.join("；")}。请据实补齐，或说明为何保留。`}
+这一步不会阻塞，也不是每轮的义务；不要用编造内容通过检查。`;
   }
 
   const problems: string[] = [];
-  if (status.counts.running === 0 && status.counts.nodes > 0) {
-    problems.push("当前没有 running 节点（本轮若仍在推进，先 graph_add 或恢复一个 running 节点）");
-  }
-  if (status.isolated.length >= 1) {
-    problems.push(`${status.isolated.length} 个节点无连线（孤立节点，需补因果/时序边）`);
-  }
   if (status.counts.suspended > 0) {
     problems.push(`${status.counts.suspended} 个 suspended 节点未恢复或收尾`);
   }
+  if (status.isolated.length >= 2) {
+    problems.push(`${status.isolated.length} 个节点无连线（孤立节点，需补因果/时序边）`);
+  }
 
-  const heading =
-    problems.length === 0
-      ? "## 每轮图维护检查点（强制图维护｜动作自主）"
-      : "## 每轮图维护检查点（强制图维护｜当前图不健康，需先处理）";
+  const actions =
+    status.counts.running > 0
+      ? "有 running 节点：本轮有新结论就 graph_update 收尾，没有就保持不变。"
+      : "没有 running 节点：本轮真要开始新步骤时再 graph_add；只是回答操作者或做只读思考时不要建节点。";
 
-  const status$ =
-    problems.length === 0
-      ? "- 图健康检查：通过（无孤立节点、无悬空 suspended）。"
-      : `- 图健康检查：**发现问题** —— ${problems.join("；")}。`;
+  return `## 图维护提醒（按判定树执行，不是义务）
+1. 先看上图状态，再问自己：这一轮是否产生了新的已验证结论、攻击状态变化或新疑点？
+2. 有 → 按判定树选择 graph_update（同一语义收尾）或 graph_add（新语义单元 + 连边）。
+3. 没有 → 本轮不调用任何图工具。不要为了"显得在工作"而新建或改写节点，也不要为了维持 running 而空转。
+${actions}
+${problems.length === 0 ? "图健康检查：通过。" : `图健康检查：**发现问题** —— ${problems.join("；")}。`}
+不得记录未发生或未验证的内容。`;
+}
 
-  return `${heading}
-图维护与推理同等优先级：本轮结束前必须完成一次图维护——评估上图状态，并自行决定需要哪些调整。强制的是"完成这次维护"，不是"必须新增/修改节点"；具体动作由你按本轮推理判断，可能什么都不需要改。
-1. 上图已注入当前图状态；确认是否有孤立节点、残留 running、悬空 suspended、未落图的结论。
-2. 按评估结果自选动作：收尾用 graph_update（success/fail/partial + title/lines/refs）；新语义单元用 graph_add 连边；细化内容用 graph_update，长输出先 graph_observe 摘要。
-3. 若本轮确无新语义单元，可只更新当前 running 的 lines，或不做结构改动；不要为满足流程而堆砌节点。
-${status$}
-判定是否值得记录：攻击状态（会话/权限/凭据/文件/可达性）是否改变、是否产生新证据/线索、失败是否含可复用信息、是否到达阶段边界或用了其他 agent 的信息。不得记录未发生或未验证的内容；发现问题应据实修复后再继续推理。`;
+/**
+ * A call that ran this many tools without touching the graph is asked to record
+ * before continuing: the canvas otherwise shows only the final result.
+ */
+export const GRAPH_RECORD_AFTER_TOOLS = 3;
+
+/**
+ * Reminder appended when the agent worked without recording. It is a request,
+ * not an auto-created node: the model still owns the content.
+ */
+export const GRAPH_RECORD_REMINDER = `## 图维护提醒（本回合缺少记录）
+本轮你已执行了多次工具调用，但图上没有新增或更新的节点。攻击图必须能看出推理过程，而不只是结果：
+1. 若已有 running 节点：用 graph_update 收尾（status + title），并用 append_lines 记一条关键进展；
+2. 若产生了新的可验证结论/疑点：用 graph_add 建节点并连边；
+3. 若确实没有可记录的内容：直接用一句话说明原因，不要编造。`;
+
+export interface GraphContextFilter extends CallModelInputFilter {
+  /** Record a tool call; returns the reminder when the graph is falling behind. */
+  afterTool: (name: string) => string | undefined;
 }
 
 /**
@@ -134,8 +147,11 @@ ${status$}
  */
 export function createGraphContextFilter(
   projection: () => GraphProjection,
-  options: ContextOptions & { trigger?: CheckpointTrigger } = {},
-): CallModelInputFilter {
+  options: ContextOptions & { trigger?: CheckpointTrigger; recordAfterTools?: number } = {},
+): GraphContextFilter {
+  const recordAfter = options.recordAfterTools ?? GRAPH_RECORD_AFTER_TOOLS;
+  let graphTouched = false;
+  let toolsSinceGraph = 0;
   const filter = (({ modelData }: { modelData: ModelInputData }): ModelInputData => {
     const status = graphStatus(projection());
     const context = formatGraphContext(status, options);
@@ -143,7 +159,19 @@ export function createGraphContextFilter(
     const base = modelData.instructions ?? "";
     const instructions = `${base}\n\n${context}\n\n${checkpoint}`.trimStart();
     return { ...modelData, instructions };
-  }) as CallModelInputFilter;
+  }) as unknown as GraphContextFilter;
   filter.preserveInputIdentity = true;
+  filter.afterTool = (name: string): string | undefined => {
+    if (name.startsWith("graph_")) {
+      graphTouched = true;
+      toolsSinceGraph = 0;
+      return undefined;
+    }
+    toolsSinceGraph += 1;
+    if (graphTouched || toolsSinceGraph < recordAfter) return undefined;
+    // Remind once per gap, then wait for the model to act.
+    graphTouched = true;
+    return GRAPH_RECORD_REMINDER;
+  };
   return filter;
 }

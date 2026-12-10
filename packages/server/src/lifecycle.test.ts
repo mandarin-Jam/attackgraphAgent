@@ -85,6 +85,23 @@ describe("service startup recovery", () => {
     expect(second.getTask("task-1").status).toBe("paused");
   });
 
+  it("releases suspended nodes left behind by the interrupted run", async () => {
+    const first = service();
+    await first.createTask(config());
+    const events = await first.eventStore("task-1");
+    await events.append("composer", [
+      { op: "node.add", data: { id: "N1", type: "fact", status: "suspended", title: "等待操作者" } },
+      { op: "node.add", data: { id: "N2", type: "action", status: "running", title: "执行中" } },
+    ]);
+
+    const second = service();
+    await second.init();
+
+    const graph = await second.graph("task-1", "composer");
+    expect(graph.nodes.find((node) => node.id === "N1")?.status).toBe("partial");
+    expect(graph.nodes.find((node) => node.id === "N2")?.status).toBe("running");
+  });
+
   it("rehydrates event stores during init", async () => {
     const first = service();
     await first.createTask(config());

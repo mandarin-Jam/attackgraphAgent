@@ -59,7 +59,10 @@ export function useTheme(): ThemeState {
   }, [mode]);
 
   const set = useCallback((next: ThemeMode) => setMode(next), []);
-  const toggle = useCallback(() => setMode((current) => (current === "dark" ? "light" : "dark")), []);
+  const toggle = useCallback(
+    () => setMode((current) => (current === "dark" ? "light" : "dark")),
+    [],
+  );
 
   return { mode, toggle, set };
 }

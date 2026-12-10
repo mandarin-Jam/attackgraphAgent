@@ -180,6 +180,35 @@ describe("graph_update", () => {
     });
   });
 
+  it("appends progress without rewriting the node's creation facts", async () => {
+    const { store, service } = setup();
+    await service.add({
+      nodes: [{ type: "action", status: "running", title: "爆破", lines: ["发起登录爆破"] }],
+    });
+    await service.update({ id: "A1", append_lines: ["第 40 次尝试返回 302"] });
+
+    expect(store.projection().nodes[0]).toMatchObject({
+      status: "running",
+      lines: ["发起登录爆破", "第 40 次尝试返回 302"],
+    });
+  });
+
+  it("warns when a summary closes the task with an open goal", async () => {
+    const { service } = setup();
+    await service.add({
+      nodes: [
+        { type: "intent", status: "running", title: "拿到 10 个 flag（当前 6）" },
+        { type: "fact", status: "success", title: "已拿 6 个 flag" },
+      ],
+      edges: [{ from: "I1", to: "F1" }],
+    });
+    await service.summary({ title: "阶段总结", status: "partial" });
+
+    const hints = service.status().hints.join("\n");
+    expect(hints).toContain("仍有未收尾的目标节点");
+    expect(hints).toContain("改用 partial 并保留 running");
+  });
+
   it("requires at least one changed field", async () => {
     const { service } = setup();
     await service.add({

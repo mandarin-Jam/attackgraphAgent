@@ -9,7 +9,7 @@ import {
   Runner,
   RunState,
 } from "@openai/agents";
-import { createGraphContextFilter } from "./checkpoints.js";
+import { createGraphContextFilter, type GraphContextFilter } from "./checkpoints.js";
 import { createGraphTools, type GraphToolStore } from "./graph-tools.js";
 import { buildSystemPrompt, type ToolCatalogEntry } from "./prompts.js";
 import { createReportTools } from "./report-tools.js";
@@ -108,6 +108,14 @@ export function createPauseAwareFilter(
   return filter;
 }
 
+/** Live run feedback; the UI uses it to show progress while the agent works. */
+export type AgentActivity =
+  | { kind: "tool_start"; tool: string }
+  | { kind: "tool_end"; tool: string }
+  | { kind: "text_delta"; text: string };
+
+export type AgentActivitySink = (activity: AgentActivity) => void;
+
 /** Everything the loop needs from the SDK; kept narrow for fake-model tests. */
 export interface AgentRunRequest {
   prompt: string;
@@ -115,13 +123,21 @@ export interface AgentRunRequest {
   serializedState: string | undefined;
   inputFilter: CallModelInputFilter;
   signal: AbortSignal;
+  /**
+   * Per-model-call budget. A call that burns through it is retried with a
+   * "answer now" instruction instead of running tools forever.
+   */
   maxTurns: number;
   control: AgentControl;
+  /** Optional live feedback; ports that cannot stream simply ignore it. */
+  onActivity?: AgentActivitySink;
 }
 
 export interface AgentRunOutcome {
   output?: string;
   serializedState?: string;
+  /** The call hit its tool budget before producing a final answer. */
+  budgetExhausted?: boolean;
 }
 
 export interface AgentRunPort {
@@ -144,8 +160,21 @@ export interface AgentLoopSnapshot {
   error?: AgentLoopError;
 }
 
-/** The SDK runner still requires a turn count; there is no task-level ceiling. */
+/**
+ * Per-model-call ceiling. One call may chain many tool rounds; past this the
+ * loop forces a reply so the operator is never left waiting indefinitely.
+ */
+export const DEFAULT_CALL_TURNS = 40;
+
+/** Kept for callers that genuinely want no ceiling (tests, replay). */
 export const UNLIMITED_TURNS = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Injected when a call exhausts its tool budget. The next call must answer; the
+ * operator has been waiting and has no visibility into the tool chain.
+ */
+export const BUDGET_REPLY_INSTRUCTION =
+  "本轮工具调用已达到预算上限。现在不要再调用任何工具（包括图工具）：用 3–6 句话直接回答操作者——已完成什么、发现了什么、当前卡点、下一步；如果操作者在等你回话，必须先在对话区给出可见答复。";
 
 export interface AgentLoopResult extends AgentLoopSnapshot {
   status: TerminalStatus;
@@ -181,6 +210,10 @@ export interface SingleAgentLoopOptions {
   /** Retried at most once when it reports a missing operator reply. */
   replyGuard?: ReplyGuard;
   onSnapshot?: (snapshot: AgentLoopSnapshot) => void;
+  /** Live tool/text activity for the chat panel. */
+  onActivity?: AgentActivitySink;
+  /** Tool rounds allowed per model call before a forced reply. */
+  maxTurnsPerCall?: number;
 }
 
 /**
@@ -196,6 +229,11 @@ export class SingleAgentLoop {
   private readonly baseFilter: CallModelInputFilter;
   private readonly replyGuard: ReplyGuard | undefined;
   private readonly onSnapshot: ((snapshot: AgentLoopSnapshot) => void) | undefined;
+  private readonly onActivity: AgentActivitySink | undefined;
+  private readonly maxTurnsPerCall: number;
+  private readonly graphFilter: GraphContextFilter | undefined;
+  /** Reminder queued by the graph filter for the next model call. */
+  private pendingGraphReminder: string | undefined;
 
   private status: LoopStatus = "idle";
   private serializedState: string | undefined;
@@ -209,9 +247,12 @@ export class SingleAgentLoop {
     this.resumePrompt = options.resumePrompt ?? DEFAULT_RESUME_PROMPT;
     this.replyGuard = options.replyGuard;
     this.onSnapshot = options.onSnapshot;
+    this.onActivity = options.onActivity;
+    this.maxTurnsPerCall = options.maxTurnsPerCall ?? DEFAULT_CALL_TURNS;
 
     const graphFilter =
       options.projection === undefined ? undefined : createGraphContextFilter(options.projection);
+    this.graphFilter = graphFilter;
     const extra = options.inputFilter;
     this.baseFilter =
       graphFilter !== undefined && extra !== undefined
@@ -282,19 +323,30 @@ export class SingleAgentLoop {
     this.error = undefined;
     this.emit();
 
-    const inputFilter = createPauseAwareFilter(this.control, this.baseFilter);
+    const inputFilter = createPauseAwareFilter(
+      this.control,
+      this.withGraphReminder(this.baseFilter),
+    );
     const runOnce = (input: string): Promise<AgentRunOutcome> =>
       this.runner.run({
         prompt: input,
         serializedState: this.serializedState,
         inputFilter,
         signal: this.control.signal,
-        maxTurns: UNLIMITED_TURNS,
+        maxTurns: this.maxTurnsPerCall,
         control: this.control,
+        ...(this.onActivity === undefined ? {} : { onActivity: this.observeActivity() }),
       });
 
     try {
       let outcome = await runOnce(prompt);
+      if (outcome.budgetExhausted === true) {
+        // The call burned its tool rounds without answering; ask it to answer.
+        if (this.control.cancelled || this.control.pauseRequested) {
+          return this.finish(this.control.cancelled ? "cancelled" : "paused");
+        }
+        outcome = await runOnce(BUDGET_REPLY_INSTRUCTION);
+      }
       // At most one retry: a graph-only turn is corrected once with a nudge, then
       // reported rather than looped (the operator already has a fallback reply).
       if (this.canRetryReply(outcome)) {
@@ -305,8 +357,9 @@ export class SingleAgentLoop {
       if (outcome.serializedState !== undefined) this.serializedState = outcome.serializedState;
       if (outcome.output !== undefined) this.output = outcome.output;
 
-      // A run that performed no model turn (aborted / ignored) never answered.
-      const answered = outcome.output !== undefined && outcome.output.length > 0;
+      // A turn that only ran tools leaves `output` as `""`; that is not an
+      // answer, so it must go through the reply guard like a missing output.
+      const answered = outcome.output !== undefined && outcome.output.trim().length > 0;
       if (this.control.cancelled) return this.finish("cancelled");
       if (this.control.pauseRequested) return this.finish("paused");
       if (!answered) return this.finish("completed");
@@ -333,6 +386,36 @@ export class SingleAgentLoop {
         }
       }
     }
+  }
+
+  /**
+   * Observe tool activity: forward it to the UI and, when the agent has run
+   * several tools without touching the graph, queue one recording reminder.
+   */
+  private observeActivity(): AgentActivitySink {
+    const sink = this.onActivity;
+    return (activity) => {
+      sink?.(activity);
+      if (activity.kind !== "tool_end") return;
+      const reminder = this.graphFilter?.afterTool(activity.tool);
+      if (reminder !== undefined) this.pendingGraphReminder = reminder;
+    };
+  }
+
+  /** Append the queued graph reminder once, to the next model call. */
+  private withGraphReminder(base: CallModelInputFilter): CallModelInputFilter {
+    const filter = (async (args) => {
+      const modelData = await base(args);
+      const reminder = this.pendingGraphReminder;
+      if (reminder === undefined) return modelData;
+      this.pendingGraphReminder = undefined;
+      const instructions = `${modelData.instructions ?? ""}\n\n${reminder}`.trimStart();
+      return { ...modelData, instructions };
+    }) as CallModelInputFilter & { finalize?: () => Promise<void> };
+    filter.preserveInputIdentity = base.preserveInputIdentity ?? false;
+    const finalize = (base as { finalize?: () => Promise<void> }).finalize;
+    if (finalize !== undefined) filter.finalize = finalize;
+    return filter;
   }
 
   private canRetryReply(outcome: AgentRunOutcome): boolean {
@@ -410,6 +493,10 @@ function describeRunError(error: unknown): AgentLoopError {
     }
     return { code: "AGENT_ERROR", message: error.message };
   }
+  // The SDK reports a malformed stream as a bare `null` error.
+  if (error === null || error === undefined) {
+    return { code: "AGENT_ERROR", message: "模型流式响应异常（未返回错误详情）" };
+  }
   return { code: "AGENT_ERROR", message: String(error) };
 }
 
@@ -422,6 +509,8 @@ export interface RunnerLike {
       maxTurns: number;
       signal: AbortSignal;
       callModelInputFilter: CallModelInputFilter;
+      /** The runner always streams internally; `stream` keeps the type explicit. */
+      stream?: boolean;
     },
   ) => Promise<unknown>;
 }
@@ -466,26 +555,205 @@ export class SdkAgentRunner implements AgentRunPort {
       input = state as RunState<unknown, Agent>;
     }
 
+    // A resumed `RunState` carries the previous call's turn counter; reset it so
+    // every model call gets the full tool budget instead of failing at once.
+    // A call whose budget ran out also carries the *previous* `_maxTurns`, and
+    // the SDK only re-applies it when one is passed, so pin it to this request.
+    if (typeof input === "object") {
+      const state = input as RunState<unknown, Agent> & { _maxTurns?: number | null };
+      state._currentTurn = 0;
+      state._maxTurns = request.maxTurns;
+    }
     const result = (await this.runner.run(this.agent, input, {
       maxTurns: request.maxTurns,
       signal: request.signal,
       callModelInputFilter: request.inputFilter,
-    })) as {
-      finalOutput: unknown;
-      state: { toString: () => string };
-      lastResponseId?: string | null;
-      history?: unknown[];
-      newItems?: unknown[];
-    };
+      stream: true,
+    })) as StreamedResultShape;
 
+    const streamed = await publishStream(result, request.onActivity);
+    // While streaming the run is still in flight: finalOutput/state are only
+    // valid after `completed` resolves. A model/provider that cannot stream
+    // rejects here; rerun without streaming so the task is not lost.
+    try {
+      await settleStream(result);
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      return this.runUnstreamed(input, request, streamed.toolCalls);
+    }
     this.lastTurn = serializeLastTurn(result);
-    // 模型输出不在这里流式外发：整段回复由 `communicate` 落到 mailbox，
-    // 对话区收到完整消息后再在本地做打字机式呈现。
+    const failed = result.error;
+    const answered =
+      result.state._currentStep?.type === "next_step_final_output" ||
+      result.finalOutput !== undefined;
+    // A run that answered carries a trailing error from the stream teardown;
+    // only an unanswered failure needs recovery.
+    if (failed !== undefined && !isMaxTurnsError(failed) && !answered) {
+      if (isAbortError(failed)) throw failed;
+      // Retrying after the agent already ran tools would replay every side
+      // effect; report the run instead of duplicating work.
+      if (streamed.toolCalls === 0) return this.runUnstreamed(input, request, 0);
+      throw unstreamFailure(failed, streamed.toolCalls);
+    }
+    this.lastTurn = serializeLastTurn(result);
+    // 对话正文仍以 `communicate` 写入 mailbox 为准；流式只用于工具活动与
+    // 尚未提交的草稿文本，避免同一条回复出现两次。
     return {
       output: normalizeOutput(result.finalOutput),
       serializedState: result.state.toString(),
+      ...(isMaxTurnsError(failed) ? { budgetExhausted: true } : {}),
     };
   }
+
+  /**
+   * Compatibility path for models that cannot produce a streamed response.
+   * Only safe before the agent ran any tool, otherwise it would repeat them.
+   */
+  private async runUnstreamed(
+    input: string | RunState<unknown, Agent>,
+    request: AgentRunRequest,
+    toolCalls: number,
+  ): Promise<AgentRunOutcome> {
+    if (toolCalls > 0) {
+      throw new AttackgraphError(
+        "AGENT_ERROR",
+        "流式运行中断，且已执行工具，不再重放以避免重复副作用",
+      );
+    }
+    const result = (await this.runner.run(this.agent, input, {
+      maxTurns: request.maxTurns,
+      signal: request.signal,
+      callModelInputFilter: request.inputFilter,
+    })) as Pick<StreamedResultShape, "finalOutput" | "state" | "history" | "newItems"> & {
+      error?: unknown;
+    };
+    this.lastTurn = serializeLastTurn(result);
+    return {
+      output: normalizeOutput(result.finalOutput),
+      serializedState: result.state.toString(),
+      ...(isMaxTurnsError(result.error) ? { budgetExhausted: true } : {}),
+    };
+  }
+}
+
+/** A stream that broke after tool calls cannot be retried without replaying them. */
+function unstreamFailure(cause: unknown, toolCalls: number): AttackgraphError {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return new AttackgraphError(
+    "AGENT_ERROR",
+    `模型流式响应中断（已执行 ${toolCalls} 个工具，未重放以避免重复副作用）：${detail}`,
+  );
+}
+
+function isMaxTurnsError(error: unknown): boolean {
+  const name = (error as { name?: unknown } | undefined)?.name;
+  return name === "MaxTurnsExceededError";
+}
+
+/** The subset of `StreamedRunResult` the runner consumes. */
+interface StreamedResultShape {
+  finalOutput: unknown;
+  state: { toString: () => string; _currentStep?: { type?: string } };
+  lastResponseId?: string | null;
+  history?: unknown[];
+  newItems?: unknown[];
+  completed?: Promise<void>;
+  /** Set when the run loop rejected; `completed` rejects instead of resolving. */
+  error?: unknown;
+  [Symbol.asyncIterator]?: () => AsyncIterator<unknown>;
+}
+
+/**
+ * Forward tool start/end and text deltas while the run is still in flight, so
+ * the operator sees "正在做什么" instead of a frozen panel.
+ */
+async function publishStream(
+  result: StreamedResultShape,
+  onActivity: AgentActivitySink | undefined,
+): Promise<{ toolCalls: number }> {
+  let toolCalls = 0;
+  // Drain even without a sink: a stream nobody reads never starts, and its
+  // completion promise would hang forever. Never break out early — an early
+  // exit cancels the run and discards its state.
+  if (typeof result[Symbol.asyncIterator] !== "function") {
+    return { toolCalls };
+  }
+  try {
+    for await (const event of result as AsyncIterable<unknown>) {
+      const activity = toActivity(event);
+      if (activity === undefined) continue;
+      if (activity.kind === "tool_start") toolCalls += 1;
+      onActivity?.(activity);
+    }
+  } catch {
+    // Streaming is best-effort telemetry: the run outcome must not depend on it.
+  }
+  return { toolCalls };
+}
+
+/**
+ * Wait for the run to settle. `completed` rejects on any stream error while
+ * `error` also carries max-turn exhaustion, so success is decided by `error`.
+ */
+async function settleStream(result: StreamedResultShape): Promise<void> {
+  if (result.completed === undefined) return;
+  let resolved = false;
+  await result.completed.then(
+    () => {
+      resolved = true;
+    },
+    () => undefined,
+  );
+  // `completed` resolving means a final response was produced, even when the
+  // stream loop recorded a (recoverable) error alongside it.
+  if (resolved) return;
+  if (result.error !== undefined && !isMaxTurnsError(result.error)) {
+    throw isAbortError(result.error) ? result.error : unstreamFailure(result.error, 0);
+  }
+}
+
+function toActivity(event: unknown): AgentActivity | undefined {
+  if (typeof event !== "object" || event === null) return undefined;
+  const typed = event as { type?: unknown; name?: unknown; item?: unknown; data?: unknown };
+  if (typed.type === "run_item_stream_event" && typed.name === "tool_called") {
+    const tool = toolNameOf(typed.item);
+    return tool === undefined ? undefined : { kind: "tool_start", tool };
+  }
+  if (typed.type === "run_item_stream_event" && typed.name === "tool_output") {
+    const tool = toolNameOf(typed.item);
+    return tool === undefined ? undefined : { kind: "tool_end", tool };
+  }
+  if (typed.type === "raw_model_stream_event") {
+    const text = textDeltaOf(typed.data);
+    return text === undefined ? undefined : { kind: "text_delta", text };
+  }
+  return undefined;
+}
+
+/** Tool name: `RunToolCallItem` keeps it under `rawItem`, wrapped items directly. */
+function toolNameOf(item: unknown): string | undefined {
+  if (typeof item !== "object" || item === null) return undefined;
+  const candidates: unknown[] = [
+    (item as { rawItem?: unknown }).rawItem,
+    (item as { tool?: unknown }).tool,
+    item,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "object" || candidate === null) continue;
+    const name = (candidate as { name?: unknown }).name;
+    if (typeof name === "string" && name.length > 0) return name;
+  }
+  return undefined;
+}
+
+function textDeltaOf(data: unknown): string | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const typed = data as { type?: unknown; delta?: unknown };
+  // Raw Responses events and SDK `StreamEvent`s use different type names.
+  if (typed.type !== "response.output_text.delta" && typed.type !== "output_text_delta") {
+    return undefined;
+  }
+  return typeof typed.delta === "string" && typed.delta.length > 0 ? typed.delta : undefined;
 }
 
 /**

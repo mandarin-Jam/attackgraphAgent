@@ -1,4 +1,4 @@
-import { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "@attackgraph/layout/theme";
+﻿import { STATUS_COLORS, STATUS_LABELS, TYPE_ICONS } from "@attackgraph/layout/theme";
 import type { GraphNode } from "@attackgraph/shared";
 import { useEffect, useRef, useState } from "react";
 import { NODE_TYPE_LABELS } from "./model.js";
@@ -21,8 +21,8 @@ export function NodeDetailPanel({ node, onClose, onOpenRef, onReference }: NodeD
   const color = STATUS_COLORS[node.status];
 
   // Move focus to the panel so keyboard users land on the opened detail.
-  // The panel is keyed by node id, so this runs once per opened node.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refocus only on mount
+  // The panel is keyed by node id, so this runs once per opened node; the ref
+  // is stable, so an empty dependency list is exactly the desired behaviour.
   useEffect(() => {
     headingRef.current?.focus();
   }, []);

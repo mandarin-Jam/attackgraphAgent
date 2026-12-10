@@ -24,6 +24,11 @@ import type {
 
 export type { PickedFile };
 
+/** 运行进度事件：工具开始/结束、文本草稿、节点状态变化。 */
+export type TaskProgressEvent = AttackgraphEventEnvelope & {
+  event: "agent.activity" | "graph.progress";
+};
+
 import type { LayoutResult } from "@attackgraph/layout";
 import type {
   GlobalConfigUpdate,
@@ -311,6 +316,17 @@ export class AttackgraphApiClient {
     return this.transport.subscribe(taskId, (envelope) => {
       if (envelope.event === "message.posted") {
         handler(envelope.payload as MessagePostedPayload);
+      }
+    });
+  }
+
+  /** 订阅运行进度：工具活动与节点状态变化。 */
+  subscribeProgress(taskId: string, handler: (progress: TaskProgressEvent) => void): () => void {
+    return this.transport.subscribe(taskId, (envelope) => {
+      // The transport shares one channel for every task event; only forward the
+      // two progress kinds so the handler's contract matches what it receives.
+      if (envelope.event === "agent.activity" || envelope.event === "graph.progress") {
+        handler(envelope as TaskProgressEvent);
       }
     });
   }

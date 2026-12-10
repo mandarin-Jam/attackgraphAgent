@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AttackgraphError } from "@attackgraph/shared";
 import { parse } from "yaml";
@@ -21,6 +21,8 @@ const SkillFrontmatterSchema = z.strictObject({
   /** Composer catalog selection summary; full trigger details belong in the body. */
   description: z.string().trim().min(1).max(SKILL_DESCRIPTION_MAX),
   tools: z.array(z.string().min(1).max(100)).max(64).optional(),
+  /** Imported packs (e.g. Claude skills) carry tags/category here; keep it without parsing. */
+  metadata: z.unknown().optional(),
 });
 
 export interface SkillSummary {
@@ -50,12 +52,11 @@ export const EMPTY_SKILL_CATALOG: SkillCatalog = {
   },
 };
 
-function parseSkillFile(path: string): AgentSkill {
+function parseSkillFile(path: string): AgentSkill | undefined {
   const text = readFileSync(path, "utf8");
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
-  if (match === null) {
-    throw new AttackgraphError("VALIDATION_ERROR", "技能文件缺少 YAML frontmatter", { path });
-  }
+  // 导入的裸 Markdown 说明文件没有 frontmatter；跳过而不是让整个目录加载失败。
+  if (match === null) return undefined;
   let frontmatter: unknown;
   try {
     frontmatter = parse(match[1] ?? "");
@@ -65,6 +66,8 @@ function parseSkillFile(path: string): AgentSkill {
       reason: error instanceof Error ? error.message : String(error),
     });
   }
+  // 没有 name/description 的同名说明文件也不算技能。
+  if (!isSkillFrontmatter(frontmatter)) return undefined;
   const parsed = SkillFrontmatterSchema.safeParse(frontmatter);
   if (!parsed.success) {
     throw new AttackgraphError("VALIDATION_ERROR", "技能 frontmatter 校验失败", {
@@ -84,26 +87,49 @@ function parseSkillFile(path: string): AgentSkill {
   };
 }
 
-/** Load every `<skillsDir>/<name>/SKILL.md`; a missing directory means no skills. */
-export function loadSkills(dir: string): AgentSkill[] {
-  let entries: string[];
-  try {
-    entries = readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .sort();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
+/** frontmatter 同时声明了 `name` 与 `description` 才当作技能；其余视为普通文档。 */
+function isSkillFrontmatter(value: unknown): boolean {
+  return typeof value === "object" && value !== null && "name" in value && "description" in value;
+}
 
+/**
+ * 技能目录可扁平放置（`<skillsDir>/<name>/SKILL.md`），也可按分类多一层
+ * （`<skillsDir>/<category>/<name>/SKILL.md`）。分类目录本身没有 SKILL.md，
+ * 不能当作技能去解析——否则用户自行归类技能就会让整个目录加载失败。
+ */
+function skillDirs(dir: string): { directory: string; path: string }[] {
+  if (!existsSync(dir)) return [];
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const dirs: { directory: string; path: string }[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort(byName)) {
+    if (!entry.isDirectory()) continue;
+    const path = join(dir, entry.name);
+    if (existsSync(join(path, SKILL_FILE))) {
+      dirs.push({ directory: entry.name, path });
+      continue;
+    }
+    // 没有 SKILL.md 的同层目录视为分类，展开其子目录。
+    for (const child of readdirSync(path, { withFileTypes: true }).sort(byName)) {
+      if (!child.isDirectory()) continue;
+      const childPath = join(path, child.name);
+      if (existsSync(join(childPath, SKILL_FILE))) {
+        dirs.push({ directory: child.name, path: childPath });
+      }
+    }
+  }
+  return dirs;
+}
+
+/** Load every `<skillsDir>/(<category>/)<name>/SKILL.md`; a missing directory means no skills. */
+export function loadSkills(dir: string): AgentSkill[] {
   const skills: AgentSkill[] = [];
   const seen = new Set<string>();
-  for (const entry of entries) {
-    const skill = parseSkillFile(join(dir, entry, SKILL_FILE));
-    if (skill.name !== entry) {
+  for (const { directory, path } of skillDirs(dir)) {
+    const skill = parseSkillFile(join(path, SKILL_FILE));
+    if (skill === undefined) continue;
+    if (skill.name !== directory) {
       throw new AttackgraphError("VALIDATION_ERROR", "技能目录名必须与 frontmatter name 一致", {
-        directory: entry,
+        directory,
         name: skill.name,
       });
     }

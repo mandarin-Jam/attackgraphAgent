@@ -116,17 +116,21 @@ export const StoredNodeAddSchema = NodeAddSchema;
 
 /**
  * `node.update` payload; at least one mutable field is required (DESIGN §6.2).
- * Only `status` and `title` may change: `type` is immutable, and `lines`/`refs`
- * are creation-time facts of the node, so a semantic change needs a new node.
+ * `status` and `title` may change in place: `type` is immutable, and `lines`/
+ * `refs` are creation-time facts of the node, so a semantic change needs a new
+ * node. `append_lines` adds progress to an existing node without rewriting its
+ * original facts; appended lines are recorded in their own event.
  */
 export const NodeUpdateSchema = z
   .strictObject({
     id: NodeIdSchema,
     status: NodeStatusSchema.optional(),
     title: TitleSchema.optional(),
+    append_lines: LinesSchema.min(1).optional(),
   })
   .superRefine((value, ctx) => {
-    const hasChange = value.status !== undefined || value.title !== undefined;
+    const hasChange =
+      value.status !== undefined || value.title !== undefined || value.append_lines !== undefined;
 
     if (!hasChange) {
       ctx.addIssue({

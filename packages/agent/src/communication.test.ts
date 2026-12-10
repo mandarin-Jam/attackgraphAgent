@@ -12,6 +12,7 @@ import {
   createOperatorReplyGuard,
   createOperatorTurnFilter,
   OPERATOR_REPLY_NUDGE,
+  SYNTHETIC_REPLY_INSTRUCTION,
 } from "./communication.js";
 import { type GraphAppendOutcome, GraphToolService, type GraphToolStore } from "./graph-tools.js";
 import { Mailbox } from "./mailbox.js";
@@ -488,6 +489,79 @@ describe("operator reply guard", () => {
     { type: "function_call_output", callId: "c1", output: "{}" },
   ]);
 
+  it("tracks operator delivery as state, not by parsing injected text", async () => {
+    const box = await mailbox();
+    const store = new MemoryStore("composer");
+    const turns: boolean[] = [];
+    const filter = createOperatorTurnFilter({
+      mailbox: box,
+      agentId: "composer",
+      chain: "composer",
+      store,
+      onTurn: (pending) => turns.push(pending.pending),
+    });
+    await box.append({
+      from: "user",
+      fromName: "操作者",
+      fromChain: "",
+      to: "composer",
+      toChain: "composer",
+      kind: "request",
+      body: "进展如何？",
+    });
+    // Even when the caller discards the rendered instructions, the operator is
+    // still recorded as delivered: the reply guard cannot silently switch off.
+    await filter({
+      modelData: { input: [], instructions: "" },
+      agent: {} as never,
+      context: undefined,
+    });
+    expect(turns).toEqual([true]);
+  });
+
+  it("never marks the first delivering turn as synthetic", async () => {
+    const box = await mailbox();
+    const store = new MemoryStore("composer");
+    const turns: Array<{ pending: boolean; syntheticReply?: boolean }> = [];
+    const filter = createOperatorTurnFilter({
+      mailbox: box,
+      agentId: "composer",
+      chain: "composer",
+      store,
+      onTurn: (pending) => turns.push(pending),
+    });
+    // A resumed run starts with the operator message already in the mailbox.
+    await box.append({
+      from: "user",
+      fromName: "操作者",
+      fromChain: "",
+      to: "composer",
+      toChain: "composer",
+      kind: "request",
+      body: "继续吗？",
+    });
+
+    const first = await filter({
+      modelData: { input: [], instructions: "RESUME" },
+      agent: {} as never,
+      context: undefined,
+    });
+    const second = await filter({
+      modelData: { input: [], instructions: "RESUME" },
+      agent: {} as never,
+      context: undefined,
+    });
+
+    // The turn that actually carries the message must see and answer it; only a
+    // later turn admitted without the message needs the synthetic hold.
+    expect(turns).toEqual([
+      { pending: true, waiting: true, syntheticReply: false },
+      { pending: false, waiting: true, syntheticReply: false },
+    ]);
+    expect(first.instructions).toContain("继续吗？");
+    expect(second.instructions).not.toContain(SYNTHETIC_REPLY_INSTRUCTION);
+  });
+
   it("reports who the turn was delivered for, resetting each model call", async () => {
     const box = await mailbox();
     const store = new MemoryStore("composer");
@@ -562,6 +636,49 @@ describe("operator reply guard", () => {
     expect(await idle()).toBeUndefined();
   });
 
+  it("suppresses tools for a turn the operator arrived too late for", async () => {
+    const box = await mailbox();
+    const store = new MemoryStore("composer");
+    const turns: Array<{ pending: boolean; syntheticReply?: boolean }> = [];
+    const filter = createOperatorTurnFilter({
+      mailbox: box,
+      agentId: "composer",
+      chain: "composer",
+      store,
+      onTurn: (pending) => turns.push(pending),
+    });
+
+    // First turn: no message yet, so the next one is "synthetic".
+    await filter({
+      modelData: { input: [], instructions: "BASE" },
+      agent: {} as never,
+      context: undefined,
+    });
+    await box.append({
+      from: "user",
+      fromName: "操作者",
+      fromChain: "",
+      to: "composer",
+      toChain: "composer",
+      kind: "request",
+      body: "进展如何？",
+    });
+    const turn = await filter({
+      modelData: { input: [], instructions: "BASE" },
+      agent: {} as never,
+      context: undefined,
+    });
+
+    // The turn was admitted without the question: it must hold tools, and the
+    // next turn must finally answer.
+    expect(turns).toEqual([
+      { pending: false, waiting: false, syntheticReply: false },
+      { pending: true, waiting: true, syntheticReply: true },
+    ]);
+    expect(turn.instructions).toContain(SYNTHETIC_REPLY_INSTRUCTION);
+    expect(turn.instructions).toContain("进展如何？");
+  });
+
   it("latches the operator wait across a retry that consumes the message", async () => {
     const box = await mailbox();
     const store = new MemoryStore("composer");
@@ -597,6 +714,36 @@ describe("operator reply guard", () => {
 
     expect(states[0]).toMatchObject({ pending: true, waiting: true });
     expect(states[1]).toMatchObject({ pending: false, waiting: true });
+  });
+
+  it("treats a wrapped run-item message as a visible answer", async () => {
+    const box = await mailbox();
+    // The runner serializes `message_output_item`s, not raw Responses messages.
+    const wrappedTurn = JSON.stringify([
+      {
+        type: "tool_call_item",
+        rawItem: { type: "function_call", callId: "c1", name: "graph_update", arguments: "{}" },
+      },
+      {
+        type: "message_output_item",
+        rawItem: {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "output_text", text: "当前进展：已拿到 6 个 flag。" }],
+        },
+      },
+    ]);
+    const guard = createOperatorReplyGuard({
+      mailbox: box,
+      agentId: "composer",
+      baselineSeq: () => 0,
+      waiting: () => true,
+      finalTurn: async () => wrappedTurn,
+    });
+
+    // Answering in chat counts; the guard must not fall through to the
+    // fallback bubble because the message was wrapped.
+    expect(await guard()).toBeUndefined();
   });
 
   it("accepts an explicit communicate reply as the answer", async () => {

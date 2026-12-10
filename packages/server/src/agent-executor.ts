@@ -73,6 +73,7 @@ import type { ConfigStore } from "./config-store.js";
 import {
   createEventGraphToolStore,
   type SandboxShellTarget,
+  type TaskActivityHandler,
   type TaskExecutionControl,
   type TaskExecutionOutcome,
   type TaskExecutionRequest,
@@ -110,6 +111,11 @@ export interface AgentTaskExecutorOptions {
   skills?: SkillCatalog;
   /** User skill directory, normally `~/.config/attackgraph/skills`. */
   skillsDir?: string;
+}
+
+/** Forward live activity only when the caller subscribed to it. */
+function activityOptions(request: TaskExecutionRequest): { onActivity?: TaskActivityHandler } {
+  return request.onActivity === undefined ? {} : { onActivity: request.onActivity };
 }
 
 /** Last node on the composer chain, used to reference the fallback reply. */
@@ -526,6 +532,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       projection: () => composerStore.projection(),
       inputFilter: turnFilter,
       replyGuard,
+      ...activityOptions(request),
     });
 
     const result = this.execute(request, loop, reports, now).then(async (settled) => {

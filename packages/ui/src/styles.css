@@ -1988,6 +1988,22 @@ button:disabled {
   }
 }
 
+/* 运行进度：让用户看到 agent 正在调用什么工具、推进哪个节点。 */
+.chat-activity {
+  margin: 8px 0 0;
+  padding: 4px 10px;
+  color: var(--muted-foreground, #6b7280);
+  font-size: 12px;
+  border-left: 2px solid var(--accent, #3b82f6);
+  animation: chat-activity-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes chat-activity-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
 .chat-message-refs {
   display: flex;
   flex-wrap: wrap;

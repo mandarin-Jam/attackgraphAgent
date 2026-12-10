@@ -1,9 +1,9 @@
-import { existsSync } from "node:fs";
+﻿import { existsSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskSpec } from "@attackgraph/shared";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskExecutor } from "./task-executor.js";
 import { type TaskEvent, TaskService } from "./task-service.js";
 import { VulnIndex } from "./vuln-index.js";
@@ -95,6 +95,7 @@ describe("TaskService tasks", () => {
   it("stages attachment contents into workspace/attachments", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
 
     const staged = await tasks.attachFiles({
       taskId: "task-1",
@@ -121,6 +122,7 @@ describe("TaskService tasks", () => {
   it("de-duplicates attachment names and rejects empty files", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
 
     const staged = await tasks.attachFiles({
       taskId: "task-1",
@@ -142,6 +144,7 @@ describe("TaskService tasks", () => {
   it("refuses attachments once the task is archived", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
     await tasks.archiveTask("task-1");
     await expect(
       tasks.attachFiles({
@@ -154,6 +157,7 @@ describe("TaskService tasks", () => {
   it("archives a task from any state and refuses to resume it", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
     const archived = await tasks.archiveTask("task-1");
     expect(archived.status).toBe("archived");
     await expect(tasks.resumeTask("task-1")).rejects.toMatchObject({ code: "INVALID_STATE" });
@@ -173,6 +177,7 @@ describe("TaskService tasks", () => {
   it("deletes tasks and their run directories", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
     await tasks.createTask(config());
 
     await tasks.deleteTask("task-1");
@@ -246,6 +251,7 @@ describe("TaskService graph, layout, and SVG", () => {
   it("exposes the current projection and chain summaries", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
     const events = await tasks.eventStore("task-1");
     await events.append("composer", [
       { op: "chain.create", data: { title: "Root canvas" } },
@@ -264,6 +270,7 @@ describe("TaskService graph, layout, and SVG", () => {
   it("computes and caches layout and SVG", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
     const events = await tasks.eventStore("task-1");
     await events.append("composer", [
       { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
@@ -283,6 +290,7 @@ describe("TaskService graph, layout, and SVG", () => {
   it("updates only the layout revision for text-only changes", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
     const events = await tasks.eventStore("task-1");
     await events.append("composer", [
       { op: "node.add", data: { id: "N1", type: "fact", status: "success", title: "one" } },
@@ -300,6 +308,7 @@ describe("TaskService graph, layout, and SVG", () => {
   it("rejects stale revision requests and unknown chains", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
     await expect(tasks.svg("task-1", "composer", 99)).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(tasks.graph("task-1", "sub")).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
@@ -307,6 +316,7 @@ describe("TaskService graph, layout, and SVG", () => {
   it("reports empty artifacts and reports", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
 
     expect(await tasks.artifacts("task-1")).toEqual({ taskId: "task-1", artifacts: [] });
     expect(await tasks.reports("task-1")).toEqual({ summary: null, vulnerabilities: [] });
@@ -317,6 +327,7 @@ describe("TaskService operator messages", () => {
   it("routes operator messages by referenced chain and never writes a proxy role", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
 
     const [message] = await tasks.postMessage("task-1", {
       from: "user",
@@ -343,6 +354,7 @@ describe("TaskService operator messages", () => {
   it("sends to an explicit @agent target and announces to everyone otherwise", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
 
     const single = await tasks.postMessage("task-1", {
       from: "user",
@@ -375,9 +387,56 @@ describe("TaskService operator messages", () => {
     expect(tasks.getTask("task-1").status).toBe("running");
   });
 
+  it("answers an operator message on a paused task instead of staying silent", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
+    await tasks.pauseTask("task-1");
+
+    await tasks.postMessage("task-1", { from: "user", kind: "request", body: "进展如何？" });
+    expect(tasks.getTask("task-1").status).toBe("running");
+  });
+
+  it("publishes graph progress for node add/update batches", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
+    const runtime = await tasks.messages("task-1");
+    expect(runtime).toBeDefined();
+
+    const pushed: TaskEvent[] = [];
+    tasks.hub.subscribe(
+      "task-1",
+      {
+        write: (event) => {
+          if (event.event === "graph.progress") pushed.push(event);
+          return true;
+        },
+      },
+      0,
+    );
+
+    const events = await tasks.eventStore("task-1");
+    await events.append("composer", [
+      {
+        op: "node.add",
+        data: { id: "A1", type: "action", status: "running", title: "开始扫描" },
+      },
+    ]);
+
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]?.payload).toMatchObject({
+      chain: "composer",
+      nodeId: "A1",
+      status: "running",
+      title: "开始扫描",
+    });
+  });
+
   it("refuses operator messages on archived tasks", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
     await tasks.archiveTask("task-1");
 
     await expect(
@@ -385,9 +444,54 @@ describe("TaskService operator messages", () => {
     ).rejects.toMatchObject({ code: "INVALID_STATE" });
   });
 
+  it("rejects operator messages no run would ever answer", async () => {
+    const tasks = service();
+    await tasks.createTask(config());
+
+    // `pending` never runs until started; accepting the message would leave the
+    // operator waiting forever.
+    await expect(
+      tasks.postMessage("task-1", { from: "user", kind: "request", body: "开始吗" }),
+    ).rejects.toMatchObject({
+      code: "INVALID_STATE",
+      message: expect.stringContaining("尚未启动"),
+    });
+
+    // An execution that fails ends as `completed` with `outcome: "error"`, which
+    // cannot be revived by a message.
+    const failing: TaskExecutor = {
+      start: () => ({
+        result: Promise.resolve({ status: "error", error: { code: "AGENT_ERROR", message: "x" } }),
+        pause: () => undefined,
+        cancel: () => undefined,
+      }),
+    };
+    id = 0;
+    const broken = new TaskService({
+      runsRoot: join(root, "failing"),
+      idFactory: () => `task-${++id}`,
+      executor: failing,
+    });
+    const failingTask = await broken.createTask(config());
+    await broken.startTask(failingTask.id);
+    await vi.waitFor(() => {
+      const record = broken.listTasks().find((entry) => entry.id === failingTask.id);
+      expect(record?.outcome).toBe("error");
+    });
+
+    // A failed run must not swallow operator messages silently.
+    await expect(
+      broken.postMessage(failingTask.id, { from: "user", kind: "request", body: "还在吗" }),
+    ).rejects.toMatchObject({
+      code: "INVALID_STATE",
+      message: expect.stringContaining("错误结束"),
+    });
+  });
+
   it("pushes message.posted so the chat panel can stream instead of polling", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
     // 先建立 runtime，事件才有地方发布。
     await tasks.messages("task-1");
 
@@ -424,7 +528,7 @@ describe("TaskService sandbox terminal", () => {
         pause: () => undefined,
         cancel: () => undefined,
       }),
-      shellTarget: async (taskId) => ({ containerId: "container-" + taskId }),
+      shellTarget: async (taskId) => ({ containerId: `container-${taskId}` }),
     };
   }
 
@@ -433,7 +537,7 @@ describe("TaskService sandbox terminal", () => {
     const tasks = new TaskService({
       runsRoot: root,
       now: () => new Date("2026-11-14T00:00:00.000Z"),
-      idFactory: () => "task-" + ++id,
+      idFactory: () => `task-${++id}`,
       executor: executor(),
     });
     await tasks.createTask(config());
@@ -446,6 +550,7 @@ describe("TaskService sandbox terminal", () => {
   it("rejects terminal access when the executor has no sandbox support", async () => {
     const tasks = service();
     await tasks.createTask(config());
+    await tasks.resumeTask("task-1");
 
     await expect(tasks.sandboxShellTarget("task-1")).rejects.toMatchObject({
       code: "INVALID_STATE",

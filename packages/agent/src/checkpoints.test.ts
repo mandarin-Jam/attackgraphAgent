@@ -1,6 +1,11 @@
 import type { GraphProjection } from "@attackgraph/shared";
 import { describe, expect, it } from "vitest";
-import { buildCheckpoint, createGraphContextFilter, formatGraphContext } from "./checkpoints.js";
+import {
+  buildCheckpoint,
+  createGraphContextFilter,
+  formatGraphContext,
+  GRAPH_RECORD_REMINDER,
+} from "./checkpoints.js";
 import { graphStatus } from "./graph-tools.js";
 
 function projection(
@@ -70,21 +75,22 @@ describe("formatGraphContext", () => {
 });
 
 describe("buildCheckpoint", () => {
-  it("enforces per-round graph maintenance but leaves actions to the agent", () => {
+  it("asks for the update-vs-add decision instead of mandatory maintenance", () => {
     const text = buildCheckpoint(graphStatus(projection(1)));
-    expect(text).toContain("每轮图维护检查点（强制图维护");
-    expect(text).toContain("强制的是");
-    expect(text).toContain("不是");
-    // 动作以示例形式给出，由 agent 自选
+    expect(text).toContain("图维护提醒");
+    expect(text).toContain("不是义务");
+    expect(text).toContain("判定树");
     expect(text).toContain("graph_update");
     expect(text).toContain("graph_add");
-    expect(text).toContain("graph_observe");
+    expect(text).not.toContain("强制图维护");
+    // 没有新信息则不调用任何图工具。
+    expect(text).toContain("本轮不调用任何图工具");
   });
 
-  it("flags an unhealthy graph (no running node) as needing attention", () => {
+  it("does not push the agent to create a running node just to look busy", () => {
     const text = buildCheckpoint(graphStatus(projection(1)));
-    expect(text).toContain("当前没有 running 节点");
-    expect(text).toContain("发现问题");
+    expect(text).toContain("回答操作者或做只读思考时不要建节点");
+    expect(text).not.toContain("发现问题");
   });
 
   it("lists unresolved checks before finishing", () => {
@@ -96,8 +102,31 @@ describe("buildCheckpoint", () => {
 
   it("reports a clean checkpoint when the graph is ready", () => {
     const text = buildCheckpoint(graphStatus(projection(3, { milestone: true })), "phase_switch");
-    expect(text).toContain("当前检查未发现问题");
+    expect(text).toContain("当前未发现问题");
     expect(text).toContain("graph_summary");
+  });
+});
+
+describe("createGraphContextFilter graph floor", () => {
+  it("asks for a record once tools run past the threshold", () => {
+    const filter = createGraphContextFilter(() => projection(1));
+
+    expect(filter.afterTool("exec_command")).toBeUndefined();
+    expect(filter.afterTool("files_read")).toBeUndefined();
+    expect(filter.afterTool("http_request")).toBe(GRAPH_RECORD_REMINDER);
+    // Only once per gap: the model must act, not be nagged every tool.
+    expect(filter.afterTool("http_request")).toBeUndefined();
+  });
+
+  it("does not remind when the agent keeps the graph updated", () => {
+    const filter = createGraphContextFilter(() => projection(1));
+
+    expect(filter.afterTool("exec_command")).toBeUndefined();
+    expect(filter.afterTool("graph_update")).toBeUndefined();
+    expect(filter.afterTool("exec_command")).toBeUndefined();
+    expect(filter.afterTool("files_read")).toBeUndefined();
+    // Two tools since the graph update: still below the threshold.
+    expect(filter.afterTool("http_request")).toBeUndefined();
   });
 });
 
@@ -112,7 +141,7 @@ describe("createGraphContextFilter", () => {
 
     expect(output.instructions).toContain("BASE PROMPT");
     expect(output.instructions).toContain("当前图上下文");
-    expect(output.instructions).toContain("每轮图维护检查点");
+    expect(output.instructions).toContain("图维护提醒");
     expect(output.input).toEqual([]);
   });
 

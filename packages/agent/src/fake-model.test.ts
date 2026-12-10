@@ -88,9 +88,68 @@ class ScriptedModel implements Model {
     };
   }
 
-  getStreamedResponse(): AsyncIterable<never> {
-    throw new Error("streaming is not used by this scenario");
+  /**
+   * The runner streams internally; replay the scripted step as protocol events
+   * so the same script drives both paths.
+   */
+  // @ts-expect-error the scripted protocol events only satisfy the shape at runtime.
+  async *getStreamedResponse(
+    request: ModelRequest,
+  ): AsyncIterable<{ type: string; [key: string]: unknown }> {
+    const response = await this.getResponse(request);
+    const called = calledProbe(response.output);
+    // Drive the real Chat Completions protocol: the SDK builds tool calls from
+    // delta chunks, never from the final body.
+    const chunks: unknown[] = [];
+    for (const item of response.output) {
+      if (item.type === "message" && typeof item.content !== "string") {
+        const text = item.content
+          .map((part: { type: string; text?: string }) =>
+            part.type === "output_text" ? (part.text ?? "") : "",
+          )
+          .join("");
+        if (text.length > 0) chunks.push({ choices: [{ index: 0, delta: { content: text } }] });
+      }
+      if (item.type === "function_call") {
+        chunks.push({
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: chunks.length,
+                    id: item.callId,
+                    type: "function",
+                    function: { name: item.name, arguments: item.arguments },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+    }
+    chunks.push({
+      choices: [{ index: 0, delta: {}, finish_reason: called ? "tool_calls" : "stop" }],
+    });
+    for (const chunk of chunks) yield { type: "model", event: chunk };
+    yield {
+      type: "response_done",
+      response: {
+        id: `resp-${this.requests.length}`,
+        usage: response.usage,
+        output: response.output.map((item) =>
+          item.type === "message" ? { ...item, status: "completed" } : item,
+        ),
+        choices: [{ index: 0, finish_reason: called ? "tool_calls" : "stop" }],
+      },
+    };
   }
+}
+
+function calledProbe(output: readonly object[]): boolean {
+  return output.some((item) => (item as { type?: string }).type === "function_call");
 }
 
 function draft(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -130,7 +189,7 @@ function setup(steps: readonly Step[]) {
   const graph = new MemoryGraphStore();
   const reports = new ReportBook([], { now: () => new Date("2026-11-14T00:00:00.000Z") });
   const model = new ScriptedModel(steps);
-  const provider: ModelProvider = { getModel: () => model };
+  const provider: ModelProvider = { getModel: () => model as unknown as Model };
   const agent = createTaskAgent({
     name: "评估任务",
     chain: graph.chain,
@@ -140,7 +199,10 @@ function setup(steps: readonly Step[]) {
     reports,
   });
   const runner = new SdkAgentRunner(agent, { modelProvider: provider, tracingDisabled: true });
-  const loop = new SingleAgentLoop({ runner, prompt: "开始评估" });
+  const loop = new SingleAgentLoop({
+    runner,
+    prompt: "开始评估",
+  });
   return { graph, reports, model, loop };
 }
 
@@ -194,7 +256,7 @@ describe("fake-model integration (AGT-8)", () => {
       },
       { text: "主任务完成" },
     ]);
-    const provider: ModelProvider = { getModel: () => model };
+    const provider: ModelProvider = { getModel: () => model as unknown as Model };
     const executor = new LoopTaskAgentExecutor({
       task: { targets: ["https://example.com"] },
       model: "fake-model",

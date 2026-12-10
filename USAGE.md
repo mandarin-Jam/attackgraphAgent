@@ -49,7 +49,7 @@ sandbox:
 
 配置目录（`%APPDATA%\attackgraph\`）同时还存放：
 
-- `skills/<name>/SKILL.md`：技能包，不会自动生成，需要时自行创建
+- `skills/<name>/SKILL.md`：技能包，不会自动生成，需要时自行创建；也支持按分类多放一层（`skills/<分类>/<name>/SKILL.md`）。没有 frontmatter（`name`/`description`）的说明文件会被跳过
 
 工具目录由沙箱镜像提供（`/opt/attackgraph/tools.json`），宿主侧程序启动容器后读取并注入提示词；配置目录不再保存 `tools.json`。
 
@@ -60,13 +60,13 @@ sandbox:
 ```yaml
 mcp:
   servers:
-    - name: files                                  # 工具前缀，需唯一
-      command: npx                                 # stdio：本地进程
+    - name: files # 工具前缀，需唯一
+      command: npx # stdio：本地进程
       args: ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"]
-      env: { ROOT: /workspace }                    # 可选：进程环境变量
-      tools: ["read_file", "list_directory"]       # 可选：工具白名单
+      env: { ROOT: /workspace } # 可选：进程环境变量
+      tools: ["read_file", "list_directory"] # 可选：工具白名单
     - name: web
-      url: https://mcp.example.com/mcp             # http（默认 Streamable HTTP）
+      url: https://mcp.example.com/mcp # http（默认 Streamable HTTP）
       # transport: sse                           # 或 sse
 ```
 
@@ -109,7 +109,7 @@ IDE 式三栏布局：
 | 目标     | 每行一个或逗号分隔，仅用于提示词与报告语义，不作为运行期访问限制 |
 | 模型     | 从模型目录选择，或手动输入 `<provider>/<model>`                  |
 | 描述     | 凭据、范围或提示等上下文，可省略                                 |
-| 附件     | 从本地选择文件，复制到任务的 `workspace/attachments/`，可省略     |
+| 附件     | 从本地选择文件，复制到任务的 `workspace/attachments/`，可省略    |
 
 任务创建后立即开始执行。任务是唯一入口：没有任务配置文件，也不接受 YAML 或默认值导入，所有字段都由该弹窗填写。
 

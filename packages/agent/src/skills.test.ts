@@ -51,9 +51,27 @@ description: 无工具白名单
     expect(registry.require("web-recon").body).toContain("首页");
   });
 
+  it("skips plain Markdown files and accepts imported metadata", async () => {
+    root = await mkdtemp(join(tmpdir(), "attackgraph-skills-"));
+    await mkdir(join(root, "reference-notes"), { recursive: true });
+    await writeFile(
+      join(root, "reference-notes", "SKILL.md"),
+      "# 纯说明\n没有 frontmatter",
+      "utf8",
+    );
+    await mkdir(join(root, "imported"), { recursive: true });
+    await writeFile(
+      join(root, "imported", "SKILL.md"),
+      `---\nname: imported\ndescription: 导入技能\nmetadata:\n  tags: a,b\n---\n正文`,
+      "utf8",
+    );
+
+    expect(loadSkills(root).map((skill) => skill.name)).toEqual(["imported"]);
+  });
+
   it("rejects missing frontmatter, invalid fields, empty bodies, and name mismatches", async () => {
     const noFrontmatter = await skillDir({ broken: "# 标题\n正文" });
-    expect(() => loadSkills(noFrontmatter)).toThrow(/frontmatter/);
+    expect(loadSkills(noFrontmatter)).toEqual([]);
 
     const emptyBody = await skillDir({ empty: `---\nname: empty\ndescription: x\n---\n` });
     expect(() => loadSkills(emptyBody)).toThrow(/正文不能为空/);
@@ -74,6 +92,22 @@ description: 无工具白名单
     });
     const skill = loadSkills(dir)[0];
     expect(skill?.description).toBe(description);
+  });
+
+  it("loads skills organized in category subdirectories", async () => {
+    root = await mkdtemp(join(tmpdir(), "attackgraph-skills-"));
+    await mkdir(join(root, "auth", "web-recon"), { recursive: true });
+    await writeFile(join(root, "auth", "web-recon", "SKILL.md"), valid, "utf8");
+    await mkdir(join(root, "flat-skill"), { recursive: true });
+    await writeFile(
+      join(root, "flat-skill", "SKILL.md"),
+      `---\nname: flat-skill\ndescription: 扁平技能\n---\n正文`,
+      "utf8",
+    );
+
+    const skills = loadSkills(root);
+    expect(skills.map((skill) => skill.name).sort()).toEqual(["flat-skill", "web-recon"]);
+    expect(new SkillRegistry(root).require("web-recon").body).toContain("首页");
   });
 
   it("reports unknown skills with the available catalog", async () => {

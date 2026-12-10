@@ -1,6 +1,7 @@
 import { EventLog, projectEvents } from "@attackgraph/core";
 import { ReportBook } from "@attackgraph/reports";
-import { describe, expect, it } from "vitest";
+import { RunState } from "@openai/agents";
+import { describe, expect, it, vi } from "vitest";
 import type { GraphToolStore } from "./graph-tools.js";
 import {
   AgentControl,
@@ -8,13 +9,14 @@ import {
   type AgentRunOutcome,
   type AgentRunPort,
   type AgentRunRequest,
+  BUDGET_REPLY_INSTRUCTION,
   createPauseAwareFilter,
   createTaskAgent,
+  DEFAULT_CALL_TURNS,
   DEFAULT_RESUME_PROMPT,
   PAUSE_INSTRUCTION,
   SdkAgentRunner,
   SingleAgentLoop,
-  UNLIMITED_TURNS,
 } from "./index.js";
 
 class FakeRunPort implements AgentRunPort {
@@ -48,8 +50,45 @@ describe("SingleAgentLoop", () => {
     expect(port.calls[0]).toMatchObject({
       prompt: "开始",
       serializedState: undefined,
-      maxTurns: UNLIMITED_TURNS,
+      // 一次模型调用有工具预算，耗尽后强制答复，避免无限工具链。
+      maxTurns: DEFAULT_CALL_TURNS,
     });
+  });
+
+  it("forwards the live activity sink to the run port", async () => {
+    const activities: string[] = [];
+    const port = new FakeRunPort(async (request) => {
+      request.onActivity?.({ kind: "tool_start", tool: "graph_add" });
+      return success();
+    });
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      onActivity: (activity) => activities.push(activity.kind),
+    });
+
+    await loop.start();
+
+    expect(activities).toEqual(["tool_start"]);
+  });
+
+  it("forces a reply when a call burns through its tool budget", async () => {
+    const port = new FakeRunPort(async (_request, call) => {
+      if (call === 1) return { serializedState: "state:1", budgetExhausted: true };
+      return success("已停止工具链，先回答操作者");
+    });
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      maxTurnsPerCall: 5,
+    });
+
+    const result = await loop.start();
+
+    expect(port.calls).toHaveLength(2);
+    expect(port.calls[1]?.prompt).toBe(BUDGET_REPLY_INSTRUCTION);
+    expect(result.status).toBe("completed");
+    expect(result.output).toBe("已停止工具链，先回答操作者");
   });
 
   it("pauses before the first run when requested while idle", async () => {
@@ -206,6 +245,25 @@ describe("SingleAgentLoop", () => {
 });
 
 describe("SingleAgentLoop reply guard", () => {
+  it("treats whitespace-only output as an unanswered turn", async () => {
+    const port = new FakeRunPort(async () => success("   "));
+    let checks = 0;
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      replyGuard: async () => {
+        checks += 1;
+        return undefined;
+      },
+    });
+
+    await loop.start();
+
+    // An empty final turn still ran tools; the guard must be consulted instead
+    // of accepting the run silently.
+    expect(checks).toBeGreaterThan(0);
+  });
+
   it("retries once with the nudge when the run answered only the graph", async () => {
     const port = new FakeRunPort(async () => success());
     let checks = 0;
@@ -360,6 +418,53 @@ describe("SDK wiring", () => {
       "list_vulnerability_reports",
       "get_vulnerability_report",
     ]);
+  });
+
+  it("pins a resumed state's turn budget to the current request", async () => {
+    const agent = createTaskAgent({
+      name: "评估任务",
+      chain: "task-chain",
+      targets: ["https://example.com"],
+      model: "gpt-4.1",
+      store: new MemoryStore(),
+    });
+    // The runner stages the resume prompt on the restored state; this stub only
+    // needs the fields the adapter rewrites.
+    const saved = {
+      addInput: () => undefined,
+      _currentTurn: 2,
+      _maxTurns: 1,
+    } as unknown as RunState<unknown, never>;
+    saved._currentTurn = 2;
+    saved._maxTurns = 1;
+    const fromString = vi.spyOn(RunState, "fromString").mockResolvedValue(saved);
+    try {
+      const seen: { maxTurns?: number; budget?: unknown; turn?: unknown } = {};
+      const runner = new SdkAgentRunner(agent, {
+        runner: {
+          run: async (_agent, input, options) => {
+            seen.maxTurns = options.maxTurns;
+            const state = input as { _maxTurns?: unknown; _currentTurn?: unknown };
+            seen.budget = state._maxTurns;
+            seen.turn = state._currentTurn;
+            return { finalOutput: "完成", state: { toString: () => "next" } };
+          },
+        },
+      });
+
+      await runner.run({
+        prompt: "继续",
+        serializedState: "saved",
+        inputFilter: createPauseAwareFilter(new AgentControl()),
+        signal: new AbortController().signal,
+        maxTurns: 3,
+        control: new AgentControl(),
+      });
+
+      expect(seen).toEqual({ maxTurns: 3, budget: 3, turn: 0 });
+    } finally {
+      fromString.mockRestore();
+    }
   });
 
   it("normalizes non-string output from the SDK runner", async () => {

@@ -185,6 +185,8 @@ export interface OperatorPending {
   pending: boolean;
   /** Any turn of this run was delivered an operator request (latched). */
   waiting?: boolean;
+  /** The operator asked mid-turn; this turn must be a tool-free acknowledgement. */
+  syntheticReply?: boolean;
 }
 
 /**
@@ -195,27 +197,52 @@ export interface OperatorPending {
  */
 export function createOperatorTurnFilter(
   options: MessageDeliveryFilterOptions & { onTurn?: (pending: OperatorPending) => void },
-): FilterWithFinalize {
-  const inner = createMessageDeliveryFilter(options);
+): DeliveryFilter {
+  const delivery = createMessageDeliveryFilter(options);
   // Latched for the run: once the operator was delivered, later turns still
   // count as "the operator is waiting" until a reply is written.
   let waiting = false;
-  const wrapper: FilterWithFinalize = async (args) => {
-    const modelData = await inner(args);
-    const pending = deliverToOperator(modelData.instructions ?? "");
+  /** A turn was admitted that had seen no operator message; the next is a reply turn. */
+  let syntheticArmed = false;
+  const wrapper = (async (args) => {
+    const before = delivery.operatorDelivered();
+    // Was the operator already waiting when this turn was admitted? A turn that
+    // delivers the operator's message for the first time will actually see it,
+    // so it is never "synthetic" — otherwise the next turn would ask the agent
+    // to acknowledge a message it already answered.
+    const alreadyWaiting = syntheticArmed;
+    const modelData = await delivery(args);
+    // The record comes from the delivery pass itself, not from the rendered
+    // instructions: rewriting the prompt must never disable the reply guard.
+    const pending = delivery.operatorDelivered() > before;
     if (pending) waiting = true;
-    options.onTurn?.({ pending, waiting });
-    return modelData;
-  };
-  wrapper.finalize = inner.finalize;
+    const syntheticReply = pending && alreadyWaiting;
+    syntheticArmed = !pending;
+    options.onTurn?.({ pending, waiting, syntheticReply });
+    if (!syntheticReply) return modelData;
+    // The operator asked while the agent was mid-tool-chain. This turn was
+    // admitted without the question, so it cannot answer it: hold tool calls
+    // for one turn so the next model call answers first.
+    return {
+      ...modelData,
+      instructions: `${modelData.instructions ?? ""}\n\n${SYNTHETIC_REPLY_INSTRUCTION}`.trimStart(),
+    };
+  }) as DeliveryFilter;
+  wrapper.finalize = delivery.finalize;
+  wrapper.operatorDelivered = delivery.operatorDelivered;
   return wrapper;
 }
 
-/** True when this turn's injected instructions carry an operator request. */
-export function deliverToOperator(instructions: string): boolean {
-  // Anchored to the delivery header: the graph context may repeat similar wording.
-  return /## 待处理通信[^\n]*\n其中 \d+ 条来自操作者/.test(instructions);
-}
+/**
+ * Appended to a turn that was already admitted before the operator asked.
+ * Tool calls are suppressed for exactly this turn; the next turn carries the
+ * delivered message and answers it.
+ */
+export const SYNTHETIC_REPLY_INSTRUCTION = `## 操作者刚打断（必须处理）
+操作者在你说完这句话的同时发来了消息，但本回合还没看到它。本回合：
+1. 不要调用任何工具（包括图工具）；
+2. 用 1–2 句说明你已收到，下一步会先回答操作者；
+3. 结束本回合。下一回合你会收到操作者的原话，先完整答复，再继续任务。`;
 
 /**
  * Final-run oracle: detect that the operator was waiting during this run, no
@@ -250,6 +277,15 @@ export function createOperatorReplyGuard(options: {
   };
 }
 
+/** A `RunItem` wraps the raw model item in `rawItem`; plain items pass through. */
+function unwrapItems(item: unknown): unknown {
+  if (typeof item !== "object" || item === null) return item;
+  const typed = item as { rawItem?: { type?: unknown } };
+  // Only message items are wrapped in practice; function calls/outputs keep
+  // their own shape so the "no text" verdict still holds for graph-only turns.
+  return typed.rawItem?.type === "message" ? typed.rawItem : item;
+}
+
 /** Final assistant text if the turn produced any; `undefined` otherwise. */
 async function finalTurnText(
   finalTurn: () => Promise<string | undefined>,
@@ -264,7 +300,13 @@ async function finalTurnText(
   }
   if (!Array.isArray(items)) return undefined;
   for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index] as { type?: unknown; role?: unknown; content?: unknown } | null;
+    // The runner serializes `RunItem`s (`message_output_item` wrapping `rawItem`),
+    // not raw Responses messages; unwrap so a real reply is not mistaken for one.
+    const item = unwrapItems(items[index]) as {
+      type?: unknown;
+      role?: unknown;
+      content?: unknown;
+    } | null;
     if (item === null || typeof item !== "object") continue;
     if (item.type !== "message" || item.role !== "assistant") continue;
     const content = Array.isArray(item.content) ? item.content : [];
@@ -313,16 +355,33 @@ export const FALLBACK_REPLY_BODY =
   "我已完成本轮的图维护，但还没有在对话里给出结论。请在右侧画布查看本轮记录，或补充问题，我会据此继续。";
 
 /**
+ * First action for any operator message. Pure questions must be answered in
+ * the chat; only state changes may touch the graph. Graph maintenance is never
+ * a reason to delay the answer.
+ */
+export const OPERATOR_ANSWER_FIRST = [
+  "  提问（进展、结果、原因、是否可行）：只回答，不改图；除非答案本身就是新的已验证结论，才另起节点记录。",
+  "  指令（继续、改方向、补做）：先用 1–2 句确认理解与下一步，再执行；执行中仍按判定树维护图。",
+  "  两种情况下都要在对话区留下可见文字（communicate，target: user，kind: reply），不要等任务结束，也不要只用图更新代替答复。",
+];
+
+/**
  * Injected before a run retries because the operator was answered only on the
  * graph. This is a reminder appended to the existing turn, not a new task.
  */
 export const OPERATOR_REPLY_NUDGE =
   "操作者在对话区提出了问题，但本轮只更新了攻击图，没有给出可见的文字答复。请先用 2–5 句话直接回答操作者（结论、依据、下一步），再继续其它动作；如果确实需要回执，调用 communicate（target: user，kind: reply）。";
 
-export function createMessageDeliveryFilter(
-  options: MessageDeliveryFilterOptions,
-): FilterWithFinalize {
+export type DeliveryFilter = FilterWithFinalize & {
+  /** How many operator messages this filter has handed to the model. */
+  operatorDelivered: () => number;
+};
+
+export function createMessageDeliveryFilter(options: MessageDeliveryFilterOptions): DeliveryFilter {
   let focus: { communicationIds: string[]; suspendedIds: string[] } | undefined;
+  /** Operator message ids handed to the model; separate from the rendered text. */
+  const delivered = new Set<string>();
+  let operatorDelivered = 0;
 
   const settle = async (resume: boolean): Promise<void> => {
     const current = focus;
@@ -412,12 +471,11 @@ export function createMessageDeliveryFilter(
       blocks.push(
         operator
           ? [
-              `- 来自 操作者（${kind}，${node === undefined ? "无图引用" : `节点 ${node.id}`}）【最高优先级】`,
+              `- 来自 操作者（${kind}，${node === undefined ? "无图引用" : `节点 ${node.id}`}）【必须先答复】`,
               `  ${clip(content, 2000)}`,
               ...(refs.length === 0 ? [] : [`  来源引用：${refs.join(", ")}`]),
-              "  处理：这是操作者下达的最新指令，优先级高于当前计划和其他通信。",
-              "  立即按其中要求调整执行轨迹；与现有计划冲突时以该指令为准。",
-              "  若需要回复或确认，先调用 communicate（target: user，kind: reply，refs 使用上面的来源引用），再继续其他动作，不要等任务结束。",
+              "  第一件事：回答操作者。先判断这是提问还是指令。",
+              ...OPERATOR_ANSWER_FIRST,
               ...(node === undefined
                 ? ["  本条为通知/无图引用：未创建通信节点，也不会打断正在进行的推理。"]
                 : [
@@ -432,6 +490,12 @@ export function createMessageDeliveryFilter(
                 : `  处理：request 需要处理/答复；reply 是对你先前请求的答复。处理完后把节点 ${node?.id} 置为 success。是否回复由你决定（communicate，kind: reply）。`,
             ].join("\n"),
       );
+    }
+
+    for (const message of messages) {
+      if (!isOperatorMessage(message) || delivered.has(message.id)) continue;
+      delivered.add(message.id);
+      operatorDelivered += 1;
     }
 
     if (direct.messages.length > 0) {
@@ -462,7 +526,8 @@ export function createMessageDeliveryFilter(
       ...modelData,
       instructions: `${modelData.instructions ?? ""}\n\n${block}`.trimStart(),
     };
-  }) as FilterWithFinalize;
+  }) as unknown as DeliveryFilter;
   filter.finalize = async () => settle(false);
+  filter.operatorDelivered = () => operatorDelivered;
   return filter;
 }

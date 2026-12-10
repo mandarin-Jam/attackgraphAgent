@@ -10,6 +10,14 @@ import type { TaskEventStore } from "./event-store.js";
  * executor owns model-driven work. `@attackgraph/agent` never imports server.
  */
 
+/** Live run feedback forwarded to the event hub (tool activity / draft text). */
+export type TaskActivityPayload =
+  | { kind: "tool_start" | "tool_end"; tool: string }
+  | { kind: "text_delta"; text: string };
+
+/** Typing is intentional: `kind` narrows the payload, so a spread would lose it. */
+export type TaskActivityHandler = (activity: TaskActivityPayload) => void;
+
 export interface TaskExecutionRequest {
   task: TaskRecord;
   /** Parsed task config retained by the service (model, description, sandbox). */
@@ -47,6 +55,8 @@ export interface TaskExecutionRequest {
     initial: readonly Vulnerability[];
     save: (report: Vulnerability) => void;
   };
+  /** Live run feedback; the executor forwards tool activity and draft text. */
+  onActivity?: TaskActivityHandler;
 }
 
 export type TaskExecutionStatus = "completed" | "paused" | "cancelled" | "error";
