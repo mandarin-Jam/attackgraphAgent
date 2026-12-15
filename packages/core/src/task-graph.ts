@@ -96,7 +96,7 @@ export function resolveTaskRefs(projections: readonly GraphProjection[]): TaskRe
       if (node.refs.length === 0) continue;
 
       if (!nodeAllowsRefs(node.type)) {
-        fail("refs are only allowed on communication, intent, or verification nodes", {
+        fail("refs are only allowed on communication nodes", {
           chain: projection.chain,
           node: node.id,
         });
@@ -118,14 +118,36 @@ export function resolveTaskRefs(projections: readonly GraphProjection[]): TaskRe
 
         const target = parseRef(ref);
         const targetProjection = byChain.get(target.chain);
+        // 链级引用指向对端最新的 communication 节点；链内没有通信节点时视为无目标。
+        const chainNodes = nodesByChain.get(target.chain);
         const targetNode =
-          target.node === undefined ? undefined : nodesByChain.get(target.chain)?.get(target.node);
+          target.node === undefined
+            ? [...(chainNodes?.values() ?? [])].reverse().find((item) => nodeAllowsRefs(item.type))
+            : chainNodes?.get(target.node);
 
         let status: RefResolutionStatus = "resolved";
         if (targetProjection === undefined) {
           status = "dangling_chain";
-        } else if (target.node !== undefined && targetNode === undefined) {
+        } else if (target.chain === projection.chain) {
+          fail("communication refs must point at another chain", {
+            chain: projection.chain,
+            node: node.id,
+            ref,
+          });
+        } else if (targetNode === undefined) {
           status = "dangling_node";
+        } else if (!nodeAllowsRefs(targetNode.type)) {
+          fail("communication refs must point at a communication node", {
+            chain: projection.chain,
+            node: node.id,
+            ref,
+          });
+        } else if (targetNode.archived) {
+          fail("communication refs must point at a visible communication node", {
+            chain: projection.chain,
+            node: node.id,
+            ref,
+          });
         }
 
         const resolution: RefResolution = {

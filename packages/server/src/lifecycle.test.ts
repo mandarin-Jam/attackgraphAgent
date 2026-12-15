@@ -90,7 +90,10 @@ describe("service startup recovery", () => {
     await first.createTask(config());
     const events = await first.eventStore("task-1");
     await events.append("composer", [
-      { op: "node.add", data: { id: "N1", type: "fact", status: "suspended", title: "等待操作者" } },
+      {
+        op: "node.add",
+        data: { id: "N1", type: "fact", status: "suspended", title: "等待操作者" },
+      },
       { op: "node.add", data: { id: "N2", type: "action", status: "running", title: "执行中" } },
     ]);
 

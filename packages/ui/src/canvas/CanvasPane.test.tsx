@@ -2,7 +2,7 @@
 
 import type { GraphProjection } from "@attackgraph/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { CanvasPane } from "./CanvasPane.js";
 
 // React Flow measures its viewport through ResizeObserver, which jsdom lacks.
@@ -24,8 +24,8 @@ const projection: GraphProjection = {
   agent: "tester",
   nodes: [
     {
-      id: "N1",
-      type: "action",
+      id: "C1",
+      type: "communication",
       status: "success",
       title: "登录接口",
       lines: ["POST /login"],
@@ -44,7 +44,7 @@ const layout = {
   fingerprint: "f",
   width: 400,
   height: 300,
-  nodes: [{ id: "N1", x: 0, y: 0, width: 160, height: 60 }],
+  nodes: [{ id: "C1", x: 0, y: 0, width: 160, height: 60 }],
   edges: [],
 };
 
@@ -72,48 +72,53 @@ describe("CanvasPane layout consistency", () => {
   });
 });
 
-describe("CanvasPane node reference", () => {
-  it("exposes a per-node action that hands the node to the chat", async () => {
-    const onReferenceNode = vi.fn();
+describe("CanvasPane node actions", () => {
+  it("does not expose a chat reference action", async () => {
+    render(<CanvasPane taskId="task-1" chain="composer" revision={1} client={client} />);
+
+    expect(await screen.findByText("登录接口")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /引用到对话/ })).toBeNull();
+    fireEvent.contextMenu(screen.getByText("登录接口"));
+    expect(screen.queryByRole("menuitem", { name: /引用到对话/ })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: /聚焦节点/ })).toBeTruthy();
+  });
+});
+
+describe("CanvasPane node detail", () => {
+  it("does not open a detail panel without a chat binding", async () => {
+    render(<CanvasPane taskId="task-1" chain="composer" revision={1} client={client} />);
+
+    fireEvent.click(await screen.findByText("登录接口"));
+    expect(screen.queryByRole("region", { name: /节点 C1 详情/ })).toBeNull();
+  });
+
+  it("jumps to the producing chat message when a bound node is clicked", async () => {
+    const bound = {
+      graph: async () => ({
+        ...projection,
+        nodes: projection.nodes.map((node) => ({ ...node, context: { messageId: "m-42" } })),
+      }),
+      layout: async () => layout,
+    };
+    const opened: string[] = [];
+
     render(
       <CanvasPane
         taskId="task-1"
         chain="composer"
         revision={1}
-        client={client}
-        onReferenceNode={onReferenceNode}
+        client={bound}
+        onOpenMessage={(messageId) => opened.push(messageId)}
       />,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "将节点 N1 引用到对话" }));
+    fireEvent.click(await screen.findByText("登录接口"));
+    expect(opened).toEqual(["m-42"]);
+    // 定位对话不应同时打开详情面板。
+    expect(screen.queryByRole("region", { name: "节点 C1 详情" })).toBeNull();
 
-    expect(onReferenceNode).toHaveBeenCalledWith({
-      chain: "composer",
-      nodeId: "N1",
-      title: "登录接口",
-    });
-  });
-
-  it("stays read-only when no reference handler is supplied", async () => {
-    render(<CanvasPane taskId="task-1" chain="composer" revision={1} client={client} />);
-
-    // 节点本体仍在，只是没有「引用到对话」按钮。
-    expect(await screen.findByText("登录接口")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /引用到对话/ })).toBeNull();
-  });
-});
-
-describe("CanvasPane node detail", () => {
-  it("opens the detail panel on click and closes it with Escape", async () => {
-    render(<CanvasPane taskId="task-1" chain="composer" revision={1} client={client} />);
-
-    const card = await screen.findByText("登录接口");
-    fireEvent.click(card);
-
-    const panel = await screen.findByRole("region", { name: "节点 N1 详情" });
-    expect(panel.textContent).toContain("POST /login");
-
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("region", { name: "节点 N1 详情" })).toBeNull();
+    fireEvent.contextMenu(screen.getByText("登录接口"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /定位到对话/ }));
+    expect(opened).toEqual(["m-42", "m-42"]);
   });
 });

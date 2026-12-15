@@ -31,15 +31,13 @@ function communication(id: string, refs: string[], archived = false): GraphNode 
 }
 
 describe("resolveTaskRefs", () => {
-  it("resolves refs to a chain and to a chain/node", () => {
+  it("resolves refs between communication nodes", () => {
     const index = resolveTaskRefs([
-      projection("composer", [communication("C1", ["task-1", "task-1/FLAG"])]),
-      projection("task-1", [node({ id: "FLAG", type: "milestone" })]),
+      projection("composer", [communication("C1", ["task-1", "task-1/C2"])]),
+      projection("task-1", [communication("C2", ["composer/C1"])]),
     ]);
-
-    expect(index.refs).toHaveLength(2);
-    expect(index.refs.map((ref) => ref.status)).toEqual(["resolved", "resolved"]);
-    expect(index.refs[1]?.target).toEqual({ chain: "task-1", node: "FLAG" });
+    expect(index.refs.map((ref) => ref.status)).toEqual(["resolved", "resolved", "resolved"]);
+    expect(index.refs[1]?.target).toEqual({ chain: "task-1", node: "C2" });
     expect(index.danglingRefs).toEqual([]);
   });
 
@@ -55,28 +53,44 @@ describe("resolveTaskRefs", () => {
     ]);
   });
 
-  it("flags archived targets without calling them dangling", () => {
-    const index = resolveTaskRefs([
-      projection("composer", [communication("C1", ["task-1/OLD"])]),
-      projection("task-1", [node({ id: "OLD", archived: true })]),
-    ]);
+  it("rejects refs to non-communication nodes", () => {
+    expect(() =>
+      resolveTaskRefs([
+        projection("composer", [communication("C1", ["task-1/FLAG"])]),
+        projection("task-1", [node({ id: "FLAG", type: "milestone" })]),
+      ]),
+    ).toThrow(/communication node/);
+  });
 
-    expect(index.refs[0]?.status).toBe("resolved");
-    expect(index.refs[0]?.targetArchived).toBe(true);
+  it("rejects refs that stay on the same chain", () => {
+    expect(() =>
+      resolveTaskRefs([
+        projection("composer", [communication("C1", ["composer/C2"]), communication("C2", [])]),
+      ]),
+    ).toThrow(AttackgraphError);
+  });
+
+  it("rejects archived communication targets", () => {
+    expect(() =>
+      resolveTaskRefs([
+        projection("composer", [communication("C1", ["task-1/C2"])]),
+        projection("task-1", [communication("C2", [], true)]),
+      ]),
+    ).toThrow(AttackgraphError);
   });
 
   it("builds the reverse index per target chain", () => {
     const index = resolveTaskRefs([
-      projection("composer", [communication("C1", ["task-1", "task-2/TWO"])]),
-      projection("task-1"),
-      projection("task-2", [node({ id: "TWO" })]),
+      projection("composer", [communication("C1", ["task-1", "task-2/C3"])]),
+      projection("task-1", [communication("C2", [])]),
+      projection("task-2", [communication("C3", [])]),
     ]);
 
     expect(index.referencedBy["task-1"]).toEqual([
       { chain: "composer", node: "C1", ref: "task-1" },
     ]);
     expect(index.referencedBy["task-2"]).toEqual([
-      { chain: "composer", node: "C1", ref: "task-2/TWO" },
+      { chain: "composer", node: "C1", ref: "task-2/C3" },
     ]);
   });
 

@@ -29,7 +29,10 @@ export const TASK_RUN_DIRS = Object.freeze({
   vulnerabilities: "vulnerabilities",
   /** Host path bind-mounted into every task container at `/workspace`. */
   workspace: WORKSPACE_DIR_NAME,
-  /** Inter-agent mailbox: `mailbox.jsonl` + `cursors.json`. */
+  /**
+   * Conversation store: `conversation.jsonl` + `cursors.json`. The directory
+   * keeps its historical name so existing runs stay readable.
+   */
   messages: "messages",
 });
 

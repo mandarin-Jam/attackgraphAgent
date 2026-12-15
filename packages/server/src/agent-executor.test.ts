@@ -245,10 +245,10 @@ describe("SVC-3 Agent runtime wiring", () => {
     expect((await service.reports(task.id)).summary).toContain("执行摘要");
   });
 
-  it("guarantees a visible chat reply when the agent answers only on the graph", async () => {
+  it("records whatever the model outputs, with no suppression or invented reply", async () => {
     const executor = new AgentTaskExecutor({
       runnerFactory: () => ({
-        // A graph-only run: it records a node and then says nothing in the chat.
+        // A graph-only run: it records a node and produces no chat prose.
         // Like the SDK, the runner drives the model-input filter each turn.
         run: async (request) => {
           await request.inputFilter({
@@ -267,9 +267,8 @@ describe("SVC-3 Agent runtime wiring", () => {
     await waitFor(() => service?.getTask(task.id).status === "completed");
 
     // The operator asks a follow-up on a wait-state task; the loop wakes up but
-    // only touches the graph. A deterministic fallback reply must still land.
-    await service.postMessage(task.id, { from: "user", kind: "request", body: "进展如何？" });
-    // The wake-up run starts, answers only the graph, and settles.
+    // only touches the graph.
+    await service.postMessage(task.id, { from: "user", body: "进展如何？" });
     await waitFor(() => service?.isExecuting(task.id) === true);
     await waitFor(() => service?.isExecuting(task.id) === false);
     await waitFor(() => service?.getTask(task.id).status === "completed");
@@ -277,8 +276,9 @@ describe("SVC-3 Agent runtime wiring", () => {
     const replies = (await service.messages(task.id, "composer")).filter(
       (message) => message.from === "composer" && message.to === "user",
     );
+    // 模型输出原样入库；不再有额外生成的回退文案。
     expect(replies.length).toBeGreaterThan(0);
-    expect(replies.at(-1)?.body).toContain("对话");
+    expect(replies.at(-1)?.body).toBe("{}");
   });
 
   it("resolves model settings from the config store on every start", async () => {

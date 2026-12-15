@@ -5,6 +5,7 @@ import {
   CommunicationKindSchema,
   EdgeAddSchema,
   type GraphProjection,
+  type NodeContext,
   LinesSchema,
   NodeAddInputSchema,
   NodeIdSchema,
@@ -27,6 +28,8 @@ export interface GraphToolStore {
   readonly agent: string;
   projection: () => GraphProjection;
   append: (inputs: readonly NewEventInput[]) => Promise<GraphAppendOutcome>;
+  /** Chat message currently producing graph work, for node → chat navigation. */
+  currentMessage?: () => Promise<NodeContext | undefined>;
 }
 
 const ClientEventIdSchema = z.string().min(1).max(190);
@@ -47,10 +50,7 @@ const GraphAddInputSchema = z.strictObject({
 const GraphUpdateInputSchema = z.strictObject({
   chain: ChainArgSchema,
   id: NodeIdSchema,
-  status: NodeStatusSchema.optional(),
-  title: TitleSchema.optional(),
-  /** 追加进展行：只追加，不改写创建时的 lines。 */
-  append_lines: LinesSchema.min(1).optional(),
+  status: NodeStatusSchema,
   agent: AgentArgSchema,
   client_event_id: ClientEventIdSchema.optional(),
 });
@@ -151,13 +151,23 @@ export function graphStatus(projection: GraphProjection): GraphStatus {
 
   const hints: string[] = [];
   if (running.length > 0) {
-    hints.push(`有 ${running.length} 个 running 节点未收尾，完成或放弃后请 graph_update`);
+    hints.push(`有 ${running.length} 个 running 节点未收尾，完成或放弃后请 graph_update 更新状态`);
   }
   if (suspended.length > 0) {
     hints.push(`有 ${suspended.length} 个 suspended 节点；处理完打断后恢复为 running 或收尾`);
   }
   if (isolated.length >= 2) {
     hints.push(`有 ${isolated.length} 个节点没有连线，检查是否需要补因果/时序边`);
+  }
+  if (visible.length >= 2 && projection.edges.length === 0) {
+    hints.push("当前节点完全没有边关系：graph_add 必须在 edges 中显式写出因果/证据边；after 只排时间，不生成边");
+  }
+  if (projection.edges.length > 0 && projection.edges.every((edge) => {
+    const outgoing = projection.edges.filter((item) => item.from === edge.from).length;
+    const incoming = projection.edges.filter((item) => item.to === edge.to).length;
+    return outgoing <= 1 && incoming <= 1;
+  })) {
+    hints.push("当前边形成单链；如果最近出现多个并行假设、验证方向或可独立推进的分支，请用多个同源 edges 构建 DAG 分叉；单链不是默认结构");
   }
   if (visible.length > 0 && running.length === 0 && milestones.length === 0) {
     hints.push(
@@ -266,6 +276,15 @@ export class GraphToolService {
     return this.store.append(this.stamp(events, clientEventId));
   }
 
+  private async nodeContext(): Promise<{ context?: NodeContext }> {
+    try {
+      const context = await this.store.currentMessage?.();
+      return context === undefined ? {} : { context };
+    } catch {
+      return {};
+    }
+  }
+
   /** Keep one semantic focus per chain: new running nodes suspend the old one. */
   private suspendOtherRunning(
     projection: GraphProjection,
@@ -290,6 +309,7 @@ export class GraphToolService {
     const ids: string[] = [];
     const newRunning = new Set<string>();
     const agent = input.agent ?? this.store.agent;
+    const binding = await this.nodeContext();
 
     for (const node of input.nodes ?? []) {
       const id = nextNodeId(used, node.type);
@@ -299,7 +319,7 @@ export class GraphToolService {
       used.add(id);
       ids.push(id);
       if (node.status === "running") newRunning.add(id);
-      events.push({ op: "node.add", data: { ...node, id }, agent });
+      events.push({ op: "node.add", data: { ...node, ...binding, id }, agent });
     }
     if (newRunning.size > 1) {
       throw new AttackgraphError("VALIDATION_ERROR", "同一批次只能创建一个 running 节点", {
@@ -318,17 +338,18 @@ export class GraphToolService {
   async update(input: z.input<typeof GraphUpdateInputSchema>): Promise<UpdateResult> {
     input = GraphUpdateInputSchema.parse(input);
     this.assertChain(input.chain);
-    const data = {
-      id: input.id,
-      ...(input.status === undefined ? {} : { status: input.status }),
-      ...(input.title === undefined ? {} : { title: input.title }),
-      ...(input.append_lines === undefined ? {} : { append_lines: input.append_lines }),
-    };
+    const projection = this.store.projection();
+    if (!projection.nodes.some((node) => node.id === input.id)) {
+      throw new AttackgraphError("VALIDATION_ERROR", `unknown node: ${input.id}`, {
+        id: input.id,
+      });
+    }
+    const data = { id: input.id, status: input.status };
     const agent = input.agent ?? this.store.agent;
     const events: NewEventInput[] =
       input.status === "running"
         ? [
-            ...this.suspendOtherRunning(this.store.projection(), new Set([input.id]), agent),
+            ...this.suspendOtherRunning(projection, new Set([input.id]), agent),
             { op: "node.update", data, agent },
           ]
         : [{ op: "node.update", data, agent }];
@@ -351,7 +372,17 @@ export class GraphToolService {
       ...(input.node_ids === undefined ? {} : { nodeIds: input.node_ids }),
     });
     const agent = input.agent ?? this.store.agent;
-    const events = plan.events.map((event) => ({ ...event, agent }));
+    const binding = await this.nodeContext();
+    const events: NewEventInput[] = plan.events.map((event) => {
+      if (event.op !== "node.add") {
+        return { ...event, agent } as NewEventInput;
+      }
+      return {
+        op: "node.add",
+        data: { ...(event.data as Record<string, unknown>), ...binding },
+        agent,
+      } as NewEventInput;
+    });
     const outcome = await this.append(events, input.client_event_id);
     return {
       revision: outcome.revision,
@@ -431,14 +462,14 @@ export class GraphToolService {
       tool({
         name: "graph_add",
         description:
-          "新建语义单元（新疑点/新验证目标/改变攻击状态的动作）并连边。判定：同一件事推进用 graph_update；换了对象、假设或验证标准才用本工具。开始新步骤时建 running 节点，工具返回后立即用 graph_update 收尾；禁止把进行中的工作直接写成 success。回答操作者提问时不要调用本工具。title 是画布上唯一可见的文本，写成一句话结论；细节放 lines。节点编号由服务端分配并在返回的 ids 中给出（按数组顺序），edges 必须引用这些返回的编号，不要自己编造或猜测 id。",
+          "新建语义单元（新疑点/新验证目标/新结论/改变攻击状态的动作），并由你根据任务语义显式决定这些节点之间以及它们与已有节点之间的有向边。每个节点的 type、title、lines、refs 都是不变量，创建后只允许改 status；任何结论、状态变化或新结果都必须建新节点，不能用 graph_update 改标题。不要只填 after 而不填 edges：after 只排时间顺序，不会建立可见边；只要存在因果/证据关系，必须在 edges 中写出 from/to。开始新步骤时建 running 节点，工具返回后立即用 graph_update 更新状态或 graph_add 记录结论；禁止把进行中的工作直接写成 success。title 是画布上唯一可见的文本，写成一句话结论；细节放 lines。节点编号由服务端分配并在返回的 ids 中给出（按数组顺序），edges 必须引用这些返回的编号，不要自己编造或猜测 id。需要从多个已有节点汇聚或分成多个并行分支时，请在 edges 中显式写多条有向边。",
         parameters: GraphAddInputSchema,
         execute: async (input) => json(await this.add(input)),
       }),
       tool({
         name: "graph_update",
         description:
-          "推进已有节点的状态或标题（同一语义单元的过程），用 append_lines 追加一条进展（只追加，不改写原 lines）。工具返回后立即收尾 running 节点；新语义单元请改用 graph_add。节点类型与创建时的 lines/refs 不可修改。不要用它做例行维护或反复润色 title。",
+          "只更新已有节点的 status（开始/暂停/恢复/收尾）；type、title、lines、refs 均不可修改。新结论、新结果或攻击状态变化必须用 graph_add 新建对应类型的节点并连边；不要用它改标题或追加内容。",
         parameters: GraphUpdateInputSchema,
         execute: async (input) => json(await this.update(input)),
       }),

@@ -2,13 +2,12 @@ import type { ChainSummary } from "@attackgraph/core";
 import type { LayoutResult } from "@attackgraph/layout";
 import type { Vulnerability } from "@attackgraph/reports";
 import type {
+  ConversationEntry,
   GlobalConfigUpdate,
   GlobalConfigView,
   GraphProjection,
   LogQuery,
   LogRecord,
-  MailboxMessage,
-  MessageKind,
   ModelCatalog,
   StagedAttachment,
   TaskAttachmentUpload,
@@ -17,11 +16,10 @@ import type {
 } from "@attackgraph/shared";
 
 export type {
+  ConversationEntry,
   LogLevel,
   LogQuery,
   LogRecord,
-  MailboxMessage,
-  MessageKind,
   StagedAttachment,
   TaskAttachment,
   TaskAttachmentUpload,
@@ -108,11 +106,9 @@ export interface UserNodePositionResult {
 
 export interface PostMessageInput {
   from: string;
-  /** Ignored for operator messages: targets are inferred from refs. */
+  /** 定向单发目标；省略表示全体通告。 */
   to?: string;
-  kind: MessageKind;
   body: string;
-  refs?: string[];
 }
 
 /**
@@ -169,7 +165,7 @@ export interface AttackgraphInvokeMap {
 
   "attackgraph:task:messages": {
     input: { taskId: string; agent?: string };
-    output: { taskId: string; messages: MailboxMessage[] };
+    output: { taskId: string; messages: ConversationEntry[] };
   };
   "attackgraph:task:post-message": {
     input: { taskId: string; message: PostMessageInput };
@@ -236,17 +232,11 @@ export type TaskStatusPayload = {
 };
 
 export type GraphRevisionPayload = { chain: string; revision: number };
-/** 单个节点状态/标题变化，供对话区显示"正在做什么"。 */
-export type GraphProgressPayload = {
-  chain: string;
-  revision: number;
-  nodeId: string;
-  status: string;
-  title: string;
-};
-/** 运行期实时活动：工具开始/结束与尚未提交的文本草稿。 */
+/** 运行期实时活动：工具开始/结束、推理草稿与尚未提交的文本草稿。 */
 export type AgentActivityPayload =
-  | { kind: "tool_start" | "tool_end"; tool: string }
+  | { kind: "tool_start"; tool: string; inputSummary?: string }
+  | { kind: "tool_end"; tool: string; outputSummary?: string }
+  | { kind: "thought_delta"; text: string }
   | { kind: "text_delta"; text: string };
 export type ArtifactReadyPayload = { kind: string; path: string };
 export type VulnerabilityCreatedPayload = { id: string; title: string; severity: string };
@@ -265,13 +255,14 @@ export type MessagePostedPayload = {
   toName?: string;
   toChain?: string;
   groupId?: string;
+  /** 同一轮的推理/工具记录与回复共享该 id，UI 据此折叠过程。 */
+  turnId?: string;
   broadcast?: boolean;
 };
 
 export interface AttackgraphEventMap {
   "task.status": TaskStatusPayload;
   "graph.revision": GraphRevisionPayload;
-  "graph.progress": GraphProgressPayload;
   "agent.activity": AgentActivityPayload;
   "artifact.ready": ArtifactReadyPayload;
   /** 任务内新增/更新一条漏洞报告（供漏洞栏实时刷新）。 */

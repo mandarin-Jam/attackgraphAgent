@@ -13,6 +13,8 @@ import {
   writeActiveChain,
 } from "./TaskDetail.js";
 
+// CanvasPane is lazy-loaded and renders xyflow, which cannot mount under jsdom;
+// the tab tests only need its tabpanel output and the ref callbacks.
 vi.mock("../canvas/CanvasPane.js", () => ({
   CanvasPane: ({
     chain,

@@ -85,6 +85,7 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
         ...(event.data.communicationKind === undefined
           ? {}
           : { communicationKind: event.data.communicationKind }),
+        ...(event.data.context === undefined ? {} : { context: event.data.context }),
       };
 
       projection.nodes.set(id, node);
@@ -103,21 +104,7 @@ function applyEvent(projection: MutableProjection, event: AttackgraphEvent): voi
         id: event.data.id,
       });
 
-      const next: GraphNode = {
-        ...current,
-        ...(event.data.status === undefined ? {} : { status: event.data.status }),
-        ...(event.data.title === undefined ? {} : { title: event.data.title }),
-        // Progress is additive: the creation-time lines stay the node's facts.
-        ...(event.data.append_lines === undefined
-          ? {}
-          : { lines: [...current.lines, ...event.data.append_lines] }),
-      };
-
-      if (next.type !== "milestone") {
-        next.significance = null;
-      }
-
-      projection.nodes.set(next.id, next);
+      projection.nodes.set(current.id, { ...current, status: event.data.status });
       return;
     }
 

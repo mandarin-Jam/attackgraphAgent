@@ -1,17 +1,16 @@
-import { mkdir } from "node:fs/promises";
+﻿import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AgentControl,
   AgentPresence,
   type AgentRunPort,
-  appendOperatorFallbackReply,
+  type AgentTurn,
   buildTaskResumePrompt,
   buildTaskStartPrompt,
   createCommunicationTool,
   createCreateAgentTool,
+  createMessageDeliveryFilter,
   createModelProvider,
-  createOperatorReplyGuard,
-  createOperatorTurnFilter,
   createProcessTools,
   createTaskAgent,
   EMPTY_SKILL_CATALOG,
@@ -20,7 +19,6 @@ import {
   MultiAgentCoordinator,
   mcpToolsForEndpoints,
   type OpenMcpResult,
-  type OperatorPending,
   openMcpServers,
   type ProcessStartInput,
   type ProcessToolPort,
@@ -79,6 +77,7 @@ import {
   type TaskExecutionRequest,
   type TaskExecutor,
 } from "./task-executor.js";
+import { turnToConversationRecords } from "./turn-records.js";
 
 /**
  * SVC-3 runtime adapter: starts AGT-5/AGT-6 loops for a task, persists the
@@ -118,12 +117,19 @@ function activityOptions(request: TaskExecutionRequest): { onActivity?: TaskActi
   return request.onActivity === undefined ? {} : { onActivity: request.onActivity };
 }
 
-/** Last node on the composer chain, used to reference the fallback reply. */
-function latestNodeId(store: {
-  projection: () => { nodes: readonly { id: string }[] };
-}): string | undefined {
-  const nodes = store.projection().nodes;
-  return nodes.length === 0 ? undefined : nodes[nodes.length - 1]?.id;
+/**
+ * Forward the structured turn only when the caller subscribed to it. The sink
+ * may be async (it appends to the conversation); the loop fires and forgets, so a
+ * slow write never blocks the model.
+ */
+function turnOptions(request: TaskExecutionRequest): { onTurn?: (turn: AgentTurn) => void } {
+  const sink = request.onTurn;
+  if (sink === undefined) return {};
+  return {
+    onTurn: (turn) => {
+      void Promise.resolve(sink(turn)).catch(() => undefined);
+    },
+  };
 }
 
 function taskPromptOptions(
@@ -420,15 +426,14 @@ export class AgentTaskExecutor implements TaskExecutor {
     const modelName = providerBundle?.modelName ?? parseModelRef(task.model).model;
     const resolved = providerBundle?.provider;
 
+    // Durable conversation owned by TaskService; shared with the chat panel and
+    // every agent of this task.
+    const conversation = request.conversation;
     const composerStore =
       store.chain === task.chains[0]
         ? store
-        : createEventGraphToolStore(events, task.chains[0] ?? "composer", store.agent);
+        : createEventGraphToolStore(events, task.chains[0] ?? "composer", store.agent, conversation);
     const runtimeTools = actionTools;
-
-    // Durable mailbox owned by TaskService; shared with the chat panel and
-    // every agent of this task.
-    const mailbox = request.mailbox;
     const presence = new AgentPresence();
     presence.register({
       id: "composer",
@@ -437,7 +442,7 @@ export class AgentTaskExecutor implements TaskExecutor {
       role: "composer",
     });
     const communication = createCommunicationTool({
-      mailbox,
+      conversation,
       presence,
       sender: { id: "composer", name: "composer", chain: composerStore.chain, role: "composer" },
     });
@@ -445,7 +450,25 @@ export class AgentTaskExecutor implements TaskExecutor {
     // Every task runs as a multi-agent engagement: the composer orchestrates and
     // can spawn specialist taskAgents on their own chains.
     const storeFor = (context: { chain: string; agent: string }) =>
-      createEventGraphToolStore(events, context.chain, context.agent);
+      createEventGraphToolStore(events, context.chain, context.agent, conversation);
+    // 子 agent 的回合也要进会话，否则操作者只看得到 composer 一家的输出。
+    // 带过程的回合各用独立 turnId，过程只挂到自己那条答复下；收尾回合沿用
+    // agent-loop 给的 run turnId，与本运行已发布的过程折叠成同一条答复。
+    const publishAgentTurn = (
+      context: { id: string; agent: string; chain: string },
+      turn: AgentTurn,
+    ): void => {
+      const records = turnToConversationRecords(turn, {
+        agentId: context.id,
+        agentName: context.agent,
+        chain: context.chain,
+        role: "task",
+      });
+      for (const record of records) {
+        // 写会话失败不能影响子 agent 自己的运行。
+        void conversation.append(record).catch(() => undefined);
+      }
+    };
     const taskAgents = new LoopTaskAgentExecutor({
       task: {
         targets: task.targets,
@@ -460,8 +483,9 @@ export class AgentTaskExecutor implements TaskExecutor {
       ...(mcpTools.length === 0 ? {} : { mcpTools }),
       ...(mcpToolCatalog.length === 0 ? {} : { mcpToolCatalog }),
       ...(toolCatalog.length === 0 ? {} : { toolCatalog }),
-      mailbox,
+      conversation,
       presence,
+      onTurn: publishAgentTurn,
     });
     const coordinator = new MultiAgentCoordinator({
       parentStore: composerStore,
@@ -489,33 +513,11 @@ export class AgentTaskExecutor implements TaskExecutor {
     const runner =
       this.options.runnerFactory?.(agent, request) ??
       new SdkAgentRunner(agent, resolved === undefined ? {} : { modelProvider: resolved });
-    // Anything the operator already sent is handled by this run's prompt/filter;
-    // the guard only looks at requests that arrive after the run starts.
-    const operatorBaseline = (await mailbox.readAll()).lastSeq;
-    // Reset on every model turn so the oracle judges the *final* turn: an
-    // earlier turn that answered the operator is superseded by whatever the
-    // last turn did.
-    let operatorPending: OperatorPending = { pending: false };
-    const turnFilter = createOperatorTurnFilter({
-      mailbox,
+    const turnFilter = createMessageDeliveryFilter({
+      conversation,
       agentId: "composer",
       chain: composerStore.chain,
       store: composerStore,
-      onTurn: (pending) => {
-        operatorPending = pending;
-      },
-    });
-    const replyGuard = createOperatorReplyGuard({
-      mailbox,
-      agentId: "composer",
-      baselineSeq: () => operatorBaseline,
-      waiting: () => operatorPending.waiting === true,
-      // Only the SDK runner retains the raw model turn; a custom/fake runner
-      // answers nothing, so the guard falls back to the chat-reply check.
-      finalTurn: async () =>
-        typeof (runner as { finalTurnText?: unknown }).finalTurnText === "function"
-          ? (runner as SdkAgentRunner).finalTurnText()
-          : undefined,
     });
     const loop = new SingleAgentLoop({
       runner,
@@ -531,25 +533,11 @@ export class AgentTaskExecutor implements TaskExecutor {
       control,
       projection: () => composerStore.projection(),
       inputFilter: turnFilter,
-      replyGuard,
       ...activityOptions(request),
+      ...turnOptions(request),
     });
 
-    const result = this.execute(request, loop, reports, now).then(async (settled) => {
-      // Last line of defense: a graph-only turn still leaves a visible chat
-      // reply, so the operator never gets a silent answer.
-      if (settled.status === "completed" && settled.error?.code === "REPLY_MISSING") {
-        const nodeId = latestNodeId(composerStore);
-        await appendOperatorFallbackReply({
-          mailbox,
-          agentId: "composer",
-          agentName: "composer",
-          chain: composerStore.chain,
-          ...(nodeId === undefined ? {} : { refs: [`${composerStore.chain}/${nodeId}`] }),
-        }).catch(() => undefined);
-      }
-      return settled;
-    });
+    const result = this.execute(request, loop, reports, now);
     // Only close servers this run opened; a caller-provided set owns its own.
     if (request.mcp === undefined) {
       result.then(

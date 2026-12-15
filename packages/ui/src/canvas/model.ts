@@ -25,8 +25,6 @@ export interface GraphNodeData extends Record<string, unknown> {
   node: GraphNode;
   onOpenRef?: (ref: string) => void;
   onFocusNode?: (nodeId: string) => void;
-  /** Pushes this node into the chat as a reference. */
-  onReference?: () => void;
   highlighted?: boolean;
   /** Filters highlight matches instead of hiding non-matches. */
   dimmed?: boolean;

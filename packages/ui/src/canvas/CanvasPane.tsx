@@ -34,11 +34,10 @@ import {
   filtersActive,
   NODE_TYPE_LABELS,
 } from "./model.js";
-import { NodeDetailPanel } from "./NodeDetailPanel.js";
 import { RoutedEdge } from "./RoutedEdge.js";
 import type { RefSource } from "./refs.js";
 
-/** UI-4: read-only canvas with filters and node references into the chat. */
+/** UI-4: read-only canvas with filters and cross-chain ref navigation. */
 
 export interface CanvasApi {
   graph(taskId: string, chain: string): Promise<GraphProjection>;
@@ -55,13 +54,10 @@ export interface CanvasPaneProps {
   title?: string;
   revision: number;
   client: CanvasApi;
-  /**
-   * 右键「引用到对话」：把节点推给常驻对话区。
-   * 引用携带节点标识与上下文，而不是复制文本。
-   */
-  onReferenceNode?: (ref: { chain: string; nodeId: string; title: string }) => void;
   onOpenRef?: (ref: string, source: RefSource) => void;
   highlightNodeId?: string;
+  /** Jump to the chat message a node was produced in (node context binding). */
+  onOpenMessage?: (messageId: string) => void;
 }
 
 interface CanvasData {
@@ -75,18 +71,20 @@ interface ContextMenuState {
   y: number;
 }
 
-const MENU_WIDTH = 200;
+/** Menu height without the optional "jump to message" item. */
 const MENU_HEIGHT = 150;
+const MENU_ITEM_HEIGHT = 28;
+const MENU_WIDTH = 200;
 const MENU_MARGIN = 8;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function clampMenu(x: number, y: number): { x: number; y: number } {
+function clampMenu(x: number, y: number, height = MENU_HEIGHT): { x: number; y: number } {
   return {
     x: Math.max(MENU_MARGIN, Math.min(x, window.innerWidth - MENU_WIDTH - MENU_MARGIN)),
-    y: Math.max(MENU_MARGIN, Math.min(y, window.innerHeight - MENU_HEIGHT - MENU_MARGIN)),
+    y: Math.max(MENU_MARGIN, Math.min(y, window.innerHeight - height - MENU_MARGIN)),
   };
 }
 
@@ -99,9 +97,9 @@ export function CanvasPane({
   title,
   revision,
   client,
-  onReferenceNode,
   onOpenRef,
   highlightNodeId,
+  onOpenMessage,
 }: CanvasPaneProps) {
   const [data, setData] = useState<CanvasData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -111,7 +109,6 @@ export function CanvasPane({
   const [liveMessage, setLiveMessage] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
-  const [detailNodeId, setDetailNodeId] = useState<string | null>(null);
   const activeRef = useRef(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const flowInstanceRef = useRef<ReactFlowInstance<FlowNode, FlowEdge> | null>(null);
@@ -218,18 +215,6 @@ export function CanvasPane({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [toggleFullscreen]);
 
-  const referenceNode = useCallback(
-    (nodeId: string) => {
-      if (onReferenceNode === undefined) return;
-      const node = latestFlowRef.current?.nodes.find((item) => item.id === nodeId)?.data.node;
-      if (node === undefined) return;
-      onReferenceNode({ chain, nodeId, title: node.title });
-      setMenu(null);
-      setLiveMessage(`已将节点 ${nodeId} 引用到对话。`);
-    },
-    [chain, onReferenceNode],
-  );
-
   const flow = useMemo(() => {
     if (data === null) return null;
     const base = buildFlowGraph(data.projection, data.layout, filters);
@@ -245,9 +230,6 @@ export function CanvasPane({
             : {
                 onOpenRef: (ref: string) => onOpenRef(ref, { chain, nodeId: flowNode.id }),
               }),
-          ...(onReferenceNode === undefined
-            ? {}
-            : { onReference: () => referenceNode(flowNode.id) }),
           onFocusNode: focusNode,
           highlighted,
           dimmed: flowNode.data.dimmed === true && !highlighted,
@@ -271,7 +253,7 @@ export function CanvasPane({
     };
     latestFlowRef.current = next;
     return next;
-  }, [data, filters, onOpenRef, highlightNodeId, focusNode, onReferenceNode, referenceNode, chain]);
+  }, [data, filters, onOpenRef, highlightNodeId, focusNode, chain]);
 
   useEffect(() => {
     if (highlightNodeId === undefined || data === null) return;
@@ -339,17 +321,36 @@ export function CanvasPane({
     setFilters((current) => ({ ...current, type }));
   }, []);
 
+  /** The chat message a node was produced in, when the server stamped one. */
+  const contextMessageOf = useCallback(
+    (nodeId: string): string | undefined =>
+      latestFlowRef.current?.nodes.find((item) => item.id === nodeId)?.data.node.context?.messageId,
+    [],
+  );
+
   const handleNodeContextMenu = useCallback(
     (event: ReactMouseEvent, node: XYNode) => {
       event.preventDefault();
-      if (onReferenceNode === undefined) return;
-      const point = clampMenu(event.clientX, event.clientY);
+      const hasMessage = contextMessageOf(node.id) !== undefined && onOpenMessage !== undefined;
+      const point = clampMenu(
+        event.clientX,
+        event.clientY,
+        MENU_HEIGHT + (hasMessage ? MENU_ITEM_HEIGHT : 0),
+      );
       setMenu({ nodeId: node.id, ...point });
     },
-    [onReferenceNode],
+    [contextMessageOf, onOpenMessage],
   );
 
-  const openDetail = useCallback((nodeId: string) => setDetailNodeId(nodeId), []);
+  const handleNodeClick = useCallback(
+    (_event: ReactMouseEvent, node: XYNode) => {
+      const messageId = contextMessageOf(node.id);
+      if (messageId !== undefined && onOpenMessage !== undefined) {
+        onOpenMessage(messageId);
+      }
+    },
+    [contextMessageOf, onOpenMessage],
+  );
 
   // A geometry change (new nodes or a re-layout) refits the view; a revision
   // that only rewrites text keeps the operator's current viewport.
@@ -368,22 +369,6 @@ export function CanvasPane({
     fittedSignatureRef.current = geometrySignature;
     void instance.fitView({ padding: 0.12, duration: 260 });
   }, [geometrySignature]);
-
-  useEffect(() => {
-    if (detailNodeId === null) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setDetailNodeId(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [detailNodeId]);
-
-  const detailNode =
-    detailNodeId === null
-      ? null
-      : (latestFlowRef.current?.nodes.find((item) => item.id === detailNodeId)?.data.node ?? null);
 
   const menuNode =
     menu === null
@@ -483,14 +468,14 @@ export function CanvasPane({
                 flowInstanceRef.current = instance;
               }}
               onNodeContextMenu={handleNodeContextMenu}
-              onNodeClick={(_event, node) => openDetail(node.id)}
+              onNodeClick={handleNodeClick}
               onPaneClick={() => setMenu(null)}
               nodesDraggable={false}
               deleteKeyCode={null}
               fitView
               fitViewOptions={{ padding: 0.15 }}
-              minZoom={0.05}
-              maxZoom={2}
+              minZoom={0.005}
+              maxZoom={4}
               proOptions={{ hideAttribution: true }}
             >
               <Background gap={24} color="#222b36" />
@@ -508,22 +493,9 @@ export function CanvasPane({
               />
             </ReactFlow>
           </div>
-          {onReferenceNode !== undefined && (
-            <p className="canvas-hint">右键节点可将其引用到对话区；左键查看节点详情</p>
-          )}
-          {detailNode !== null && (
-            <NodeDetailPanel
-              key={detailNode.id}
-              node={detailNode}
-              onClose={() => setDetailNodeId(null)}
-              {...(onOpenRef === undefined
-                ? {}
-                : { onOpenRef: (ref: string) => onOpenRef(ref, { chain, nodeId: detailNode.id }) })}
-              {...(onReferenceNode === undefined
-                ? {}
-                : { onReference: () => referenceNode(detailNode.id) })}
-            />
-          )}
+          <p className="canvas-hint">
+            右键节点可聚焦；左键定位产生该节点的对话
+          </p>
         </>
       )}
 
@@ -535,9 +507,6 @@ export function CanvasPane({
           role="menu"
           aria-label="节点操作"
         >
-          <button type="button" role="menuitem" onClick={() => referenceNode(menu.nodeId)}>
-            <span aria-hidden="true">➤</span> 引用到对话
-          </button>
           <button
             type="button"
             role="menuitem"
@@ -548,16 +517,19 @@ export function CanvasPane({
           >
             <span aria-hidden="true">⌖</span> 聚焦节点
           </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setDetailNodeId(menu.nodeId);
-              setMenu(null);
-            }}
-          >
-            <span aria-hidden="true">▤</span> 查看详情
-          </button>
+          {onOpenMessage !== undefined && contextMessageOf(menu.nodeId) !== undefined && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const messageId = contextMessageOf(menu.nodeId);
+                setMenu(null);
+                if (messageId !== undefined) onOpenMessage(messageId);
+              }}
+            >
+              <span aria-hidden="true">💬</span> 定位到对话
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"

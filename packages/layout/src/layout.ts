@@ -1,4 +1,4 @@
-import type { GraphNode, GraphProjection } from "@attackgraph/shared";
+﻿import type { GraphNode, GraphProjection } from "@attackgraph/shared";
 import ElkConstructor, { type ELK, type ElkExtendedEdge, type ElkNode } from "elkjs";
 import { measureNode } from "./measure.js";
 import type {
@@ -18,17 +18,16 @@ export const ELK_VERSION = "0.12.1" as const;
  * It is part of the structural fingerprint, so cached `layout/<chain>.json`
  * files written by an older algorithm are recomputed instead of reused.
  */
-export const LAYOUT_ALGORITHM_VERSION = "forest-3" as const;
+export const LAYOUT_ALGORITHM_VERSION = "forest-6-wrap" as const;
 
 /** Reference spacing for the horizontal forest layout. */
 export const COLUMN_GAP = 96;
 export const ROW_GAP = 32;
 /** Gap between two trees (connected components) in the same row. */
 export const COMPONENT_GAP = 96;
-/** Vertical gap between forest rows. */
-export const ROW_BAND_GAP = 120;
-/** Wrap to a new row beyond this width so one wide chain cannot explode the canvas. */
-export const FOREST_MAX_ROW_WIDTH = 4400;
+/** Default logical row width used when wrapping wide forest components. */
+export const FOREST_ROW_WIDTH = 1680;
+export const ROW_BAND_GAP = 96;
 
 /**
  * Frozen layered-layout options. `MODEL_ORDER` cycle breaking and model-order
@@ -93,11 +92,10 @@ function communicationRefTargets(node: GraphNode, visible: ReadonlySet<string>):
 }
 
 /**
- * Only a reply (the receipt the recipient writes while handling a message)
- * anchors to the node it interrupted. A request/inform is the sender's own
- * message and stays in the inference chain; anchoring it would tear the main
- * reasoning flow apart. A node with no recorded kind keeps the legacy behavior
- * (anchor) so pre-existing runs still lay out sensibly.
+ * Legacy `request`/`inform` communication nodes stay in the main chain; anything
+ * else (a `reply` receipt, or the newer plain `message`) anchors to the node it
+ * interrupted, because it is a side branch of the reasoning flow. A node with no
+ * recorded kind keeps that anchor behavior so pre-existing runs still lay out.
  */
 function shouldAnchorCommunication(node: GraphNode): boolean {
   return (
@@ -336,9 +334,9 @@ function localHints(
 }
 
 /**
- * Horizontal forest: every connected component is laid out left→right on its
- * own, then trees are packed side by side in rows. Isolated nodes become
- * single-card trees instead of being stretched into a tall ELK column.
+ * Horizontal forest: every connected component is laid out left鈫抮ight on its
+ * own, then trees are packed into rows. A row wraps when adding the next
+ * component would exceed the logical row width; rows keep natural left-to-right order.
  */
 export async function layoutForest(
   projection: GraphProjection,
@@ -347,61 +345,37 @@ export async function layoutForest(
 ): Promise<LayoutResult> {
   const { nodes, edges } = visibleGraph(projection);
   if (nodes.length === 0) return emptyLayout(projection);
-
   const components = connectedComponents(nodes, edges);
-  const placed: {
-    box: LayoutNodeBox[];
-    routes: LayoutEdgeRoute[];
-    width: number;
-    height: number;
-  }[] = [];
-
+  const placed: { box: LayoutNodeBox[]; routes: LayoutEdgeRoute[]; width: number; height: number }[] = [];
   for (const component of components) {
     if (component.edges.length === 0) {
-      // Single card (or several isolated cards already split into singletons).
-      const only = component.nodes[0];
-      if (only === undefined) continue;
+      const only = component.nodes[0]; if (only === undefined) continue;
       const size = measure(only);
-      placed.push({
-        box: [{ id: only.id, x: 0, y: 0, width: size.width, height: size.height }],
-        routes: [],
-        width: size.width,
-        height: size.height,
-      });
+      placed.push({ box: [{ id: only.id, x: 0, y: 0, width: size.width, height: size.height }], routes: [], width: size.width, height: size.height });
       continue;
     }
-
-    // Hints are component-local: shift the seeded subset so the smallest
-    // previous coordinate sits at the origin of this component's ELK run.
     const localPositions = localHints(component.nodes, hints.positions);
-    const scoped: GraphProjection = {
-      ...projection,
-      nodes: component.nodes,
-      edges: component.edges,
-    };
-    const graph = buildElkGraph(scoped, measure, {
-      ...(localPositions === undefined ? {} : { positions: localPositions }),
-      ...(hints.layoutOptions === undefined ? {} : { layoutOptions: hints.layoutOptions }),
-    });
+    const scoped = { ...projection, nodes: component.nodes, edges: component.edges };
+    const graph = buildElkGraph(scoped, measure, { ...(localPositions === undefined ? {} : { positions: localPositions }), ...(hints.layoutOptions === undefined ? {} : { layoutOptions: hints.layoutOptions }) });
     const local = await executeLayout(scoped, graph);
-    placed.push({
-      box: local.nodes,
-      routes: local.edges,
-      width: local.width,
-      height: local.height,
-    });
+    placed.push({ box: local.nodes, routes: local.edges, width: local.width, height: local.height });
   }
-
   const boxes: LayoutNodeBox[] = [];
   const routes: LayoutEdgeRoute[] = [];
-  let cursorX = 0;
   let rowY = 0;
+  let cursorX = 0;
   let rowHeight = 0;
   let maxWidth = 0;
 
+  // ???????????????????????????????????
+  // ?????????????????????????????????
+  // ???? ? ????????? FOREST_ROW_WIDTH?
+  const configured = Number(hints.layoutOptions?.["attackgraph.forest.rowWidth"]);
+  const rowWidth = Number.isFinite(configured) && configured > 0 ? configured : FOREST_ROW_WIDTH;
+
   for (const item of placed) {
-    const wouldOverflow = cursorX > 0 && cursorX + item.width > FOREST_MAX_ROW_WIDTH;
-    if (wouldOverflow) {
+    const wrapped = cursorX > 0 && cursorX + item.width > rowWidth;
+    if (wrapped) {
       rowY += rowHeight + ROW_BAND_GAP;
       cursorX = 0;
       rowHeight = 0;
@@ -421,71 +395,36 @@ export async function layoutForest(
     maxWidth = Math.max(maxWidth, cursorX - COMPONENT_GAP);
   }
 
-  const totalHeight = rowY + rowHeight;
+  const maxHeight = boxes.reduce((max, box) => Math.max(max, box.y + box.height), 0);
   const byId = new Map(boxes.map((box) => [box.id, box]));
-  const ordered = nodes
-    .map((node) => byId.get(node.id))
-    .filter((box): box is LayoutNodeBox => box !== undefined);
-
-  return {
-    chain: projection.chain,
-    revision: projection.revision,
-    fingerprint: structuralFingerprint(projection),
-    width: round(maxWidth),
-    height: round(totalHeight),
-    nodes: ordered,
-    edges: routes,
-  };
+  const ordered = nodes.map((node) => byId.get(node.id)).filter((box): box is LayoutNodeBox => box !== undefined);
+  return { chain: projection.chain, revision: projection.revision, fingerprint: structuralFingerprint(projection), width: round(Math.max(maxWidth, ...boxes.map((box) => box.x + box.width), 0)), height: round(maxHeight), nodes: ordered, edges: routes };
 }
+
 
 function emptyLayout(projection: GraphProjection): LayoutResult {
-  return {
-    chain: projection.chain,
-    revision: projection.revision,
-    fingerprint: structuralFingerprint(projection),
-    width: 0,
-    height: 0,
-    nodes: [],
-    edges: [],
-  };
+  return { chain: projection.chain, revision: projection.revision, fingerprint: structuralFingerprint(projection), width: 0, height: 0, nodes: [], edges: [] };
 }
 
-// elkjs is CommonJS: Node's default import is `module.exports` (the
-// constructor), while its typings declare a default export.
 const ELKNode = ElkConstructor as unknown as new () => ELK;
 
-/** Execute a prepared ELK graph and adapt the result. */
-export async function executeLayout(
-  projection: GraphProjection,
-  graph: ElkNode,
-): Promise<LayoutResult> {
-  if ((graph.children ?? []).length === 0) {
-    return emptyLayout(projection);
-  }
-
+export async function executeLayout(projection: GraphProjection, graph: ElkNode): Promise<LayoutResult> {
+  if ((graph.children ?? []).length === 0) return emptyLayout(projection);
   const elk = new ELKNode();
   const laidOut = await elk.layout(graph);
   return toResult(projection, laidOut, (graph.edges ?? []) as ElkExtendedEdge[]);
 }
 
-/**
- * Lay out one chain with the pinned ELK version. Pure with respect to the
- * projection: the same input revision yields byte-identical JSON.
- */
-export async function layoutGraph(
-  projection: GraphProjection,
-  options: LayoutOptions = {},
-): Promise<LayoutResult> {
+export async function layoutGraph(projection: GraphProjection, options: LayoutOptions = {}): Promise<LayoutResult> {
   const measure = options.measure ?? measureNode;
   if (options.forest === false) {
-    const graph = buildElkGraph(projection, measure, {
-      ...(options.layoutOptions === undefined ? {} : { layoutOptions: options.layoutOptions }),
-    });
+    const graph = buildElkGraph(projection, measure, { ...(options.layoutOptions === undefined ? {} : { layoutOptions: options.layoutOptions }) });
     return executeLayout(projection, graph);
   }
-  return layoutForest(
-    projection,
-    measure,
-    options.layoutOptions === undefined ? {} : { layoutOptions: options.layoutOptions },
-  );
+  const direction = options.layoutOptions?.["elk.direction"];
+  if (direction !== undefined && direction !== "RIGHT") {
+    const graph = buildElkGraph(projection, measure, { layoutOptions: { ...(options.layoutOptions ?? {}), "elk.direction": direction } });
+    return executeLayout(projection, graph);
+  }
+  return layoutForest(projection, measure, options.layoutOptions === undefined ? {} : { layoutOptions: options.layoutOptions });
 }

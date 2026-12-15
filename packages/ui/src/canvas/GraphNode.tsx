@@ -36,7 +36,6 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
   const suspended = node.status === "suspended";
   const refs = node.type === "communication" ? node.refs : [];
   const hiddenRefs = Math.max(0, refs.length - VISIBLE_REFS);
-  const detailCount = node.lines.length;
 
   return (
     <div
@@ -54,20 +53,6 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
         </span>
         <span className="graph-node-type">{NODE_TYPE_LABELS[node.type]}</span>
         {!liveRunning && <span className="graph-node-status">{STATUS_LABELS[node.status]}</span>}
-        {data.onReference !== undefined && (
-          <button
-            type="button"
-            className="graph-node-copy nodrag"
-            aria-label={`将节点 ${node.id} 引用到对话`}
-            title="引用到对话"
-            onClick={(event) => {
-              stop(event);
-              data.onReference?.();
-            }}
-          >
-            <span aria-hidden="true">➤</span>
-          </button>
-        )}
         <button
           type="button"
           className="graph-node-copy nodrag"
@@ -104,11 +89,6 @@ export function GraphNodeView({ data, selected }: NodeProps<CanvasFlowNode>) {
           </button>
         ))}
         {hiddenRefs > 0 && <span className="graph-node-more">+{hiddenRefs}</span>}
-        {detailCount > 0 && (
-          <span className="graph-node-more" title={`${detailCount} 行详情`}>
-            详情 +{detailCount}
-          </span>
-        )}
         <span className="graph-node-id" translate="no">
           {node.id}
         </span>

@@ -1,4 +1,9 @@
-import type { GraphAppendOutcome, GraphToolStore, Mailbox, McpEndpoint } from "@attackgraph/agent";
+﻿import type {
+  Conversation,
+  GraphAppendOutcome,
+  GraphToolStore,
+  McpEndpoint,
+} from "@attackgraph/agent";
 import type { NewEventInput } from "@attackgraph/core";
 import type { Vulnerability } from "@attackgraph/reports";
 import type { StagedAttachment, TaskRecord, TaskSpec } from "@attackgraph/shared";
@@ -10,13 +15,26 @@ import type { TaskEventStore } from "./event-store.js";
  * executor owns model-driven work. `@attackgraph/agent` never imports server.
  */
 
-/** Live run feedback forwarded to the event hub (tool activity / draft text). */
+/** Live run feedback forwarded to the event hub (tool activity / reasoning / draft text). */
 export type TaskActivityPayload =
-  | { kind: "tool_start" | "tool_end"; tool: string }
+  | { kind: "tool_start"; tool: string; inputSummary?: string }
+  | { kind: "tool_end"; tool: string; outputSummary?: string }
+  | { kind: "thought_delta"; text: string }
   | { kind: "text_delta"; text: string };
 
 /** Typing is intentional: `kind` narrows the payload, so a spread would lose it. */
 export type TaskActivityHandler = (activity: TaskActivityPayload) => void;
+
+/** Structured turn of one model call, as produced by the agent loop. */
+export interface TaskTurn {
+  thoughts: string[];
+  toolCalls: { name: string; inputSummary: string; outputSummary: string }[];
+  reply: string;
+  /** Grouping id from the loop; see `AgentTurn.turnId`. */
+  turnId?: string;
+}
+
+export type TaskTurnHandler = (turn: TaskTurn) => void | Promise<void>;
 
 export interface TaskExecutionRequest {
   task: TaskRecord;
@@ -36,10 +54,10 @@ export interface TaskExecutionRequest {
   /** Root graph tool store, bound to the task's primary chain. */
   store: GraphToolStore;
   /**
-   * Task-scoped mailbox. The service owns the single instance so the user
+   * Task-scoped conversation. The service owns the single instance so the user
    * chat panel and every agent share one log and cursor file.
    */
-  mailbox: Mailbox;
+  conversation: Conversation;
   /** True when the task was paused and is being resumed. */
   resume?: boolean;
   /** True when the task had summarized and was woken by an operator message:
@@ -57,6 +75,13 @@ export interface TaskExecutionRequest {
   };
   /** Live run feedback; the executor forwards tool activity and draft text. */
   onActivity?: TaskActivityHandler;
+  /**
+   * One structured turn per model call (reasoning / tool calls / reply). The
+   * service writes these into the conversation as `thought` / `tool` / `output`
+   * records, so the chat panel renders process and conversation from facts
+   * rather than from prompt-guessed prose.
+   */
+  onTurn?: TaskTurnHandler;
 }
 
 export type TaskExecutionStatus = "completed" | "paused" | "cancelled" | "error";
@@ -93,14 +118,22 @@ export interface TaskExecutor {
   shellTarget?(taskId: string): Promise<SandboxShellTarget>;
 }
 
+/** The conversation facts a graph tool needs to bind a node to a message. */
+export type ConversationHeadReader = Pick<Conversation, "head">;
+
 /**
  * Bind the server's single-writer event store to the narrow graph tool port
  * used by `@attackgraph/agent`.
+ *
+ * `currentMessage` makes nodes remember the chat message they were produced in:
+ * the conversation is the live log, so its newest record is the message the
+ * model is reasoning inside when it calls a graph tool.
  */
 export function createEventGraphToolStore(
   events: TaskEventStore,
   chain: string,
   agent: string,
+  conversation?: ConversationHeadReader,
 ): GraphToolStore {
   return {
     chain,
@@ -110,5 +143,13 @@ export function createEventGraphToolStore(
       const result = await events.append(chain, inputs);
       return { revision: result.revision, duplicates: result.duplicates };
     },
+    ...(conversation === undefined
+      ? {}
+      : {
+          currentMessage: async () => {
+            const head = await conversation.head();
+            return head === undefined ? undefined : { messageId: head.messageId };
+          },
+        }),
   };
 }

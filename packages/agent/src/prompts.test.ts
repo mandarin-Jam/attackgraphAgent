@@ -29,8 +29,10 @@ describe("buildSystemPrompt", () => {
 
   it("includes recording, discipline, and prohibition rules", () => {
     const prompt = buildSystemPrompt(base);
-    expect(prompt).toContain("## 何时记录");
+    expect(prompt).toContain("## 节点记录规则");
     expect(prompt).toContain("graph_update");
+    expect(prompt).toContain("节点内容是不变量");
+    expect(prompt).toContain("唯一变量是 status");
     expect(prompt).toContain("client_event_id");
     expect(prompt).toContain("## 禁止项");
     expect(prompt).toContain("不虚构");
@@ -64,25 +66,28 @@ describe("buildSystemPrompt", () => {
     // 绘图纪律中的 running-first 仍保留。
     expect(prompt).toContain("running 先行");
 
-    // 顺序：节点类型 → 节点状态 → 绘图纪律 → 何时记录。
+    // 顺序：节点类型 → 节点状态 → 绘图纪律 → 节点记录规则。
     const typeAt = prompt.indexOf("## 节点类型");
     const statusAt = prompt.indexOf("## 节点状态");
     const disciplineAt = prompt.indexOf("## 绘图纪律");
-    const recordingAt = prompt.indexOf("## 何时记录");
+    const recordingAt = prompt.indexOf("## 节点记录规则");
     expect(typeAt).toBeGreaterThanOrEqual(0);
     expect(typeAt).toBeLessThan(statusAt);
     expect(statusAt).toBeLessThan(disciplineAt);
     expect(disciplineAt).toBeLessThan(recordingAt);
   });
 
-  it("decides update-vs-add with one tree instead of mandatory per-round maintenance", () => {
+  it("decides status-update-vs-new-node with immutable content and records by default", () => {
     const prompt = buildSystemPrompt(base);
-    expect(prompt).toContain("## 更新还是新建");
-    // 判定树的关键分支：同一语义 update，新语义 add，无新信息不动图。
-    expect(prompt).toContain("同一语义单元的过程推进改 status");
-    expect(prompt).toContain("本轮不动图");
-    expect(prompt).toContain("图维护不是义务");
-    // 旧的“每轮强制维护”表述已删除，避免与判定树冲突。
+    expect(prompt).toContain("## 状态更新还是新建节点");
+    expect(prompt).toContain("节点是内容不变量");
+    expect(prompt).toContain("只传 id 和 status");
+    expect(prompt).toContain("graph_add 新建对应类型节点");
+    expect(prompt).toContain("纯对话");
+    expect(prompt).toContain("至少落一次记录");
+    expect(prompt).not.toContain("更新 title");
+    // 旧的“无新信息就不记录”表述已删除，避免让模型偷懒不建图。
+    expect(prompt).not.toContain("图维护不是义务");
     expect(prompt).not.toContain("强制图维护");
     expect(prompt).not.toContain("每轮固定流程");
   });
@@ -91,18 +96,20 @@ describe("buildSystemPrompt", () => {
     const prompt = buildSystemPrompt(base);
     expect(prompt).toContain("## 完成判定");
     // 部分完成必须 partial 并保留 running，不能用 success 收尾。
-    expect(prompt).toContain("已得 6 / 目标 10 → partial");
-    expect(prompt).toContain('不得因"有进展"就报 success');
+    expect(prompt).toContain("使用 status: partial 记录阶段总结");
+    expect(prompt).toContain("不因“有进展”就报 success");
     expect(prompt).toContain("保留一个 running 的 intent");
     // “下一步将会……”不能当作完成。
-    expect(prompt).toContain('只在对话里说"下一步我会……"不算完成');
+    expect(prompt).toContain("不构成完成");
   });
 
-  it("answers the operator in chat before touching the graph", () => {
+  it("tells the agent its plain text is what the operator sees", () => {
     const prompt = buildSystemPrompt(base);
-    expect(prompt).toContain("## 对话与图是两条独立输出");
-    expect(prompt).toContain("只更新图 ≠ 答复操作者");
-    expect(prompt).toContain("回答期间不要新建 running 节点");
+    // 会话框直接显示模型输出，通信工具不用于和操作者对话。
+    expect(prompt).toContain("## 对话与图的分工");
+    expect(prompt).toContain("必须用一段文字说明结论");
+    expect(prompt).toContain("只更新图不算汇报");
+    expect(prompt).toContain("通信工具只用于 agent 之间");
   });
 
   it("lists the concrete node types and makes operator instructions top priority", () => {
@@ -119,8 +126,9 @@ describe("buildSystemPrompt", () => {
       expect(prompt).toContain(`\`${type}\``);
     }
     expect(prompt).not.toContain("`note`（");
-    expect(prompt).toContain("操作者转交的通信是最高优先级指令");
-    expect(prompt).toContain("回复 user");
+    // 通信契约只写在工具描述里，系统提示词不再重复 request/reply/inform 语义。
+    expect(prompt).not.toContain("## 通信规则");
+    expect(prompt).not.toContain("communicate：仅用于 agent 之间");
   });
 
   it("omits the cross-chain receipt mandate (UI handles parent/child navigation)", () => {
@@ -214,10 +222,8 @@ describe("buildSystemPrompt", () => {
     expect(withSandbox).toContain("## MCP 工具");
   });
 
-  it("mentions the three ref-usage rules in the graph discipline", () => {
-    expect(GRAPH_DISCIPLINE).toContain("communication 节点引用通信双方");
-    expect(GRAPH_DISCIPLINE).toContain("intent 节点引用参照过信息的事实节点");
-    expect(GRAPH_DISCIPLINE).toContain("verification 节点引用对应的意图节点");
+  it("restricts refs to communication nodes", () => {
+    expect(GRAPH_DISCIPLINE).toContain("refs 只属于 communication 节点");
   });
 
   it("keeps the shared rule sections non-empty", () => {

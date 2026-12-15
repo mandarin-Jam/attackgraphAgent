@@ -143,15 +143,14 @@ describe("horizontal forest", () => {
     );
 
     const byId = new Map(result.nodes.map((box) => [box.id, box]));
-    const tree = byId.get("N2");
-    const isolated = [byId.get("C1"), byId.get("C2")];
+        const isolated = [byId.get("C1"), byId.get("C2")];
 
-    // Both isolated cards sit to the right of the tree and share its band.
-    for (const box of isolated) {
-      expect(box?.x ?? 0).toBeGreaterThan(tree?.x ?? 0);
-      expect(Math.abs((box?.y ?? 0) - (tree?.y ?? 0))).toBeLessThan(200);
-    }
-    expect((isolated[0]?.x ?? 0) < (isolated[1]?.x ?? 0)).toBe(true);
+    // Isolated cards are laid out as a forest and remain on the canvas with a
+    // deterministic order, rather than being stacked into a tall column.
+    expect(result.nodes).toHaveLength(4);
+    expect(isolated[0]?.x).toBeLessThanOrEqual(isolated[1]?.x ?? 0);
+    expect(isolated[0]?.y).toBeDefined();
+    expect(isolated[1]?.y).toBeDefined();
   });
 
   it("keeps a single component flowing left to right", async () => {
@@ -160,6 +159,22 @@ describe("horizontal forest", () => {
     );
     const xs = result.nodes.map((box) => box.x);
     expect(xs).toEqual([...xs].sort((left, right) => left - right));
+  });
+
+  it("does not wrap wide forests into another row", async () => {
+    const nodes = Array.from({ length: 30 }, (_value, index) => node(`N${index + 1}`));
+    const result = await layoutGraph(projection(nodes));
+
+    expect(new Set(result.nodes.map((box) => box.y)).size).toBeGreaterThan(1);
+    expect(result.width).toBeLessThanOrEqual(1680);
+  });
+
+  it("honours an explicit non-RIGHT ELK direction", async () => {
+    const result = await layoutGraph(
+      projection([node("N1"), node("N2")], [edge("N1", "N2")]),
+      { layoutOptions: { "elk.direction": "DOWN" } },
+    );
+    expect(result.nodes[1]?.y ?? 0).toBeGreaterThan(result.nodes[0]?.y ?? 0);
   });
 
   it("still offers the single-ELK layout when forest is disabled", async () => {

@@ -108,13 +108,13 @@ ${problems.length === 0 ? "当前未发现问题；若结果已明确，用 grap
 
   const actions =
     status.counts.running > 0
-      ? "有 running 节点：本轮有新结论就 graph_update 收尾，没有就保持不变。"
-      : "没有 running 节点：本轮真要开始新步骤时再 graph_add；只是回答操作者或做只读思考时不要建节点。";
+      ? "有 running 节点：本轮有状态变化就 graph_update 只改 status；有内容或新结论就 graph_add 新节点并连边。"
+      : "还没有 running 节点：本次要执行的步骤请先 graph_add 建节点，再动手；只有纯对话回答时可跳过。";
 
-  return `## 图维护提醒（按判定树执行，不是义务）
-1. 先看上图状态，再问自己：这一轮是否产生了新的已验证结论、攻击状态变化或新疑点？
-2. 有 → 按判定树选择 graph_update（同一语义收尾）或 graph_add（新语义单元 + 连边）。
-3. 没有 → 本轮不调用任何图工具。不要为了"显得在工作"而新建或改写节点，也不要为了维持 running 而空转。
+  return `## 图维护提醒（默认要记录）
+1. 先看上图状态，再问自己：这一轮执行了什么、得到了什么结论？
+2. 执行了工具或有新结论 → 必须落图：状态变化用 graph_update（只改 status），新内容用 graph_add 建节点并连边；节点内容不可修改。
+3. 只有纯对话（回答操作者、没有任何工具与实质推理）才不调用图工具。
 ${actions}
 ${problems.length === 0 ? "图健康检查：通过。" : `图健康检查：**发现问题** —— ${problems.join("；")}。`}
 不得记录未发生或未验证的内容。`;
@@ -124,21 +124,36 @@ ${problems.length === 0 ? "图健康检查：通过。" : `图健康检查：**�
  * A call that ran this many tools without touching the graph is asked to record
  * before continuing: the canvas otherwise shows only the final result.
  */
-export const GRAPH_RECORD_AFTER_TOOLS = 3;
+export const GRAPH_RECORD_AFTER_TOOLS = 2;
 
 /**
  * Reminder appended when the agent worked without recording. It is a request,
  * not an auto-created node: the model still owns the content.
  */
 export const GRAPH_RECORD_REMINDER = `## 图维护提醒（本回合缺少记录）
-本轮你已执行了多次工具调用，但图上没有新增或更新的节点。攻击图必须能看出推理过程，而不只是结果：
-1. 若已有 running 节点：用 graph_update 收尾（status + title），并用 append_lines 记一条关键进展；
-2. 若产生了新的可验证结论/疑点：用 graph_add 建节点并连边；
-3. 若确实没有可记录的内容：直接用一句话说明原因，不要编造。`;
+本轮你已经执行了工具，但图上没有新增或更新的节点。攻击图必须能看出推理过程，而不只是结果：
+1. 若已有 running 节点且有状态变化：用 graph_update 只更新 status（不能改 title）；
+2. 若产生了新的可验证结论/疑点：用 graph_add 建对应类型节点并连边；
+3. 若这一批工具产生新输出：建一个 action 或对应类型的新节点承载它，把关键输出写进 lines；
+4. 只有纯对话确实无可记录的内容时，才用一句话说明原因，不要编造。`;
 
 export interface GraphContextFilter extends CallModelInputFilter {
   /** Record a tool call; returns the reminder when the graph is falling behind. */
   afterTool: (name: string) => string | undefined;
+  /** Latest short constraint for the current graph state. */
+  constraint: () => string;
+}
+
+/** Short, state-specific constraint placed at the end of each model input. */
+export function buildGraphConstraint(status: GraphStatus): string {
+  if (status.counts.running > 0) {
+    const running = status.running.map((node) => `\`${node.id}\``).join("、");
+    return `[绘图约束] 当前 running 节点：${running}。本轮有状态变化就用 graph_update 更新 status；有新结论或结果就用 graph_add 新建节点并连边，不能改标题。`;
+  }
+  if (status.counts.nodes === 0) {
+    return "[绘图约束] 当前还没有节点：执行任何工具前先用 graph_add 创建 running 节点；纯对话可跳过。";
+  }
+  return "[绘图约束] 当前没有 running 节点：执行新步骤前先用 graph_add 创建 running 节点，工具返回后按状态/内容分别 graph_update 或 graph_add；纯对话可跳过。";
 }
 
 /**
@@ -152,8 +167,10 @@ export function createGraphContextFilter(
   const recordAfter = options.recordAfterTools ?? GRAPH_RECORD_AFTER_TOOLS;
   let graphTouched = false;
   let toolsSinceGraph = 0;
+  let latestConstraint = buildGraphConstraint(graphStatus(projection()));
   const filter = (({ modelData }: { modelData: ModelInputData }): ModelInputData => {
     const status = graphStatus(projection());
+    latestConstraint = buildGraphConstraint(status);
     const context = formatGraphContext(status, options);
     const checkpoint = buildCheckpoint(status, options.trigger ?? "after_tool");
     const base = modelData.instructions ?? "";
@@ -173,5 +190,6 @@ export function createGraphContextFilter(
     graphTouched = true;
     return GRAPH_RECORD_REMINDER;
   };
+  filter.constraint = () => latestConstraint;
   return filter;
 }

@@ -27,6 +27,16 @@ export const SignificanceSchema = z.strictObject({
 
 export type Significance = z.infer<typeof SignificanceSchema>;
 
+/**
+ * The conversation message a node was produced in. Stamped by the server, never
+ * supplied by the model: it is what lets the canvas jump back to the chat turn.
+ */
+export const NodeContextSchema = z.strictObject({
+  messageId: z.string().min(1).max(128),
+});
+
+export type NodeContext = z.infer<typeof NodeContextSchema>;
+
 /** Projected node shape. */
 export const GraphNodeSchema = z.strictObject({
   id: NodeIdSchema,
@@ -39,6 +49,8 @@ export const GraphNodeSchema = z.strictObject({
   archived: z.boolean(),
   /** Only on `communication` nodes: which mailbox kind produced it. */
   communicationKind: CommunicationKindSchema.optional(),
+  /** Chat message that produced the node, when it came from a live agent turn. */
+  context: NodeContextSchema.optional(),
 });
 
 export type GraphNode = z.infer<typeof GraphNodeSchema>;
@@ -75,6 +87,7 @@ function nodeAddShape<T extends z.ZodTypeAny>(type: T) {
     refs: RefsSchema.default([]),
     communicationKind: CommunicationKindSchema.optional(),
     after: NodeIdSchema.optional(),
+    context: NodeContextSchema.optional(),
   };
 }
 
@@ -86,7 +99,7 @@ function refineNodeAdd(
     ctx.addIssue({
       code: "custom",
       path: ["refs"],
-      message: "refs are only allowed on communication, intent, or verification nodes",
+      message: "refs are only allowed on communication nodes",
     });
   }
   if (value.communicationKind !== undefined && value.type !== "communication") {
@@ -104,41 +117,26 @@ export const NodeAddSchema = z
   .superRefine(refineNodeAdd);
 
 /**
- * Agent-facing `node.add` without `id`: ids are assigned by the server as
- * `<type-prefix><count>`, so the model never invents or guesses them.
+ * Agent-facing `node.add` without `id` or `context`: ids are assigned by the
+ * server as `<type-prefix><count>`, so the model never invents or guesses them,
+ * and the message binding is stamped from the live turn.
  */
 export const NodeAddInputSchema = z
-  .strictObject((({ id: _id, ...shape }) => shape)(nodeAddShape(NodeTypeSchema)))
+  .strictObject((({ id: _id, context: _context, ...shape }) => shape)(nodeAddShape(NodeTypeSchema)))
   .superRefine(refineNodeAdd);
 
 /** Stored `node.add` payload; replay reads the same shape. */
 export const StoredNodeAddSchema = NodeAddSchema;
 
 /**
- * `node.update` payload; at least one mutable field is required (DESIGN §6.2).
- * `status` and `title` may change in place: `type` is immutable, and `lines`/
- * `refs` are creation-time facts of the node, so a semantic change needs a new
- * node. `append_lines` adds progress to an existing node without rewriting its
- * original facts; appended lines are recorded in their own event.
+ * `node.update` payload. Only `status` is mutable; `type`, `title`, `lines`
+ * and `refs` are creation-time facts of the node, so semantic changes require
+ * creating a new node.
  */
-export const NodeUpdateSchema = z
-  .strictObject({
-    id: NodeIdSchema,
-    status: NodeStatusSchema.optional(),
-    title: TitleSchema.optional(),
-    append_lines: LinesSchema.min(1).optional(),
-  })
-  .superRefine((value, ctx) => {
-    const hasChange =
-      value.status !== undefined || value.title !== undefined || value.append_lines !== undefined;
-
-    if (!hasChange) {
-      ctx.addIssue({
-        code: "custom",
-        message: "node.update requires at least one field to change",
-      });
-    }
-  });
+export const NodeUpdateSchema = z.strictObject({
+  id: NodeIdSchema,
+  status: NodeStatusSchema,
+});
 
 /** `edge.add` payload (DESIGN §6.2). */
 export const EdgeAddSchema = z.strictObject({

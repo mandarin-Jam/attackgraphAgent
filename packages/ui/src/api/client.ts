@@ -1,8 +1,9 @@
-import type { ChainSummary } from "@attackgraph/core";
+﻿import type { ChainSummary } from "@attackgraph/core";
 import type {
   ArtifactEntry,
   AttachResult,
   AttackgraphEventEnvelope,
+  ConversationEntry,
   IndexedVulnerability,
   InvokeChannel,
   InvokeFailure,
@@ -11,7 +12,6 @@ import type {
   InvokeResult,
   LogQuery,
   LogRecord,
-  MailboxMessage,
   MessagePostedPayload,
   PickedFile,
   PostMessageInput,
@@ -24,9 +24,9 @@ import type {
 
 export type { PickedFile };
 
-/** 运行进度事件：工具开始/结束、文本草稿、节点状态变化。 */
+/** 运行进度事件：工具开始/结束与文本草稿。 */
 export type TaskProgressEvent = AttackgraphEventEnvelope & {
-  event: "agent.activity" | "graph.progress";
+  event: "agent.activity";
 };
 
 import type { LayoutResult } from "@attackgraph/layout";
@@ -277,7 +277,7 @@ export class AttackgraphApiClient {
   messages(
     taskId: string,
     agent?: string,
-  ): Promise<{ taskId: string; messages: MailboxMessage[] }> {
+  ): Promise<{ taskId: string; messages: ConversationEntry[] }> {
     return this.call("attackgraph:task:messages", {
       taskId,
       ...(agent === undefined ? {} : { agent }),
@@ -323,9 +323,9 @@ export class AttackgraphApiClient {
   /** 订阅运行进度：工具活动与节点状态变化。 */
   subscribeProgress(taskId: string, handler: (progress: TaskProgressEvent) => void): () => void {
     return this.transport.subscribe(taskId, (envelope) => {
-      // The transport shares one channel for every task event; only forward the
-      // two progress kinds so the handler's contract matches what it receives.
-      if (envelope.event === "agent.activity" || envelope.event === "graph.progress") {
+      // The transport shares one channel for every task event; only forward
+      // activity kinds so the handler's contract matches what it receives.
+      if (envelope.event === "agent.activity") {
         handler(envelope as TaskProgressEvent);
       }
     });

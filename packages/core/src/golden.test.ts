@@ -81,6 +81,11 @@ describe("golden: full task lifecycle", () => {
 
     log.append([
       { op: "node.update", data: { id: "N2", status: "success" } },
+      {
+        op: "node.add",
+        data: { id: "N3", type: "fact", status: "success", title: "exploit succeeded" },
+      },
+      { op: "edge.add", data: { from: "N2", to: "N3", kind: "success" } },
       { op: "observe", data: { kind: "tool.bash", summary: "exploit succeeded" } },
       { op: "node.archive", data: { id: "N1", reason: "documented in summary" } },
     ]);
@@ -136,6 +141,16 @@ describe("golden: full task lifecycle", () => {
         archived: false,
       },
       {
+        id: "N3",
+        type: "fact",
+        status: "success",
+        title: "exploit succeeded",
+        lines: [],
+        refs: [],
+        significance: null,
+        archived: false,
+      },
+      {
         id: "M2",
         type: "milestone",
         status: "success",
@@ -149,9 +164,10 @@ describe("golden: full task lifecycle", () => {
     edges: [
       { from: "N1", to: "N2", kind: "ready", style: "" },
       { from: "N2", to: "M1", kind: "success", style: "" },
-      { from: "M1", to: "M2", kind: "success", style: "" },
+      { from: "N2", to: "N3", kind: "success", style: "" },
+      { from: "N3", to: "M2", kind: "success", style: "" },
     ],
-    revision: 11,
+    revision: 13,
   };
 
   it("projects the expected graph", () => {
@@ -165,7 +181,7 @@ describe("golden: full task lifecycle", () => {
 
     expect(parsed.warnings).toEqual([]);
     expect(parsed.events).toEqual(log.getEvents());
-    expect(parsed.revision).toBe(11);
+    expect(parsed.revision).toBe(13);
     expect(log.toJSONL()).toBe(jsonl);
 
     const rehydrated = EventLog.fromJSONL({
@@ -175,7 +191,7 @@ describe("golden: full task lifecycle", () => {
       now: () => TS,
     });
     expect(rehydrated.warnings).toEqual([]);
-    expect(rehydrated.log.revision).toBe(11);
+    expect(rehydrated.log.revision).toBe(13);
     expect(projectEventsTolerant(rehydrated.log.getEvents())).toEqual({
       projection: expectedProjection,
       warnings: [],
@@ -215,6 +231,10 @@ describe("golden: cross-canvas refs and chain summaries", () => {
         op: "node.add",
         data: { id: "N1", type: "fact", status: "success", title: "host up" },
       },
+      {
+        op: "node.add",
+        data: { id: "C9", type: "communication", status: "success", title: "ack", refs: [] },
+      },
     ]);
 
     const second = new EventLog({ chain: "beta", agent: "worker", now: () => TS });
@@ -226,7 +246,7 @@ describe("golden: cross-canvas refs and chain summaries", () => {
           type: "communication",
           status: "success",
           title: "handoff",
-          refs: ["alpha", "alpha/N1", "missing", "alpha/N9"],
+          refs: ["alpha", "alpha/C9", "missing", "alpha/N9"],
         },
       },
     ]);
@@ -240,7 +260,7 @@ describe("golden: cross-canvas refs and chain summaries", () => {
     expect(index.chains).toEqual(["alpha", "beta"]);
     expect(index.refs.map((ref) => [ref.ref, ref.status])).toEqual([
       ["alpha", "resolved"],
-      ["alpha/N1", "resolved"],
+      ["alpha/C9", "resolved"],
       ["missing", "dangling_chain"],
       ["alpha/N9", "dangling_node"],
     ]);
@@ -248,7 +268,7 @@ describe("golden: cross-canvas refs and chain summaries", () => {
     expect(index.referencedBy).toEqual({
       alpha: [
         { chain: "beta", node: "C1", ref: "alpha" },
-        { chain: "beta", node: "C1", ref: "alpha/N1" },
+        { chain: "beta", node: "C1", ref: "alpha/C9" },
         { chain: "beta", node: "C1", ref: "alpha/N9" },
       ],
       missing: [{ chain: "beta", node: "C1", ref: "missing" }],
@@ -261,8 +281,8 @@ describe("golden: cross-canvas refs and chain summaries", () => {
         chain: "alpha",
         title: "alpha",
         agent: "claude",
-        revision: 1,
-        nodeCount: 1,
+        revision: 2,
+        nodeCount: 2,
         archivedCount: 0,
         edgeCount: 0,
         summaryCount: 0,

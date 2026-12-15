@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
+﻿import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Mailbox } from "@attackgraph/agent";
+import { Conversation } from "@attackgraph/agent";
 import { type ChainSummary, summarizeChains } from "@attackgraph/core";
 import {
   applyPositionOverrides,
@@ -23,12 +23,12 @@ import {
 } from "@attackgraph/reports";
 import {
   AttackgraphError,
+  type ConversationEntry,
   formatZodError,
+  GROUP_CHAT_ID,
   type GraphProjection,
   isResumableTaskState,
   isTerminalTaskState,
-  type MailboxMessage,
-  type MessageKind,
   type StagedAttachment,
   type TaskAttachmentUpload,
   type TaskRecord,
@@ -40,7 +40,7 @@ import {
 } from "@attackgraph/shared";
 import { AppLogger } from "./app-logger.js";
 import { EventHub } from "./event-hub.js";
-import { type AppendedEvent, TaskEventStore } from "./event-store.js";
+import { TaskEventStore } from "./event-store.js";
 import { RUN_DIRS, RUN_FILES } from "./run-dir.js";
 import {
   createEventGraphToolStore,
@@ -49,8 +49,10 @@ import {
   type TaskExecutionControl,
   type TaskExecutionOutcome,
   type TaskExecutor,
+  type TaskTurn,
 } from "./task-executor.js";
 import { TaskRegistry } from "./task-registry.js";
+import { turnToConversationRecords } from "./turn-records.js";
 import type {
   IndexedVulnerability,
   VulnIndex,
@@ -85,7 +87,7 @@ interface TaskRuntime {
   events: TaskEventStore;
   cache: FileLayoutCache;
   positions: FileUserPositionStore;
-  mailbox: Mailbox;
+  conversation: Conversation;
   streamSeq: number;
 }
 
@@ -110,7 +112,6 @@ export interface TaskReports {
 export type TaskEvent =
   | { event: "task.status"; payload: TaskStatusPayload }
   | { event: "graph.revision"; payload: GraphRevisionPayload }
-  | { event: "graph.progress"; payload: GraphProgressPayload }
   | { event: "agent.activity"; payload: AgentActivityPayload }
   | { event: "artifact.ready"; payload: ArtifactReadyPayload }
   | { event: "vulnerability.created"; payload: VulnerabilityCreatedPayload }
@@ -129,15 +130,6 @@ export interface TaskStatusPayload {
 export interface GraphRevisionPayload {
   chain: string;
   revision: number;
-}
-
-/** 节点状态/标题变化：让对话区能显示"正在做什么"，而不只是画布闪一下。 */
-export interface GraphProgressPayload {
-  chain: string;
-  revision: number;
-  nodeId: string;
-  status: string;
-  title: string;
 }
 
 /** 运行期实时活动：工具开始/结束与尚未提交的文本草稿。 */
@@ -169,6 +161,8 @@ export interface MessagePostedPayload {
   toName?: string;
   toChain?: string;
   groupId?: string;
+  /** 同一轮的推理/工具记录与回复共享该 id，UI 据此把过程折叠到回复下。 */
+  turnId?: string;
   broadcast?: boolean;
 }
 
@@ -190,30 +184,16 @@ export function graphRevisionEvent(chain: string, revision: number): TaskEvent {
   return { event: "graph.revision", payload: { chain, revision } };
 }
 
-export function graphProgressEvent(
-  chain: string,
-  revision: number,
-  node: { id: string; status: string; title: string },
-): TaskEvent {
-  return {
-    event: "graph.progress",
-    payload: { chain, revision, nodeId: node.id, status: node.status, title: node.title },
-  };
-}
-
 export function agentActivityEvent(activity: AgentActivityPayload): TaskEvent {
   return { event: "agent.activity", payload: activity };
 }
-
-/** Node events that change what the operator can see on the canvas. */
-const PROGRESS_OPS = new Set(["node.add", "node.update"]);
 
 export function vulnerabilityCreatedEvent(id: string, title: string, severity: string): TaskEvent {
   return { event: "vulnerability.created", payload: { id, title, severity } };
 }
 
 /** 对话区新消息事件：把 mailbox 追加实时推给 UI，避免 5s 轮询。 */
-export function messagePostedEvent(message: MailboxMessage): TaskEvent {
+export function messagePostedEvent(message: ConversationEntry): TaskEvent {
   return {
     event: "message.posted",
     payload: {
@@ -229,7 +209,7 @@ export function messagePostedEvent(message: MailboxMessage): TaskEvent {
       ...(message.fromRole === undefined ? {} : { fromRole: message.fromRole }),
       ...(message.toName === undefined ? {} : { toName: message.toName }),
       ...(message.toChain === undefined ? {} : { toChain: message.toChain }),
-      ...(message.groupId === undefined ? {} : { groupId: message.groupId }),
+      ...(message.turnId === undefined ? {} : { turnId: message.turnId }),
       ...(message.broadcast === undefined ? {} : { broadcast: message.broadcast }),
     },
   };
@@ -612,7 +592,17 @@ export class TaskService {
       runtime.events,
       record.chains[0] ?? "composer",
       "attackgraph",
+      runtime.conversation,
     );
+    const agentId = "composer";
+    const composerChain = record.chains[0] ?? "composer";
+    // Graph tools bind new nodes to `<chain>/<nodeId>`s the model cites in the
+    // reply, so the canvas can jump back to this turn's answer message.
+    const nodeRefChains = record.chains.length === 0 ? [composerChain] : record.chains;
+    const chainOf = (nodeRef: string): string =>
+      nodeRefChains.find((candidate) => nodeRef.startsWith(`${candidate}/`)) ?? composerChain;
+    const onTurn = (turn: TaskTurn): Promise<void> =>
+      this.recordTurn(record.id, runtime.conversation, composerChain, agentId, turn, chainOf);
     const spec = await this.specFor(record);
     const vulnerabilities =
       this.vulnIndex === undefined
@@ -637,11 +627,12 @@ export class TaskService {
         ...(attachments.length === 0 ? {} : { stagedAttachments: attachments }),
         events: runtime.events,
         store,
-        mailbox: runtime.mailbox,
+        conversation: runtime.conversation,
         ...(vulnerabilities === undefined ? {} : { vulnerabilities }),
         ...(resume ? { resume: true } : {}),
         ...(options.awaitingInstruction === true ? { awaitingInstruction: true } : {}),
         onActivity: (activity) => this.publishAgentActivity(record.id, activity),
+        onTurn,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -814,34 +805,46 @@ export class TaskService {
     return { taskId: id, artifacts: await listTaskArtifacts(record.runDir) };
   }
 
-  /** Conversation history for the chat panel. */
-  async messages(id: string, agent?: string): Promise<MailboxMessage[]> {
+  /**
+   * The task's whole conversation timeline, oldest first.
+   *
+   * Returns every record — operator messages, agent-to-agent traffic, and the
+   * model's own reasoning/tool/text output. The panel decides what to show;
+   * filtering here would hide the process records a reply is folded with.
+   *
+   * `agent` is accepted for compatibility but no longer filters: the panel has
+   * its own speaker filter, and a server-side filter cannot express "keep the
+   * reasoning of the retained speakers".
+   */
+  async messages(id: string, _agent?: string): Promise<ConversationEntry[]> {
     const record = this.getTask(id);
     const runtime = await this.runtimeFor(record);
-    return runtime.mailbox.history(agent);
+    return runtime.conversation.stream();
   }
 
   /**
-   * Post an operator message.
+   * Post an operator message into the task's group chat.
    *
-   * Routing, in priority order:
-   * 1. `to` — an explicit `@agent` target, a single-recipient send;
-   * 2. refs — the chains named by the referenced graph nodes (fan-out);
-   * 3. otherwise an announcement: every active agent of the task receives a copy.
+   * Group-chat semantics: one message, one record. The operator writes to the
+   * room, not to a mailbox copy per agent, so the panel shows a single bubble
+   * regardless of how many agents read it.
    *
-   * Each recipient gets its own message and its own communication node.
+   * Routing:
+   * 1. `to` — an explicit `@agent` mention; only that chain acts on it;
+   * 2. otherwise everyone (`broadcast`).
+   *
+   * Delivery is decided at read time by `pendingFor`, which matches addressed
+   * messages and room-wide ones, so no per-recipient duplicates are written.
    */
   async postMessage(
     id: string,
     input: {
       from: string;
       to?: string;
-      kind: MessageKind;
       body: string;
-      refs?: string[];
       broadcast?: boolean;
     },
-  ): Promise<MailboxMessage[]> {
+  ): Promise<ConversationEntry[]> {
     const record = this.getTask(id);
     if (record.status === "cancelled" || record.status === "archived") {
       throw new AttackgraphError("INVALID_STATE", "task is finished", { task: id });
@@ -864,53 +867,46 @@ export class TaskService {
     }
     const waking = operator && (record.status === "completed" || record.status === "paused");
     const runtime = await this.runtimeFor(record);
-    const refs = [...new Set(input.refs ?? [])];
     if (!operator) {
       // Non-operator callers keep the explicit target (tests / host tools).
       return [
-        await runtime.mailbox.append({
+        await runtime.conversation.append({
           from: input.from,
           to: input.to ?? "composer",
-          kind: input.kind,
+          kind: "message",
           body: input.body,
-          ...(refs.length === 0 ? {} : { refs }),
         }),
       ];
     }
 
-    const targets = await this.resolveOperatorTargets(runtime, refs, input);
-    const fanOut = targets.chains.length > 1;
-    const groupId = fanOut ? randomUUID() : undefined;
-    const messages: MailboxMessage[] = [];
-    for (const chain of targets.chains) {
-      messages.push(
-        await runtime.mailbox.append({
-          from: USER_PARTICIPANT_ID,
-          fromName: "操作者",
-          fromChain: "",
-          to: chain,
-          toName: chain,
-          toChain: chain,
-          kind: input.kind,
-          body: input.body,
-          ...(refs.length === 0 ? {} : { refs }),
-          ...(groupId === undefined ? {} : { groupId }),
-          ...(targets.broadcast && fanOut ? { broadcast: true } : {}),
-        }),
-      );
-    }
+    const targets = await this.resolveOperatorTargets(runtime, input);
+    const roomWide = targets.broadcast;
+    // One record for the room. A mention still has a concrete `to` so only that
+    // agent acts; a room-wide message is addressed to the room itself.
+    const message = await runtime.conversation.append({
+      from: USER_PARTICIPANT_ID,
+      fromName: "操作者",
+      fromChain: "",
+      to: roomWide ? GROUP_CHAT_ID : (targets.chains[0] ?? GROUP_CHAT_ID),
+      toName: roomWide ? "群聊" : (targets.chains[0] ?? "群聊"),
+      ...(roomWide ? {} : { toChain: targets.chains[0] }),
+      kind: "message",
+      body: input.body,
+      ...(roomWide ? { broadcast: true } : {}),
+    });
+
     // 先把操作者指令写入 mailbox，再唤醒任务，保证唤醒后的首轮读得到这条消息。
     if (waking) await this.resumeTask(id, { awaitingInstruction: true });
-    return messages;
+    return [message];
   }
 
   /**
-   * Resolve operator routing: explicit `@agent` target, then referenced chains,
-   * then a broadcast to every active agent (`broadcast: true`).
+   * Resolve operator routing: explicit `@agent`, otherwise the whole room.
+   * `broadcast` means "every agent should look at this", which is a single
+   * room-wide record rather than a fan-out.
    */
   private async resolveOperatorTargets(
     runtime: TaskRuntime,
-    refs: readonly string[],
     input: { to?: string; broadcast?: boolean },
   ): Promise<{ chains: string[]; broadcast: boolean }> {
     const known = new Set(["composer", ...runtime.events.chainNames()]);
@@ -918,15 +914,51 @@ export class TaskService {
     const explicit = input.to === undefined ? undefined : resolveAgentName(input.to, known);
     if (explicit !== undefined) return { chains: [explicit], broadcast: false };
 
-    const chains = new Set<string>();
-    for (const ref of refs) {
-      const chain = ref.split("/")[0] ?? "";
-      if (known.has(chain)) chains.add(chain);
-    }
-    if (chains.size > 0) return { chains: [...chains].sort(), broadcast: false };
-
-    // 无 `@` 且无引用：全体通告，发给所有活跃 agent（chain）。
     return { chains: [...known].sort(), broadcast: true };
+  }
+
+  /**
+   * Persist one structured turn into the conversation.
+   *
+   * Every output the model produces is recorded — reasoning, tool calls, and
+   * text. These are display-only kinds: they go to the operator's timeline and
+   * are never delivered to another agent.
+   */
+  private async recordTurn(
+    taskId: string,
+    conversation: Conversation,
+    chain: string,
+    agentId: string,
+    turn: TaskTurn,
+    chainOf?: (nodeRef: string) => string,
+  ): Promise<void> {
+    // One record batch per model call: a step keeps its own bubble, and the
+    // answer-only close carries the run's turn id so the chat folds the run's
+    // process under the single reply it produced.
+    const records = turnToConversationRecords(turn, {
+      agentId,
+      agentName: chain,
+      chain,
+      role: "composer",
+      turnId: turn.turnId ?? randomUUID(),
+      // Citations are how the reply links back to the canvas: keep only refs that
+      // name this task's chains, so a stray `foo/bar` in prose stays plain text.
+      ...(chainOf === undefined
+        ? {}
+        : {
+            resolveRef: (nodeRef: string, refChain: string) =>
+              chainOf(nodeRef) === refChain ? nodeRef : undefined,
+          }),
+    });
+    for (const record of records) {
+      try {
+        await conversation.append(record);
+      } catch (error) {
+        // Narrating the run must never break the run itself.
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.warn("task", `写入会话记录失败 ${taskId}：${message}`);
+      }
+    }
   }
 
   /** Target container for the host-side ttyd terminal. */
@@ -984,14 +1016,12 @@ export class TaskService {
       filePath: join(record.runDir, RUN_FILES.events),
       agent: "attackgraph",
       onRevision: (chain, revision) => this.publishGraphRevision(record.id, chain, revision),
-      onAppend: (chain, revision, appended) =>
-        this.publishGraphProgress(record.id, chain, revision, appended),
     });
     const runtime: TaskRuntime = {
       events,
       cache: new FileLayoutCache(join(record.runDir, RUN_DIRS.layout)),
       positions: new FileUserPositionStore(join(record.runDir, RUN_DIRS.layout)),
-      mailbox: new Mailbox({
+      conversation: new Conversation({
         dir: join(record.runDir, RUN_DIRS.messages),
         // 追加即推送：对话区不必轮询 mailbox。
         onAppend: (message) => this.publishMessagePosted(record.id, message),
@@ -1017,33 +1047,6 @@ export class TaskService {
     this.hub.publish(taskId, runtime.streamSeq, graphRevisionEvent(chain, revision));
   }
 
-  /**
-   * Announce the last visible node of an appended batch, so the chat panel can
-   * show "正在做什么" without waiting for the next poll.
-   */
-  private publishGraphProgress(
-    taskId: string,
-    chain: string,
-    revision: number,
-    appended: readonly AppendedEvent[],
-  ): void {
-    const runtime = this.runtimes.get(taskId);
-    if (runtime === undefined) return;
-    const touched = appended
-      .filter((event) => PROGRESS_OPS.has(event.op) && event.id !== undefined)
-      .at(-1);
-    const nodeId = touched?.id;
-    if (nodeId === undefined) return;
-    const node = runtime.events.projectionOf(chain).nodes.find((entry) => entry.id === nodeId);
-    if (node === undefined || node.archived) return;
-    runtime.streamSeq += 1;
-    this.hub.publish(
-      taskId,
-      runtime.streamSeq,
-      graphProgressEvent(chain, revision, { id: node.id, status: node.status, title: node.title }),
-    );
-  }
-
   private publishVulnerabilityCreated(taskId: string, report: Vulnerability): void {
     const runtime = this.runtimes.get(taskId);
     if (runtime === undefined) return;
@@ -1062,7 +1065,7 @@ export class TaskService {
     this.hub.publish(taskId, runtime.streamSeq, agentActivityEvent(activity));
   }
 
-  private publishMessagePosted(taskId: string, message: MailboxMessage): void {
+  private publishMessagePosted(taskId: string, message: ConversationEntry): void {
     const runtime = this.runtimes.get(taskId);
     if (runtime === undefined) return;
     runtime.streamSeq += 1;

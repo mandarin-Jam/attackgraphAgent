@@ -11,6 +11,7 @@ import {
 } from "./graph-tools.js";
 
 class MemoryStore implements GraphToolStore {
+  currentMessage?: () => Promise<{ messageId: string } | undefined>;
   readonly chain = "composer";
   readonly agent = "tester";
   private readonly log = new EventLog({ chain: this.chain, agent: this.agent });
@@ -31,6 +32,14 @@ function setup() {
 }
 
 describe("graph_add", () => {
+  it("binds created nodes to the producing chat message", async () => {
+    const store = new MemoryStore();
+    store.currentMessage = async () => ({ messageId: "msg-1" });
+    const service = new GraphToolService(store);
+    await service.add({ nodes: [{ type: "action", status: "running", title: "探测" }] });
+    expect(store.projection().nodes[0]?.context).toEqual({ messageId: "msg-1" });
+  });
+
   it("assigns ids and applies nodes plus edges in one revision", async () => {
     const { store, service } = setup();
     const result = await service.add({
@@ -133,18 +142,11 @@ describe("graph_add", () => {
     ).rejects.toThrow(/refs are only allowed/);
   });
 
-  it("allows refs on intent and verification nodes", async () => {
-    const { store, service } = setup();
-    await service.add({
-      nodes: [
-        { type: "fact", status: "success", title: "发现 443" },
-        { type: "intent", status: "success", title: "探测 TLS", refs: ["F1"] },
-        { type: "verification", status: "success", title: "验证 TLS", refs: ["I1"] },
-      ],
-    });
-    const nodes = store.projection().nodes;
-    expect(nodes.find((n) => n.id === "I1")?.refs).toEqual(["F1"]);
-    expect(nodes.find((n) => n.id === "V1")?.refs).toEqual(["I1"]);
+  it("rejects refs on non-communication nodes", async () => {
+    const { service } = setup();
+    await expect(
+      service.add({ nodes: [{ type: "intent", status: "success", title: "探测 TLS", refs: ["other/N1"] }] }),
+    ).rejects.toThrow(/refs are only allowed/);
   });
 
   it("is idempotent for a retried batch with the same client_event_id", async () => {
@@ -166,31 +168,33 @@ describe("graph_add", () => {
 });
 
 describe("graph_update", () => {
-  it("finishes a running node", async () => {
+  it("finishes a running node without changing its immutable content", async () => {
     const { store, service } = setup();
     await service.add({
       nodes: [{ type: "action", status: "running", title: "利用" }],
     });
-    const result = await service.update({ id: "A1", status: "success", title: "利用完成" });
+    const result = await service.update({ id: "A1", status: "success" });
 
     expect(result).toMatchObject({ revision: 2, changed: true, duplicates: 0 });
     expect(store.projection().nodes[0]).toMatchObject({
       status: "success",
-      title: "利用完成",
+      title: "利用",
     });
   });
 
-  it("appends progress without rewriting the node's creation facts", async () => {
-    const { store, service } = setup();
+  it("rejects title and content edits; new content must be a new node", async () => {
+    const { service } = setup();
     await service.add({
-      nodes: [{ type: "action", status: "running", title: "爆破", lines: ["发起登录爆破"] }],
+      nodes: [{ type: "action", status: "running", title: "nmap", lines: ["开始扫描"] }],
     });
-    await service.update({ id: "A1", append_lines: ["第 40 次尝试返回 302"] });
+    await expect(service.update({ id: "A1", status: "success", title: "nmap 完成" } as never)).rejects.toThrow();
+    await expect(service.update({ id: "A1", status: "success", append_lines: ["发现 80 端口"] } as never)).rejects.toThrow();
 
-    expect(store.projection().nodes[0]).toMatchObject({
-      status: "running",
-      lines: ["发起登录爆破", "第 40 次尝试返回 302"],
+    const added = await service.add({
+      nodes: [{ type: "fact", status: "success", title: "发现 80 端口" }],
+      edges: [{ from: "A1", to: "F1" }],
     });
+    expect(added.ids).toEqual(["F1"]);
   });
 
   it("warns when a summary closes the task with an open goal", async () => {
@@ -209,12 +213,12 @@ describe("graph_update", () => {
     expect(hints).toContain("改用 partial 并保留 running");
   });
 
-  it("requires at least one changed field", async () => {
+  it("requires status", async () => {
     const { service } = setup();
     await service.add({
       nodes: [{ type: "action", status: "running", title: "利用" }],
     });
-    await expect(service.update({ id: "A1" })).rejects.toThrow(/at least one field/);
+    await expect(service.update({ id: "A1" } as never)).rejects.toThrow();
   });
 });
 

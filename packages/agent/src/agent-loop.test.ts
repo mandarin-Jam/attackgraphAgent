@@ -1,4 +1,4 @@
-import { EventLog, projectEvents } from "@attackgraph/core";
+﻿import { EventLog, projectEvents } from "@attackgraph/core";
 import { ReportBook } from "@attackgraph/reports";
 import { RunState } from "@openai/agents";
 import { describe, expect, it, vi } from "vitest";
@@ -9,14 +9,18 @@ import {
   type AgentRunOutcome,
   type AgentRunPort,
   type AgentRunRequest,
+  type AgentTurn,
   BUDGET_REPLY_INSTRUCTION,
   createPauseAwareFilter,
   createTaskAgent,
   DEFAULT_CALL_TURNS,
   DEFAULT_RESUME_PROMPT,
+  mergeAgentTurns,
   PAUSE_INSTRUCTION,
   SdkAgentRunner,
   SingleAgentLoop,
+  summarizeValue,
+  TurnCollector,
 } from "./index.js";
 
 class FakeRunPort implements AgentRunPort {
@@ -70,6 +74,150 @@ describe("SingleAgentLoop", () => {
     await loop.start();
 
     expect(activities).toEqual(["tool_start"]);
+  });
+
+  it("reports one structured turn with reasoning, tools and reply", async () => {
+    const turns: AgentTurn[] = [];
+    const port = new FakeRunPort(async () => ({
+      output: "扫描完成",
+      serializedState: "state:done",
+      turn: {
+        thoughts: ["先确认目标端口"],
+        toolCalls: [{ name: "shell", inputSummary: '{"cmd":"nmap"}', outputSummary: "22/open" }],
+        reply: "扫描完成",
+      },
+    }));
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      onTurn: (turn) => turns.push(turn),
+    });
+
+    await loop.start();
+
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toEqual({
+      thoughts: ["先确认目标端口"],
+      toolCalls: [{ name: "shell", inputSummary: '{"cmd":"nmap"}', outputSummary: "22/open" }],
+      reply: "扫描完成",
+    });
+  });
+
+  it("merges every call of one execution into a single turn", async () => {
+    const turns: AgentTurn[] = [];
+    const port = new FakeRunPort(async (_request, call) =>
+      call === 1
+        ? {
+            serializedState: "state:1",
+            budgetExhausted: true,
+            turn: {
+              thoughts: ["先跑工具"],
+              toolCalls: [{ name: "shell", inputSummary: "id", outputSummary: "root" }],
+              reply: "",
+            },
+          }
+        : {
+            output: "已停止工具链",
+            serializedState: "state:2",
+            turn: { thoughts: [], toolCalls: [], reply: "已停止工具链" },
+          },
+    );
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      onTurn: (turn) => turns.push(turn),
+    });
+
+    await loop.start();
+
+    // 合并后的回合带过程，保持自己的气泡：只有纯答复的收尾才共享运行 turnId。
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.thoughts).toEqual(["先跑工具"]);
+    expect(turns[0]?.toolCalls.map((call) => call.name)).toEqual(["shell"]);
+    expect(turns[0]?.reply).toBe("已停止工具链");
+    expect(turns[0]?.turnId).toBeUndefined();
+  });
+
+  it("tags an answer-only close with the run's turn id so it folds the run", async () => {
+    const turns: AgentTurn[] = [];
+    const port = new FakeRunPort(async () => ({
+      output: "已完成",
+      serializedState: "state:done",
+      turn: { thoughts: [], toolCalls: [], reply: "已完成" },
+    }));
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      onTurn: (turn) => turns.push(turn),
+    });
+
+    await loop.start();
+
+    expect(turns).toHaveLength(1);
+    expect(typeof turns[0]?.turnId).toBe("string");
+  });
+
+  it("fills the turn reply from the outcome when the port omits it", async () => {
+    const turns: AgentTurn[] = [];
+    const port = new FakeRunPort(async () => ({
+      output: "只有结论",
+      serializedState: "state:done",
+      turn: { thoughts: ["推理一段"], toolCalls: [], reply: "" },
+    }));
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      onTurn: (turn) => turns.push(turn),
+    });
+
+    await loop.start();
+
+    expect(turns[0]?.reply).toBe("只有结论");
+  });
+
+  it("emits a turn for a tool-only call so the UI can show the process", async () => {
+    const turns: AgentTurn[] = [];
+    const port = new FakeRunPort(async () => ({
+      output: "",
+      serializedState: "state:tools",
+      turn: {
+        thoughts: [],
+        toolCalls: [{ name: "graph_add", inputSummary: "{}", outputSummary: "N1" }],
+        reply: "",
+      },
+    }));
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      onTurn: (turn) => turns.push(turn),
+    });
+
+    const result = await loop.start();
+
+    expect(result.status).toBe("completed");
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.toolCalls).toHaveLength(1);
+    expect(turns[0]?.reply).toBe("");
+  });
+
+  it("never fails the run when the turn sink throws", async () => {
+    const port = new FakeRunPort(async () => ({
+      output: "完成",
+      serializedState: "state:done",
+      turn: { thoughts: ["x"], toolCalls: [], reply: "完成" },
+    }));
+    const loop = new SingleAgentLoop({
+      runner: port,
+      prompt: "开始",
+      onTurn: () => {
+        throw new Error("mailbox full");
+      },
+    });
+
+    const result = await loop.start();
+
+    expect(result.status).toBe("completed");
+    expect(result.output).toBe("完成");
   });
 
   it("forces a reply when a call burns through its tool budget", async () => {
@@ -244,78 +392,6 @@ describe("SingleAgentLoop", () => {
   });
 });
 
-describe("SingleAgentLoop reply guard", () => {
-  it("treats whitespace-only output as an unanswered turn", async () => {
-    const port = new FakeRunPort(async () => success("   "));
-    let checks = 0;
-    const loop = new SingleAgentLoop({
-      runner: port,
-      prompt: "开始",
-      replyGuard: async () => {
-        checks += 1;
-        return undefined;
-      },
-    });
-
-    await loop.start();
-
-    // An empty final turn still ran tools; the guard must be consulted instead
-    // of accepting the run silently.
-    expect(checks).toBeGreaterThan(0);
-  });
-
-  it("retries once with the nudge when the run answered only the graph", async () => {
-    const port = new FakeRunPort(async () => success());
-    let checks = 0;
-    const loop = new SingleAgentLoop({
-      runner: port,
-      prompt: "开始",
-      replyGuard: async () => {
-        checks += 1;
-        // pre-retry check → nudge; post-run check → answered.
-        return checks === 1 ? "请直接回答操作者" : undefined;
-      },
-    });
-    const result = await loop.start();
-
-    expect(result.status).toBe("completed");
-    expect(port.calls).toHaveLength(2);
-    expect(port.calls[1]?.prompt).toBe("请直接回答操作者");
-    expect(result.error).toBeUndefined();
-  });
-
-  it("flags REPLY_MISSING when the nudged run still answered only the graph", async () => {
-    const port = new FakeRunPort(async () => success());
-    const loop = new SingleAgentLoop({
-      runner: port,
-      prompt: "开始",
-      replyGuard: async () => "请直接回答操作者",
-    });
-
-    const result = await loop.start();
-
-    // At most one retry: two model runs, then a reported outcome (not a loop).
-    expect(port.calls).toHaveLength(2);
-    expect(result.status).toBe("completed");
-    expect(result.error?.code).toBe("REPLY_MISSING");
-  });
-
-  it("does not retry when the run already answered or the guard declines", async () => {
-    const port = new FakeRunPort(async () => success());
-    const loop = new SingleAgentLoop({
-      runner: port,
-      prompt: "开始",
-      replyGuard: async () => undefined,
-    });
-
-    const result = await loop.start();
-
-    expect(port.calls).toHaveLength(1);
-    expect(result.status).toBe("completed");
-    expect(result.error).toBeUndefined();
-  });
-});
-
 describe("createPauseAwareFilter", () => {
   const args = () => ({
     modelData: { input: [], instructions: "BASE" },
@@ -351,6 +427,67 @@ describe("createPauseAwareFilter", () => {
     const output = await filter(args());
     expect(output.instructions).toBe("BASE+GRAPH");
     expect(filter.preserveInputIdentity).toBe(true);
+  });
+});
+
+describe("TurnCollector", () => {
+  it("pairs each tool output with the call that produced it", () => {
+    const collector = new TurnCollector();
+    collector.recordToolStart("shell", { cmd: "whoami" });
+    collector.recordToolStart("graph_add", { title: "侦察" });
+    collector.recordToolEnd("shell", "root");
+    collector.recordToolEnd("graph_add", "N1");
+
+    expect(collector.snapshot("").toolCalls).toEqual([
+      { name: "shell", inputSummary: '{"cmd":"whoami"}', outputSummary: "root" },
+      { name: "graph_add", inputSummary: '{"title":"侦察"}', outputSummary: "N1" },
+    ]);
+  });
+
+  it("keeps an orphan output instead of dropping the fact", () => {
+    const collector = new TurnCollector();
+    collector.recordToolEnd("shell", "orphan");
+
+    expect(collector.snapshot("").toolCalls).toEqual([
+      { name: "shell", inputSummary: "", outputSummary: "orphan" },
+    ]);
+  });
+
+  it("ignores blank reasoning and clips long payloads", () => {
+    const collector = new TurnCollector();
+    collector.recordThought("   ");
+    collector.recordThought("  有效推理  ");
+    collector.recordToolStart("shell", "x".repeat(2000));
+
+    const turn = collector.snapshot("  回复  ");
+    expect(turn.thoughts).toEqual(["有效推理"]);
+    expect(turn.reply).toBe("回复");
+    expect(turn.toolCalls[0]?.inputSummary.endsWith("…")).toBe(true);
+  });
+
+  it("summarizes structured and primitive inputs", () => {
+    expect(summarizeValue({ a: 1 })).toBe('{"a":1}');
+    expect(summarizeValue(undefined)).toBe("");
+    expect(summarizeValue("  a\n\nb  ")).toBe("a b");
+  });
+});
+
+describe("mergeAgentTurns", () => {
+  it("dedupes thoughts and lets the last non-empty reply win", () => {
+    const merged = mergeAgentTurns([
+      { thoughts: ["一"], toolCalls: [], reply: "" },
+      undefined,
+      {
+        thoughts: ["一", "二"],
+        toolCalls: [{ name: "shell", inputSummary: "", outputSummary: "" }],
+        reply: "草稿",
+      },
+      { thoughts: [], toolCalls: [], reply: "最终" },
+    ]);
+
+    expect(merged.thoughts).toEqual(["一", "二"]);
+    expect(merged.toolCalls).toHaveLength(1);
+    expect(merged.reply).toBe("最终");
   });
 });
 

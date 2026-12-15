@@ -1,11 +1,7 @@
 import type { TaskRecord } from "@attackgraph/shared";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiClientError, AttackgraphApiClient, type IndexedVulnerability } from "./api/client.js";
-import {
-  type ChatClient as ChatApi,
-  ChatPanel,
-  type ChatReference,
-} from "./components/ChatPanel.js";
+import { type ChatClient as ChatApi, ChatPanel } from "./components/ChatPanel.js";
 import { OutputPanel } from "./components/OutputPanel.js";
 import { ConfigPage } from "./ide/ConfigPage.js";
 import { CreateTaskDialog } from "./ide/CreateTaskDialog.js";
@@ -71,9 +67,10 @@ export function App() {
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  // 常驻对话区：引用与折叠状态放在 App，任务切换时不丢失。
-  const [references, setReferences] = useState<ChatReference[]>([]);
+  // 常驻对话区：折叠状态放在 App，任务切换时不丢失。
   const [chatCollapsed, setChatCollapsed] = useState(false);
+  /** 画布点击节点后要求对话区定位到对应消息；nonce 让同一消息重复点击也生效。 */
+  const [chatReveal, setChatReveal] = useState<{ messageId: string; nonce: number } | null>(null);
   const [collapsed, setCollapsed] = useState<SideCollapseState>(DEFAULT_SIDE_COLLAPSE);
   /** 整个左侧栏横向折叠，腾出全部宽度给主工作区。 */
   const [sidebarHidden, setSidebarHidden] = useState(false);
@@ -287,6 +284,14 @@ export function App() {
 
   /** 对话区只在有可操作任务时存在；首页/归档视图/收起时整列不渲染。 */
   const chatOpen = selected !== null && selected.status !== "archived" && !chatCollapsed;
+
+  /** 画布 → 对话：展开对话区并定位到指定消息；nonce 让重复点击同一条也生效。 */
+  const revealChatMessage = useCallback((messageId: string) => {
+    setChatCollapsed(false);
+    setChatReveal({ messageId, nonce: Date.now() });
+  }, []);
+
+  const chatHandle = useMemo(() => ({ revealMessage: revealChatMessage }), [revealChatMessage]);
 
   useEffect(() => {
     document.title = selected === null ? DEFAULT_TITLE : `${selected.name} · AttackGraph`;
@@ -542,13 +547,8 @@ export function App() {
             <TaskDetail
               task={selected}
               client={client}
-              onAddReference={(ref) =>
-                setReferences((current) =>
-                  current.some((item) => item.chain === ref.chain && item.nodeId === ref.nodeId)
-                    ? current
-                    : [...current, ref],
-                )
-              }
+              chat={chatHandle}
+              onOpenChat={() => setChatCollapsed(false)}
             />
           ) : (
             // 还没打开任务时，主区显示首页；新建任务走弹窗，不再占用主区。
@@ -570,15 +570,8 @@ export function App() {
             <ChatPanel
               taskId={selected.id}
               api={client as unknown as ChatApi}
-              references={references}
               agents={agentNames}
-              onRemoveReference={(ref) =>
-                setReferences((current) =>
-                  current.filter(
-                    (item) => !(item.chain === ref.chain && item.nodeId === ref.nodeId),
-                  ),
-                )
-              }
+              highlightMessage={chatReveal}
             />
           </>
         )}

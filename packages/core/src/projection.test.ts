@@ -93,7 +93,7 @@ describe("node projection", () => {
     ).toThrow(AttackgraphError);
   });
 
-  it("applies node.update patches", () => {
+  it("applies status-only node.update patches", () => {
     const projection = project([
       {
         op: "node.add",
@@ -101,38 +101,37 @@ describe("node projection", () => {
       },
       {
         op: "node.update",
-        data: { id: "N1", status: "success", title: "nmap 完成" },
+        data: { id: "N1", status: "success" },
       },
     ]);
 
     expect(projection.nodes[0]).toMatchObject({
       id: "N1",
       status: "success",
-      title: "nmap 完成",
-      // lines 是创建时的事实，不随 update 改变。
+      title: "nmap",
+      // title/lines 是创建时的不变量，不随 update 改变。
       lines: ["start"],
     });
   });
 
-  it("appends progress lines on node.update", () => {
-    const projection = project([
-      {
-        op: "node.add",
-        data: { id: "N1", type: "action", status: "running", title: "nmap", lines: ["start"] },
-      },
-      { op: "node.update", data: { id: "N1", append_lines: ["80 端口开放"] } },
-    ]);
-
-    expect(projection.nodes[0]).toMatchObject({ lines: ["start", "80 端口开放"] });
-  });
-
-  it("rejects node.update that tries to change lines or refs", () => {
+  it("rejects append_lines on node.update", () => {
     expect(() =>
       project([
-        { op: "node.add", data: { id: "N1", type: "action", status: "running", title: "nmap" } },
-        { op: "node.update", data: { id: "N1", lines: ["late"] } },
+        { op: "node.add", data: { id: "N1", type: "action", status: "running", title: "nmap", lines: ["start"] } },
+        { op: "node.update", data: { id: "N1", append_lines: ["80 端口开放"] } },
       ]),
     ).toThrowError(/Unrecognized key/);
+  });
+
+  it("rejects node.update that tries to change title, lines or refs", () => {
+    for (const patch of [{ title: "late" }, { lines: ["late"] }, { refs: ["other/N1"] }]) {
+      expect(() =>
+        project([
+          { op: "node.add", data: { id: "N1", type: "action", status: "running", title: "nmap" } },
+          { op: "node.update", data: { id: "N1", status: "success", ...patch } },
+        ]),
+      ).toThrowError(/Unrecognized key/);
+    }
   });
 
   it("rejects updates to unknown nodes", () => {

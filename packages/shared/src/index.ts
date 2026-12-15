@@ -1,5 +1,6 @@
 export * from "./config.js";
 export * from "./constants.js";
+export * from "./conversation.js";
 export * from "./errors.js";
 export * from "./events.js";
 export * from "./graph.js";

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { EdgeAddSchema, GraphProjectionSchema, NodeAddSchema, NodeUpdateSchema } from "./graph.js";
+import {
+  EdgeAddSchema,
+  GraphProjectionSchema,
+  NodeAddInputSchema,
+  NodeAddSchema,
+  NodeUpdateSchema,
+} from "./graph.js";
 
 describe("node.add", () => {
   it("defaults lines and refs", () => {
@@ -11,6 +17,25 @@ describe("node.add", () => {
 
     expect(parsed.lines).toEqual([]);
     expect(parsed.refs).toEqual([]);
+  });
+
+  it("stores a server-stamped message binding but never lets the agent set one", () => {
+    const parsed = NodeAddSchema.parse({
+      type: "fact",
+      status: "success",
+      title: "GET /",
+      context: { messageId: "msg-1" },
+    });
+    expect(parsed.context).toEqual({ messageId: "msg-1" });
+
+    expect(
+      NodeAddInputSchema.safeParse({
+        type: "fact",
+        status: "success",
+        title: "GET /",
+        context: { messageId: "msg-1" },
+      }).success,
+    ).toBe(false);
   });
 
   it("requires a non-empty title", () => {
@@ -31,37 +56,43 @@ describe("node.add", () => {
     expect(parsed.success).toBe(true);
   });
 
-  it("allows refs only on communication, intent, and verification nodes", () => {
-    for (const type of ["communication", "intent", "verification"] as const) {
-      const parsed = NodeAddSchema.safeParse({
-        type,
-        status: "success",
-        title: "带引用的节点",
-        refs: ["sub-1/FLAG"],
-      });
-      expect(parsed.success, type).toBe(true);
-    }
+  it("allows refs only on communication nodes", () => {
+    const parsed = NodeAddSchema.safeParse({
+      type: "communication",
+      status: "success",
+      title: "带引用的节点",
+      refs: ["sub-1/C1"],
+    });
+    expect(parsed.success).toBe(true);
 
-    for (const type of ["fact", "action", "suspicion", "milestone"] as const) {
-      const parsed = NodeAddSchema.safeParse({
+    for (const type of [
+      "intent",
+      "verification",
+      "fact",
+      "action",
+      "suspicion",
+      "milestone",
+    ] as const) {
+      const malformed = NodeAddSchema.safeParse({
         type,
         status: "success",
         title: "普通节点",
         refs: ["sub-1"],
       });
-      expect(parsed.success, type).toBe(false);
+      expect(malformed.success, type).toBe(false);
     }
   });
 });
 
 describe("node.update", () => {
-  it("requires at least one mutable field", () => {
+  it("requires status", () => {
     expect(NodeUpdateSchema.safeParse({ id: "N1" }).success).toBe(false);
     expect(NodeUpdateSchema.safeParse({ id: "N1", status: "success" }).success).toBe(true);
   });
 
-  it("rejects type changes", () => {
+  it("rejects content and type changes", () => {
     expect(NodeUpdateSchema.safeParse({ id: "N1", type: "fact" }).success).toBe(false);
+    expect(NodeUpdateSchema.safeParse({ id: "N1", title: "renamed" }).success).toBe(false);
   });
 });
 

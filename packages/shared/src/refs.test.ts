@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ChainNameSchema, NodeIdSchema, parseRef, RefSchema, refTargetsNode } from "./refs.js";
+import {
+  ChainNameSchema,
+  extractNodeRefs,
+  NodeIdSchema,
+  parseRef,
+  RefSchema,
+  refTargetsNode,
+} from "./refs.js";
 
 describe("chain and node identifiers", () => {
   it("accepts the documented chain charset", () => {
@@ -41,5 +48,25 @@ describe("cross-task refs", () => {
     expect(parseRef("levitation/V1")).toEqual({ chain: "levitation", node: "V1" });
     expect(refTargetsNode("levitation")).toBe(false);
     expect(refTargetsNode("levitation/V1")).toBe(true);
+  });
+});
+
+describe("node refs in prose", () => {
+  it("finds chain/node mentions and ignores chain-only names", () => {
+    const text = "先看 composer/F1，再看 composer/A2；composer 链路整体正常。";
+    expect(extractNodeRefs(text)).toEqual(["composer/F1", "composer/A2"]);
+  });
+
+  it("trims trailing punctuation and de-duplicates", () => {
+    expect(extractNodeRefs("结论见 composer/N3，重述：composer/N3。")).toEqual(["composer/N3"]);
+    expect(extractNodeRefs("`composer/N4`")).toEqual(["composer/N4"]);
+    expect(extractNodeRefs("已完成（composer/A1），下一步 composer/V2。")).toEqual([
+      "composer/A1",
+      "composer/V2",
+    ]);
+  });
+
+  it("leaves non-ref text alone", () => {
+    expect(extractNodeRefs("用 Nmap 扫描 /admin 路径，返回 200。")).toEqual([]);
   });
 });

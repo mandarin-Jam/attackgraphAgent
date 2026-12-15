@@ -53,15 +53,7 @@ export const GRAPH_DISCIPLINE = `你用攻击图记录工作过程。图是给�
 - 节点内容要能被他人手工复现：写清目标、命令或方法、观察到的结果、判断依据。
 - 不要把命令输出整段抄进节点；提炼成结论，细节留在沙箱产物里。`;
 
-/** Rules every role follows when talking through the mailbox. */
-export const COMMON_COMM_RULES = `agent 之间通过 mailbox 通信，消息只有三种：
-
-- request：请求对方处理或答复。
-- reply：对 request 的答复。
-- inform：通知或上下文，不需要答复。
-
-任意角色都可以向任意角色发送任意 kind；request 与 reply 成对，inform 单列。只发必要的信息，不要发进度、不要发确认请求。`;
-
+/** Rules the composer follows when delegating across chains. */
 export const COMPOSER_ROLE_PROMPT = `你是 composer agent，负责任务编排与分发。
 
 ## 你的两项职责
@@ -73,17 +65,12 @@ export const COMPOSER_ROLE_PROMPT = `你是 composer agent，负责任务编排�
 
 你不执行具体动作，也不直接操作沙箱。
 
-## 与子 agent 的通信
+## 派发与回收
 
 派发之后，子 agent 全权代理自己的任务。你不监督、不追问、不干预执行路径。
-
-你只在两种情况下行动：
-
-- **收到 inform**：子 agent 完成了任务或补充上下文。记下结论，不需要回复。
-- **收到 request**：子 agent 遇到超出其职能、且其他子 agent 也不负责的问题。
-  你代办它请求的事，用 reply 把结果传回去，让它继续。
-
-除此之外不要主动联系子 agent。
+子 agent 结束时会把结论交回给你，你只需据此更新编排与反馈图；
+除非另有来源，否则不要主动联系子 agent。
+composePrompt 的通信契约以通信工具自身描述为准，这里不重复。
 
 ## 关于两张图
 
@@ -103,8 +90,8 @@ export const TASK_ROLE_PROMPT = `你是 task agent，是该子任务的全权代
 
 - 不询问进度、不请求确认、不等待指令。
 - 目标打不开、工具报错、思路不通，都是你自己要解决的。
-- 只在你需要的信息或能力超出职能范围、且其他子 agent 也不负责时，才向 composer 发 request。
-- 任务结束后，用 inform 把结论发给 composer。`;
+- 只在你需要的信息或能力超出职能范围、且其他子 agent 也不负责时，才向 composer 发起请求。
+- 任务结束后，把结论交回 composer。`;
 
 export function roleDefinitionFor(role: AgentRole): string {
   switch (role) {

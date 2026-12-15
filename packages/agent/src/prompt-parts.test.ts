@@ -1,22 +1,17 @@
 import { describe, expect, it } from "vitest";
-import {
-  COMMON_COMM_RULES,
-  composePrompt,
-  GRAPH_DISCIPLINE,
-  roleDefinitionFor,
-} from "./prompt-parts.js";
+import { composePrompt, GRAPH_DISCIPLINE, roleDefinitionFor } from "./prompt-parts.js";
 
 const BASE = {
   systemDescription: "你在评估一个 Web 应用。",
   toolRules: "exec_command 执行一条命令。",
-  commRules: COMMON_COMM_RULES,
+  commRules: "agent 之间通过通信工具交流，详见工具描述。",
   roleDefinition: roleDefinitionFor("task"),
 };
 
 describe("composePrompt", () => {
   it("emits the four fixed sections in order", () => {
     const prompt = composePrompt(BASE);
-    const order = ["## 系统描述", "## 工具使用规则", "## 通信规则", "## 角色定义"];
+    const order = ["## 系统描述", "## 工具使用规则", "## 角色定义"];
     const positions = order.map((title) => prompt.indexOf(title));
     expect(positions.every((index) => index >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
@@ -46,6 +41,16 @@ describe("roleDefinitionFor", () => {
 
   it("tells the composer not to supervise", () => {
     expect(roleDefinitionFor("composer")).toContain("不监督");
+  });
+
+  it("leaves communication semantics to the tool description", () => {
+    // 系统提示词不再重复通信契约（request/reply/inform、回执、打断语义）。
+    for (const role of ["composer", "task"] as const) {
+      const prompt = roleDefinitionFor(role);
+      expect(prompt).not.toContain("## 通信规则");
+      expect(prompt).not.toContain("inform");
+      expect(prompt).not.toContain("reply");
+    }
   });
 
   it("describes both composer canvases without fixing a schedule", () => {

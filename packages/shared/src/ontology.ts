@@ -18,13 +18,11 @@ export const NODE_TYPES = [
 export type NodeType = (typeof NODE_TYPES)[number];
 
 /**
- * Node types that may carry `refs`:
- * - `communication` references the communication parties / cross-chain targets;
- * - `intent` references the fact nodes it drew on;
- * - `verification` references the intent it verifies.
- * Other types express relationships via edges only.
+ * Node types that may carry `refs`: only `communication` nodes, and only when
+ * they reference other communication nodes. Other types express relationships
+ * via edges only.
  */
-export const REFS_ALLOWED_NODE_TYPES = ["communication", "intent", "verification"] as const;
+export const REFS_ALLOWED_NODE_TYPES = ["communication"] as const;
 
 export type RefsAllowedNodeType = (typeof REFS_ALLOWED_NODE_TYPES)[number];
 
@@ -112,12 +110,12 @@ export const NODE_STATUS_DEFINITIONS = [
 ] as const satisfies readonly NodeStatusDefinition[];
 
 /**
- * Communication node roles, mirroring the mailbox kind that produced the node.
- * A `reply` is the receipt for a request/inform handled by the recipient; it
- * belongs to the node that was suspended while the message was processed.
- * `request`/`inform` are the sender's own message and stay in the main chain.
+ * Communication node roles. Kept for graph layout only: a legacy `reply` node
+ * (the receipt the recipient used to write) anchors to the node it interrupted,
+ * while `request` / `inform` stay in the main chain. New messages are all plain
+ * `message` for the conversation log; this enum only labels graph nodes.
  */
-export const COMMUNICATION_KINDS = ["request", "inform", "reply"] as const;
+export const COMMUNICATION_KINDS = ["request", "inform", "reply", "message"] as const;
 
 export type CommunicationKind = (typeof COMMUNICATION_KINDS)[number];
 

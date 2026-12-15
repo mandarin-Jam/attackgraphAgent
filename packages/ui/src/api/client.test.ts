@@ -179,12 +179,7 @@ describe("AttackgraphApiClient", () => {
       event: "agent.activity",
       payload: { kind: "tool_start", tool: "shell" },
     } as unknown as AttackgraphEventEnvelope);
-    deliver?.({
-      taskId: "t-1",
-      event: "graph.progress",
-      payload: { chain: "composer", revision: 1, nodeId: "N1", status: "running", title: "x" },
-    } as unknown as AttackgraphEventEnvelope);
 
-    expect(received).toEqual(["agent.activity", "graph.progress"]);
+    expect(received).toEqual(["agent.activity"]);
   });
 });

@@ -18,6 +18,10 @@ export const RefSchema = z
 
 export const RefsSchema = z.array(RefSchema).max(MAX_REFS);
 
+/** Candidate `chain/node` tokens in text; every match is still validated by `RefSchema`. */
+const NODE_REF_IN_TEXT =
+  /[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\/[^\s/`'"()<>[\]{}，。；：、！？（）「」『』【】《》,;:]+/g;
+
 /** True when `ref` names a specific node (`chain/node`) rather than a whole chain. */
 export function refTargetsNode(ref: string): boolean {
   return ref.includes("/");
@@ -30,4 +34,18 @@ export function parseRef(ref: string): { chain: string; node?: string } {
     return { chain: ref };
   }
   return { chain: ref.slice(0, slash), node: ref.slice(slash + 1) };
+}
+
+/** Find every `<chain>/<node>` reference in free text, ignoring duplicates. */
+export function extractNodeRefs(text: string): string[] {
+  const found: string[] = [];
+  for (const match of text.matchAll(NODE_REF_IN_TEXT)) {
+    try {
+      const candidate = RefSchema.parse(match[0]);
+      if (refTargetsNode(candidate) && !found.includes(candidate)) found.push(candidate);
+    } catch {
+      // Not a valid ref (oversized, bad chain name); leave it as plain text.
+    }
+  }
+  return found;
 }

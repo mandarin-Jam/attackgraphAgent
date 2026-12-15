@@ -1,7 +1,8 @@
-import type { ReportStore } from "@attackgraph/reports";
+﻿import type { ReportStore } from "@attackgraph/reports";
 import type { FunctionTool, ModelProvider } from "@openai/agents";
 import {
   type AgentControl,
+  type AgentTurn,
   createTaskAgent,
   SdkAgentRunner,
   SingleAgentLoop,
@@ -11,8 +12,8 @@ import {
   createCommunicationTool,
   createMessageDeliveryFilter,
 } from "./communication.js";
+import type { Conversation } from "./conversation.js";
 import type { GraphToolStore } from "./graph-tools.js";
-import type { Mailbox } from "./mailbox.js";
 import type {
   TaskAgentExecutionContext,
   TaskAgentExecutor,
@@ -43,9 +44,16 @@ export interface LoopTaskAgentExecutorOptions {
   mcpToolCatalog?: readonly ToolCatalogEntry[];
   /** CLI catalog shared with taskAgents; display only. */
   toolCatalog?: readonly ToolCatalogEntry[];
-  /** Per-task shared mailbox; when set, taskAgents get `communicate`. */
-  mailbox?: Mailbox;
+  /** Per-task conversation; when set, taskAgents get `communicate`. */
+  conversation?: Conversation;
   presence?: AgentPresence;
+  /**
+   * 子 agent 的回合输出。
+   *
+   * 每个 task agent 各自跑一个 loop，不把它的推理/工具/文本交出去的话，会话框里
+   * 就只剩 composer 一家的内容——操作者看不到子 agent 到底在做什么。
+   */
+  onTurn?: (context: TaskAgentExecutionContext, turn: AgentTurn) => void;
 }
 
 /**
@@ -68,10 +76,10 @@ export class LoopTaskAgentExecutor implements TaskAgentExecutor {
       // filtered in code, so a task agent can always use the runtime's full set.
       const actionTools = this.options.extraTools ?? [];
       const communication =
-        this.options.mailbox === undefined || this.options.presence === undefined
+        this.options.conversation === undefined || this.options.presence === undefined
           ? undefined
           : createCommunicationTool({
-              mailbox: this.options.mailbox,
+              conversation: this.options.conversation,
               presence: this.options.presence,
               sender: {
                 id: context.id,
@@ -114,11 +122,14 @@ export class LoopTaskAgentExecutor implements TaskAgentExecutor {
         prompt: context.task,
         projection: () => store.projection(),
         ...(this.options.control === undefined ? {} : { control: this.options.control }),
-        ...(this.options.mailbox === undefined
+        ...(this.options.onTurn === undefined
+          ? {}
+          : { onTurn: (turn: AgentTurn) => this.options.onTurn?.(context, turn) }),
+        ...(this.options.conversation === undefined
           ? {}
           : {
               inputFilter: createMessageDeliveryFilter({
-                mailbox: this.options.mailbox,
+                conversation: this.options.conversation,
                 agentId: context.id,
                 chain: context.chain,
                 store,

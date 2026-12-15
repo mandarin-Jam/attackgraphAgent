@@ -1,4 +1,4 @@
-﻿import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventLog, type NewEventInput, projectEvents } from "@attackgraph/core";
@@ -9,13 +9,9 @@ import {
   COMMUNICATE_TOOL,
   createCommunicationTool,
   createMessageDeliveryFilter,
-  createOperatorReplyGuard,
-  createOperatorTurnFilter,
-  OPERATOR_REPLY_NUDGE,
-  SYNTHETIC_REPLY_INSTRUCTION,
 } from "./communication.js";
+import { Conversation } from "./conversation.js";
 import { type GraphAppendOutcome, GraphToolService, type GraphToolStore } from "./graph-tools.js";
-import { Mailbox } from "./mailbox.js";
 
 class MemoryStore implements GraphToolStore {
   readonly chain: string;
@@ -62,9 +58,9 @@ const sub = {
 
 let dir: string | undefined;
 
-async function mailbox(): Promise<Mailbox> {
+async function conversation(): Promise<Conversation> {
   dir = await mkdtemp(join(tmpdir(), "attackgraph-comm-"));
-  return new Mailbox({ dir });
+  return new Conversation({ dir });
 }
 
 afterEach(async () => {
@@ -74,7 +70,7 @@ afterEach(async () => {
 
 describe("communicate", () => {
   it("creates one recipient node per message", async () => {
-    const box = await mailbox();
+    const box = await conversation();
     const presence = new AgentPresence();
     const composerStore = new MemoryStore("composer");
     const subStore = new MemoryStore("composer.recon", "recon");
@@ -82,7 +78,7 @@ describe("communicate", () => {
     presence.register(sub);
 
     const tool = createCommunicationTool({
-      mailbox: box,
+      conversation: box,
       sender: sub,
       presence,
       idFactory: () => "m1",
@@ -90,14 +86,14 @@ describe("communicate", () => {
     const result = JSON.parse(
       (await tool.invoke(
         {},
-        JSON.stringify({ target: "composer", kind: "request", message: "需要 SQLi 复核" }),
+        JSON.stringify({ target: "composer", message: "需要 SQLi 复核" }),
       )) as string,
     ) as { message_id: string };
     expect(result).toMatchObject({ message_id: "m1" });
     expect(subStore.projection().nodes).toHaveLength(0);
 
     const filter = createMessageDeliveryFilter({
-      mailbox: box,
+      conversation: box,
       agentId: "composer",
       chain: "composer",
       store: composerStore,
@@ -112,16 +108,16 @@ describe("communicate", () => {
     expect(composerStore.projection().nodes).toHaveLength(1);
     expect(composerStore.projection().nodes[0]).toMatchObject({
       type: "communication",
-      title: "通信请求：recon",
+      title: "通信：recon",
       refs: ["composer.recon"],
     });
     expect(await box.pendingFor({ id: "composer", chain: "composer" })).toMatchObject({
-      messages: [],
+      entries: [],
     });
   });
 
   it("produces exactly two nodes for one request-reply pair", async () => {
-    const box = await mailbox();
+    const box = await conversation();
     const presence = new AgentPresence();
     const composerStore = new MemoryStore("composer");
     const taskStore = new MemoryStore("composer.recon", "recon");
@@ -129,29 +125,23 @@ describe("communicate", () => {
     presence.register(sub);
 
     const requestTool = createCommunicationTool({
-      mailbox: box,
+      conversation: box,
       sender: sub,
       presence,
     }) as unknown as InvokableTool;
-    await requestTool.invoke(
-      {},
-      JSON.stringify({ target: "composer", kind: "request", message: "需要复核" }),
-    );
+    await requestTool.invoke({}, JSON.stringify({ target: "composer", message: "需要复核" }));
     const replyTool = createCommunicationTool({
-      mailbox: box,
+      conversation: box,
       sender: composer,
       presence,
     }) as unknown as InvokableTool;
-    await replyTool.invoke(
-      {},
-      JSON.stringify({ target: "recon", kind: "reply", message: "已复核" }),
-    );
+    await replyTool.invoke({}, JSON.stringify({ target: "recon", message: "已复核" }));
 
     // Sending draws nothing; each recipient creates exactly one node.
     expect(taskStore.projection().nodes).toHaveLength(0);
 
     await createMessageDeliveryFilter({
-      mailbox: box,
+      conversation: box,
       agentId: "composer",
       chain: "composer",
       store: composerStore,
@@ -161,7 +151,7 @@ describe("communicate", () => {
       context: undefined,
     });
     await createMessageDeliveryFilter({
-      mailbox: box,
+      conversation: box,
       agentId: "sub-1",
       chain: "composer.recon",
       store: taskStore,
@@ -173,32 +163,28 @@ describe("communicate", () => {
 
     expect(composerStore.projection().nodes).toHaveLength(1);
     expect(taskStore.projection().nodes).toHaveLength(1);
-    // Composer handled a request → its node is a request (stays in the chain).
-    expect(composerStore.projection().nodes[0]?.communicationKind).toBe("request");
-    // The task agent received a reply → its node is a receipt (anchored).
-    expect(taskStore.projection().nodes[0]?.communicationKind).toBe("reply");
+    // 消息不再有 request/reply 之分，接收方一律记一个普通通信节点。
+    expect(composerStore.projection().nodes[0]?.communicationKind).toBe("message");
+    expect(taskStore.projection().nodes[0]?.communicationKind).toBe("message");
   });
 
   it("clips long message lines to the graph line limit", async () => {
-    const box = await mailbox();
+    const box = await conversation();
     const presence = new AgentPresence();
     const subStore = new MemoryStore("composer.recon", "recon");
     presence.register(composer);
     presence.register(sub);
 
     const tool = createCommunicationTool({
-      mailbox: box,
+      conversation: box,
       sender: composer,
       presence,
       idFactory: () => "m-long",
     }) as unknown as InvokableTool;
-    await tool.invoke(
-      {},
-      JSON.stringify({ target: "recon", kind: "inform", message: "x".repeat(8000) }),
-    );
+    await tool.invoke({}, JSON.stringify({ target: "recon", message: "x".repeat(8000) }));
 
     const filter = createMessageDeliveryFilter({
-      mailbox: box,
+      conversation: box,
       agentId: "recon",
       chain: "composer.recon",
       store: subStore,
@@ -214,7 +200,7 @@ describe("communicate", () => {
   });
 
   it("does not echo a sender's own message back", async () => {
-    const box = await mailbox();
+    const box = await conversation();
     await box.append({
       from: "user",
       fromName: "操作者",
@@ -222,33 +208,65 @@ describe("communicate", () => {
       to: "sub-1",
       toName: "操作者",
       toChain: "composer.recon",
-      kind: "inform",
+      kind: "message",
       body: "给子 agent",
     });
 
-    expect((await box.pendingFor({ id: "composer", chain: "composer" })).messages).toEqual([]);
-    expect((await box.pendingFor({ id: "sub-1", chain: "composer.recon" })).messages).toHaveLength(
+    expect((await box.pendingFor({ id: "composer", chain: "composer" })).entries).toEqual([]);
+    expect((await box.pendingFor({ id: "sub-1", chain: "composer.recon" })).entries).toHaveLength(
       1,
     );
   });
 
-  it("delivers user messages without graph refs and skips the communication node", async () => {
-    const box = await mailbox();
+  it("records an operator message without a ref instead of failing", async () => {
+    const box = await conversation();
     const store = new MemoryStore("composer");
     await box.append({
       from: "user",
       fromName: "操作者",
       fromChain: "",
       to: "composer",
-      toName: "操作者",
+      toName: "composer",
       toChain: "composer",
-      kind: "request",
+      kind: "message",
+      body: "继续推进",
+    });
+
+    const filter = createMessageDeliveryFilter({
+      conversation: box,
+      agentId: "composer",
+      chain: "composer",
+      store,
+    });
+    const output = await filter({
+      modelData: { input: [], instructions: "BASE" },
+      agent: {} as never,
+      context: undefined,
+    });
+
+    expect(output.instructions).toContain("继续推进");
+    // 操作者没有来源 chain：无法构成合法 ref，应跳过通信节点而不是让整轮失败。
+    expect(store.projection().nodes.filter((node) => node.type === "communication")).toHaveLength(
+      0,
+    );
+  });
+
+  it("delivers peer messages with the peer chain as the graph ref", async () => {
+    const box = await conversation();
+    const store = new MemoryStore("composer");
+    await box.append({
+      from: "agent-2",
+      fromName: "recon",
+      fromChain: "recon-1",
+      to: "composer",
+      toChain: "composer",
+      kind: "message",
       body: "先看登录接口",
       refs: [],
     });
 
     const filter = createMessageDeliveryFilter({
-      mailbox: box,
+      conversation: box,
       agentId: "composer",
       chain: "composer",
       store,
@@ -260,31 +278,33 @@ describe("communicate", () => {
     });
 
     expect(output.instructions).toContain("先看登录接口");
-    expect(output.instructions).toContain("无图引用");
-    expect(store.projection().nodes).toHaveLength(0);
-    expect((await box.pendingFor("composer")).messages).toEqual([]);
+    expect(output.instructions).toContain("来自 recon（节点");
+    // 没有显式 refs 时用来源 chain 记录通信节点，节点留在链上。
+    expect(store.projection().nodes.filter((node) => node.type === "communication")).toHaveLength(
+      1,
+    );
+    expect((await box.pendingFor("composer")).entries).toEqual([]);
   });
 
   it("suspends the current focus while handling communication and resumes it", async () => {
-    const box = await mailbox();
+    const box = await conversation();
     const store = new MemoryStore("composer");
     await new GraphToolService(store).add({
       nodes: [{ type: "action", status: "running", title: "执行中" }],
     });
     await box.append({
-      from: "user",
-      fromName: "操作者",
-      fromChain: "",
+      from: "agent-2",
+      fromName: "recon",
+      fromChain: "recon-1",
       to: "composer",
-      toName: "操作者",
       toChain: "composer",
-      kind: "request",
+      kind: "message",
       body: "先检查 JWT",
       refs: ["composer/U1"],
     });
 
     const filter = createMessageDeliveryFilter({
-      mailbox: box,
+      conversation: box,
       agentId: "composer",
       chain: "composer",
       store,
@@ -310,7 +330,7 @@ describe("communicate", () => {
   });
 
   it("mounts the communication node beside the latest reasoning node", async () => {
-    const box = await mailbox();
+    const box = await conversation();
     const store = new MemoryStore("composer");
     await new GraphToolService(store).add({
       nodes: [
@@ -324,13 +344,13 @@ describe("communicate", () => {
       fromChain: "composer.recon",
       to: "composer",
       toChain: "composer",
-      kind: "request",
+      kind: "message",
       body: "确认一下版本",
       refs: ["composer.recon/F1"],
     });
 
     const filter = createMessageDeliveryFilter({
-      mailbox: box,
+      conversation: box,
       agentId: "composer",
       chain: "composer",
       store,
@@ -355,7 +375,7 @@ describe("communicate", () => {
   });
 
   it("anchors on the latest reasoning node even when communication nodes come later", async () => {
-    const box = await mailbox();
+    const box = await conversation();
     const store = new MemoryStore("composer");
     const links = new GraphToolService(store);
     await links.add({ nodes: [{ type: "action", status: "success", title: "侦察" }] });
@@ -369,13 +389,13 @@ describe("communicate", () => {
       fromChain: "composer.recon",
       to: "composer",
       toChain: "composer",
-      kind: "request",
+      kind: "message",
       body: "确认版本",
       refs: ["composer.recon/F1"],
     });
 
     const filter = createMessageDeliveryFilter({
-      mailbox: box,
+      conversation: box,
       agentId: "composer",
       chain: "composer",
       store,
@@ -395,8 +415,8 @@ describe("communicate", () => {
     expect(communication).toMatchObject({ id: "C2", after: "F1" });
   });
 
-  it("treats inform as context only: no suspension and no graph node", async () => {
-    const box = await mailbox();
+  it("suspends the current focus while a message is handled", async () => {
+    const box = await conversation();
     const store = new MemoryStore("composer");
     await new GraphToolService(store).add({
       nodes: [{ type: "action", status: "running", title: "执行中" }],
@@ -407,12 +427,12 @@ describe("communicate", () => {
       fromChain: "composer",
       to: "composer.recon",
       toChain: "composer.recon",
-      kind: "inform",
+      kind: "message",
       body: "目标网段是 10.0.0.0/24",
     });
 
     const filter = createMessageDeliveryFilter({
-      mailbox: box,
+      conversation: box,
       agentId: "recon",
       chain: "composer.recon",
       store,
@@ -424,41 +444,32 @@ describe("communicate", () => {
     });
 
     expect(output.instructions).toContain("10.0.0.0/24");
-    expect(output.instructions).toContain("不影响当前推理");
-    expect(store.projection().nodes.map((node) => node.status)).toEqual(["running"]);
-    expect(store.projection().nodes.filter((node) => node.type === "communication")).toHaveLength(
-      0,
-    );
+    expect(output.instructions).toContain("按内容判断");
+    // 所有消息都可能需要处理：当前推理挂起，并留下一个通信节点。
+    const nodes = store.projection().nodes;
+    expect(nodes.find((node) => node.type === "action")?.status).toBe("suspended");
+    expect(nodes.filter((node) => node.type === "communication")).toHaveLength(1);
   });
 
-  it("lets an agent reply to the operator without a live target", async () => {
-    const box = await mailbox();
+  it("leaves operator targeting to the tool boundary, not the communication layer", async () => {
+    // 通信工具不再内建"用户"语义：target 只是普通 agent 标识；向 user 发送不会
+    // 被当作特殊回执，也不会产生用户侧可见的语义分支。
+    const box = await conversation();
     const tool = createCommunicationTool({
-      mailbox: box,
+      conversation: box,
       sender: composer,
       idFactory: () => "r1",
     }) as unknown as InvokableTool;
 
-    const result = JSON.parse(
-      (await tool.invoke(
-        {},
-        JSON.stringify({
-          target: "user",
-          kind: "reply",
-          message: "已按注释调整，JWT 检查完成。",
-          refs: ["composer/U1"],
-        }),
-      )) as string,
-    ) as { message_id: string };
+    const result = String(
+      await tool.invoke({}, JSON.stringify({ target: "user", message: "已按注释调整" })),
+    );
 
-    expect(result).toMatchObject({ message_id: "r1" });
-    const pending = await box.pendingFor({ id: "user", chain: "" });
-    expect(pending.messages).toHaveLength(1);
-    expect(pending.messages[0]).toMatchObject({
-      body: "已按注释调整，JWT 检查完成。",
-      to: "user",
-      toName: "操作者",
-    });
+    // 工具不再因 target 是 user 而拒绝；消息按普通通信记录写入。
+    expect(result).toContain('"message_id":"r1"');
+    const entries = await box.stream();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.to).toBe("user");
   });
 
   it("resolves only registered agent targets", () => {
@@ -473,290 +484,77 @@ describe("communicate", () => {
 
   it("exposes a single communicate tool name", async () => {
     const tool = createCommunicationTool({
-      mailbox: await mailbox(),
+      conversation: await conversation(),
       sender: composer,
     });
     expect(tool.name).toBe(COMMUNICATE_TOOL);
   });
-});
-
-describe("operator reply guard", () => {
-  const textTurn = JSON.stringify([
-    { type: "message", role: "assistant", content: [{ type: "output_text", text: "已检查" }] },
-  ]);
-  const graphOnlyTurn = JSON.stringify([
-    { type: "function_call", name: "graph_add", callId: "c1" },
-    { type: "function_call_output", callId: "c1", output: "{}" },
-  ]);
-
-  it("tracks operator delivery as state, not by parsing injected text", async () => {
-    const box = await mailbox();
+}); // 通信工具仅用于 agent 之间；与操作者有关的回执/打断语义已移除。
+/** Deliver pending agent-to-agent traffic at the next model call. */
+describe("message delivery", () => {
+  it("injects pending peer traffic once and acknowledges it", async () => {
+    const box = await conversation();
     const store = new MemoryStore("composer");
-    const turns: boolean[] = [];
-    const filter = createOperatorTurnFilter({
-      mailbox: box,
+    const filter = createMessageDeliveryFilter({
+      conversation: box,
       agentId: "composer",
       chain: "composer",
       store,
-      onTurn: (pending) => turns.push(pending.pending),
     });
     await box.append({
-      from: "user",
-      fromName: "操作者",
-      fromChain: "",
+      from: "agent-2",
+      fromName: "recon",
+      fromChain: "recon-1",
       to: "composer",
       toChain: "composer",
-      kind: "request",
-      body: "进展如何？",
-    });
-    // Even when the caller discards the rendered instructions, the operator is
-    // still recorded as delivered: the reply guard cannot silently switch off.
-    await filter({
-      modelData: { input: [], instructions: "" },
-      agent: {} as never,
-      context: undefined,
-    });
-    expect(turns).toEqual([true]);
-  });
-
-  it("never marks the first delivering turn as synthetic", async () => {
-    const box = await mailbox();
-    const store = new MemoryStore("composer");
-    const turns: Array<{ pending: boolean; syntheticReply?: boolean }> = [];
-    const filter = createOperatorTurnFilter({
-      mailbox: box,
-      agentId: "composer",
-      chain: "composer",
-      store,
-      onTurn: (pending) => turns.push(pending),
-    });
-    // A resumed run starts with the operator message already in the mailbox.
-    await box.append({
-      from: "user",
-      fromName: "操作者",
-      fromChain: "",
-      to: "composer",
-      toChain: "composer",
-      kind: "request",
-      body: "继续吗？",
+      kind: "message",
+      body: "需要补充网关权限",
     });
 
     const first = await filter({
-      modelData: { input: [], instructions: "RESUME" },
+      modelData: { input: [], instructions: "BASE" },
       agent: {} as never,
       context: undefined,
     });
+    expect(first.instructions).toContain("需要补充网关权限");
+    expect(first.instructions).toContain("来自 recon（节点");
+
+    // Already consumed: the next call does not deliver it again.
     const second = await filter({
-      modelData: { input: [], instructions: "RESUME" },
+      modelData: { input: [], instructions: "BASE" },
       agent: {} as never,
       context: undefined,
     });
-
-    // The turn that actually carries the message must see and answer it; only a
-    // later turn admitted without the message needs the synthetic hold.
-    expect(turns).toEqual([
-      { pending: true, waiting: true, syntheticReply: false },
-      { pending: false, waiting: true, syntheticReply: false },
-    ]);
-    expect(first.instructions).toContain("继续吗？");
-    expect(second.instructions).not.toContain(SYNTHETIC_REPLY_INSTRUCTION);
+    expect(second.instructions).toBe("BASE");
   });
 
-  it("reports who the turn was delivered for, resetting each model call", async () => {
-    const box = await mailbox();
+  it("delivers a peer message as pending traffic", async () => {
+    const box = await conversation();
     const store = new MemoryStore("composer");
-    const turns: boolean[] = [];
-    const filter = createOperatorTurnFilter({
-      mailbox: box,
+    const filter = createMessageDeliveryFilter({
+      conversation: box,
       agentId: "composer",
       chain: "composer",
       store,
-      onTurn: (pending) => turns.push(pending.pending),
-    });
-
-    await filter({
-      modelData: { input: [], instructions: "BASE" },
-      agent: {} as never,
-      context: undefined,
     });
     await box.append({
-      from: "user",
-      fromName: "操作者",
-      fromChain: "",
+      from: "agent-2",
+      fromName: "recon",
+      fromChain: "recon-1",
       to: "composer",
       toChain: "composer",
-      kind: "request",
-      body: "进展如何？",
-    });
-    await filter({
-      modelData: { input: [], instructions: "BASE" },
-      agent: {} as never,
-      context: undefined,
-    });
-    await filter({
-      modelData: { input: [], instructions: "BASE" },
-      agent: {} as never,
-      context: undefined,
+      kind: "message",
+      body: "目录扫描完成",
     });
 
-    expect(turns).toEqual([false, true, false]);
-  });
-
-  it("nudges a graph-only turn and stays quiet once the operator is answered", async () => {
-    const box = await mailbox();
-    const guard = createOperatorReplyGuard({
-      mailbox: box,
-      agentId: "composer",
-      baselineSeq: () => 0,
-      waiting: () => true,
-      finalTurn: async () => graphOnlyTurn,
-    });
-
-    // Graph work without a visible answer must be nudged.
-    expect(await guard()).toBe(OPERATOR_REPLY_NUDGE);
-
-    // A textual answer (no communicate needed) satisfies the guard.
-    const answered = createOperatorReplyGuard({
-      mailbox: box,
-      agentId: "composer",
-      baselineSeq: () => 0,
-      waiting: () => true,
-      finalTurn: async () => textTurn,
-    });
-    expect(await answered()).toBeUndefined();
-
-    // A normal run that never faced the operator is never nudged.
-    const idle = createOperatorReplyGuard({
-      mailbox: box,
-      agentId: "composer",
-      baselineSeq: () => 0,
-      waiting: () => false,
-      finalTurn: async () => graphOnlyTurn,
-    });
-    expect(await idle()).toBeUndefined();
-  });
-
-  it("suppresses tools for a turn the operator arrived too late for", async () => {
-    const box = await mailbox();
-    const store = new MemoryStore("composer");
-    const turns: Array<{ pending: boolean; syntheticReply?: boolean }> = [];
-    const filter = createOperatorTurnFilter({
-      mailbox: box,
-      agentId: "composer",
-      chain: "composer",
-      store,
-      onTurn: (pending) => turns.push(pending),
-    });
-
-    // First turn: no message yet, so the next one is "synthetic".
-    await filter({
-      modelData: { input: [], instructions: "BASE" },
-      agent: {} as never,
-      context: undefined,
-    });
-    await box.append({
-      from: "user",
-      fromName: "操作者",
-      fromChain: "",
-      to: "composer",
-      toChain: "composer",
-      kind: "request",
-      body: "进展如何？",
-    });
     const turn = await filter({
       modelData: { input: [], instructions: "BASE" },
       agent: {} as never,
       context: undefined,
     });
-
-    // The turn was admitted without the question: it must hold tools, and the
-    // next turn must finally answer.
-    expect(turns).toEqual([
-      { pending: false, waiting: false, syntheticReply: false },
-      { pending: true, waiting: true, syntheticReply: true },
-    ]);
-    expect(turn.instructions).toContain(SYNTHETIC_REPLY_INSTRUCTION);
-    expect(turn.instructions).toContain("进展如何？");
-  });
-
-  it("latches the operator wait across a retry that consumes the message", async () => {
-    const box = await mailbox();
-    const store = new MemoryStore("composer");
-    const states: { pending: boolean; waiting?: boolean }[] = [];
-    const filter = createOperatorTurnFilter({
-      mailbox: box,
-      agentId: "composer",
-      chain: "composer",
-      store,
-      onTurn: (pending) => states.push(pending),
-    });
-    await box.append({
-      from: "user",
-      fromName: "操作者",
-      fromChain: "",
-      to: "composer",
-      toChain: "composer",
-      kind: "request",
-      body: "进展如何？",
-    });
-
-    await filter({
-      modelData: { input: [], instructions: "BASE" },
-      agent: {} as never,
-      context: undefined,
-    });
-    // A retry turn with no new message: pending is false but waiting stays set.
-    await filter({
-      modelData: { input: [], instructions: "BASE" },
-      agent: {} as never,
-      context: undefined,
-    });
-
-    expect(states[0]).toMatchObject({ pending: true, waiting: true });
-    expect(states[1]).toMatchObject({ pending: false, waiting: true });
-  });
-
-  it("treats a wrapped run-item message as a visible answer", async () => {
-    const box = await mailbox();
-    // The runner serializes `message_output_item`s, not raw Responses messages.
-    const wrappedTurn = JSON.stringify([
-      {
-        type: "tool_call_item",
-        rawItem: { type: "function_call", callId: "c1", name: "graph_update", arguments: "{}" },
-      },
-      {
-        type: "message_output_item",
-        rawItem: {
-          type: "message",
-          role: "assistant",
-          content: [{ type: "output_text", text: "当前进展：已拿到 6 个 flag。" }],
-        },
-      },
-    ]);
-    const guard = createOperatorReplyGuard({
-      mailbox: box,
-      agentId: "composer",
-      baselineSeq: () => 0,
-      waiting: () => true,
-      finalTurn: async () => wrappedTurn,
-    });
-
-    // Answering in chat counts; the guard must not fall through to the
-    // fallback bubble because the message was wrapped.
-    expect(await guard()).toBeUndefined();
-  });
-
-  it("accepts an explicit communicate reply as the answer", async () => {
-    const box = await mailbox();
-    await box.append({ from: "composer", to: "user", kind: "reply", body: "已完成复查" });
-    const guard = createOperatorReplyGuard({
-      mailbox: box,
-      agentId: "composer",
-      baselineSeq: () => 0,
-      waiting: () => true,
-      finalTurn: async () => graphOnlyTurn,
-    });
-
-    expect(await guard()).toBeUndefined();
+    expect(turn.instructions).toContain("目录扫描完成");
+    expect(turn.instructions).toContain("待处理通信");
+    // A notice never suspends the running node.
+    expect(store.projection().nodes.every((node) => node.status !== "suspended")).toBe(true);
   });
 });

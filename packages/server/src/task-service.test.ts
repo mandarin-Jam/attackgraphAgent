@@ -1,4 +1,4 @@
-﻿import { existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -297,7 +297,7 @@ describe("TaskService graph, layout, and SVG", () => {
     ]);
     const first = await tasks.layout("task-1", "composer");
 
-    await events.append("composer", [{ op: "node.update", data: { id: "N1", title: "renamed" } }]);
+    await events.append("composer", [{ op: "node.update", data: { id: "N1", status: "success" } }]);
     const second = await tasks.layout("task-1", "composer");
 
     expect(second.revision).toBe(2);
@@ -324,56 +324,56 @@ describe("TaskService graph, layout, and SVG", () => {
 });
 
 describe("TaskService operator messages", () => {
-  it("routes operator messages by referenced chain and never writes a proxy role", async () => {
+  it("routes an operator message without duplicating it", async () => {
     const tasks = service();
     await tasks.createTask(config());
     await tasks.resumeTask("task-1");
 
     const [message] = await tasks.postMessage("task-1", {
       from: "user",
-      kind: "request",
       body: "先看登录接口",
-      refs: ["composer/N1", "missing/N2"],
     });
 
     expect(message).toMatchObject({
       from: "user",
       fromName: "操作者",
-      to: "composer",
-      toChain: "composer",
-      kind: "request",
-      refs: ["composer/N1", "missing/N2"],
+      to: "group",
+      broadcast: true,
     });
     expect(message?.fromRole).toBeUndefined();
-    expect(message?.groupId).toBeUndefined();
+    // 群聊语义：一条消息就是一条记录，不再按收件人复制。
     expect((await tasks.messages("task-1", "composer")).map((item) => item.id)).toContain(
       message?.id,
     );
   });
 
-  it("sends to an explicit @agent target and announces to everyone otherwise", async () => {
+  it("mentions one agent, or posts a single room-wide message otherwise", async () => {
     const tasks = service();
     await tasks.createTask(config());
     await tasks.resumeTask("task-1");
 
     const single = await tasks.postMessage("task-1", {
       from: "user",
-      kind: "inform",
       body: "@composer 先做侦察",
       to: "composer",
     });
-    expect(single.map((message) => message.toChain)).toEqual(["composer"]);
+    expect(single).toHaveLength(1);
+    expect(single[0]?.toChain).toBe("composer");
     expect(single[0]?.broadcast).toBeUndefined();
 
     const announced = await tasks.postMessage("task-1", {
       from: "user",
-      kind: "inform",
       body: "全体注意：目标是内网",
       broadcast: true,
     });
+    // 群发不是 fan-out：只写一条，地址是群聊房间。
     expect(announced).toHaveLength(1);
-    expect(announced[0]?.toChain).toBe("composer");
+    expect(announced[0]?.to).toBe("group");
+    expect(announced[0]?.broadcast).toBe(true);
     expect(announced[0]?.body).toBe("全体注意：目标是内网");
+
+    const log = await tasks.messages("task-1");
+    expect(log.filter((message) => message.body === "全体注意：目标是内网")).toHaveLength(1);
   });
 
   it("wakes a completed task when the operator posts a message", async () => {
@@ -383,7 +383,7 @@ describe("TaskService operator messages", () => {
     await tasks.markComplete("task-1");
     expect(tasks.getTask("task-1").status).toBe("completed");
 
-    await tasks.postMessage("task-1", { from: "user", kind: "request", body: "继续" });
+    await tasks.postMessage("task-1", { from: "user", body: "继续" });
     expect(tasks.getTask("task-1").status).toBe("running");
   });
 
@@ -393,44 +393,8 @@ describe("TaskService operator messages", () => {
     await tasks.resumeTask("task-1");
     await tasks.pauseTask("task-1");
 
-    await tasks.postMessage("task-1", { from: "user", kind: "request", body: "进展如何？" });
+    await tasks.postMessage("task-1", { from: "user", body: "进展如何？" });
     expect(tasks.getTask("task-1").status).toBe("running");
-  });
-
-  it("publishes graph progress for node add/update batches", async () => {
-    const tasks = service();
-    await tasks.createTask(config());
-    await tasks.resumeTask("task-1");
-    const runtime = await tasks.messages("task-1");
-    expect(runtime).toBeDefined();
-
-    const pushed: TaskEvent[] = [];
-    tasks.hub.subscribe(
-      "task-1",
-      {
-        write: (event) => {
-          if (event.event === "graph.progress") pushed.push(event);
-          return true;
-        },
-      },
-      0,
-    );
-
-    const events = await tasks.eventStore("task-1");
-    await events.append("composer", [
-      {
-        op: "node.add",
-        data: { id: "A1", type: "action", status: "running", title: "开始扫描" },
-      },
-    ]);
-
-    expect(pushed).toHaveLength(1);
-    expect(pushed[0]?.payload).toMatchObject({
-      chain: "composer",
-      nodeId: "A1",
-      status: "running",
-      title: "开始扫描",
-    });
   });
 
   it("refuses operator messages on archived tasks", async () => {
@@ -439,9 +403,9 @@ describe("TaskService operator messages", () => {
     await tasks.resumeTask("task-1");
     await tasks.archiveTask("task-1");
 
-    await expect(
-      tasks.postMessage("task-1", { from: "user", kind: "request", body: "继续" }),
-    ).rejects.toMatchObject({ code: "INVALID_STATE" });
+    await expect(tasks.postMessage("task-1", { from: "user", body: "继续" })).rejects.toMatchObject(
+      { code: "INVALID_STATE" },
+    );
   });
 
   it("rejects operator messages no run would ever answer", async () => {
@@ -451,7 +415,7 @@ describe("TaskService operator messages", () => {
     // `pending` never runs until started; accepting the message would leave the
     // operator waiting forever.
     await expect(
-      tasks.postMessage("task-1", { from: "user", kind: "request", body: "开始吗" }),
+      tasks.postMessage("task-1", { from: "user", body: "开始吗" }),
     ).rejects.toMatchObject({
       code: "INVALID_STATE",
       message: expect.stringContaining("尚未启动"),
@@ -481,7 +445,7 @@ describe("TaskService operator messages", () => {
 
     // A failed run must not swallow operator messages silently.
     await expect(
-      broken.postMessage(failingTask.id, { from: "user", kind: "request", body: "还在吗" }),
+      broken.postMessage(failingTask.id, { from: "user", body: "还在吗" }),
     ).rejects.toMatchObject({
       code: "INVALID_STATE",
       message: expect.stringContaining("错误结束"),
@@ -508,14 +472,15 @@ describe("TaskService operator messages", () => {
       0,
     );
 
-    await tasks.postMessage("task-1", { from: "user", kind: "inform", body: "@composer 先侦察" });
+    await tasks.postMessage("task-1", { from: "user", body: "@composer 先侦察" });
 
     expect(pushed).toHaveLength(1);
+    // 未点名 @agent 时是群发：地址是群聊房间，且已标记 broadcast。
     expect(pushed[0]?.payload).toMatchObject({
       from: "user",
-      to: "composer",
+      to: "group",
       body: "@composer 先侦察",
-      kind: "inform",
+      broadcast: true,
     });
   });
 });

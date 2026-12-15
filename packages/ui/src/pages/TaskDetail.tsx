@@ -12,13 +12,18 @@ import {
 } from "react";
 import type { CanvasApi } from "../canvas/CanvasPane.js";
 import { findCommunicationCounterpart, parseCanvasRef, type RefSource } from "../canvas/refs.js";
-import type { ChatReference } from "../components/ChatPanel.js";
 import { errorText, logError } from "../logs/log-store.js";
 
 /** UI-3/UI-5/UI-6/UI-7: tabbed canvases, refs, reports, and live updates. */
 
 /** 实时通道状态：IPC 订阅建立后即稳定，不会重连。 */
 export type TaskStreamState = "connecting" | "open" | "stopped";
+
+/** Bridge to the chat panel, owned by `TaskDetail`. */
+export interface TaskDetailChatHandle {
+  /** Reveal this message and visually mark it for a short while. */
+  revealMessage: (messageId: string) => void;
+}
 
 /** React Flow dominates the bundle; load the canvas only when a tab is shown. */
 const CanvasPane = lazy(() =>
@@ -98,9 +103,13 @@ export function formatRunTime(ms: number): string {
 export interface TaskDetailProps {
   task: TaskRecord;
   client: TaskDetailApi;
-  /** 画布右键「引用到对话」：交给 App，由常驻对话区消费。 */
-  onAddReference?: (ref: ChatReference) => void;
   refreshIntervalMs?: number;
+  /**
+   * Chat column the canvas can point at. Both are optional so the page still
+   * works standalone (tests, embeds without a chat panel).
+   */
+  chat?: TaskDetailChatHandle;
+  onOpenChat?: () => void;
 }
 
 function tabId(chain: string): string {
@@ -114,8 +123,9 @@ function tabPanelId(chain: string): string {
 export function TaskDetail({
   task,
   client,
-  onAddReference,
   refreshIntervalMs = 10_000,
+  chat,
+  onOpenChat,
 }: TaskDetailProps) {
   const [chains, setChains] = useState<ChainSummary[]>([]);
   const [activeChain, setActiveChain] = useState<string | null>(() =>
@@ -271,6 +281,18 @@ export function TaskDetail({
     setActiveChain(chain);
   }, []);
 
+  /**
+   * Canvas → chat: a clicked node names the message it was produced in. Make
+   * sure the chat column is there, then let the panel reveal that message.
+   */
+  const openMessage = useCallback(
+    (messageId: string) => {
+      onOpenChat?.();
+      chat?.revealMessage(messageId);
+    },
+    [chat, onOpenChat],
+  );
+
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     if (chains.length === 0) return;
@@ -284,13 +306,6 @@ export function TaskDetail({
       event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
     tabs?.[nextIndex]?.focus();
   };
-
-  const addReference = useCallback(
-    (ref: ChatReference) => {
-      onAddReference?.(ref);
-    },
-    [onAddReference],
-  );
 
   const activeSummary = chains.find((chain) => chain.chain === activeChain) ?? null;
   const streamLabel = STREAM_LABELS[streamState];
@@ -387,9 +402,9 @@ export function TaskDetail({
                   title={activeSummary.title || activeSummary.chain}
                   revision={activeSummary.revision}
                   client={client}
-                  onReferenceNode={addReference}
                   onOpenRef={openRef}
                   highlightNodeId={highlight[activeSummary.chain]}
+                  onOpenMessage={openMessage}
                 />
               </Suspense>
             </article>
