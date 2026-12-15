@@ -60,6 +60,3 @@ pnpm publish:toolset -- my-namespace/attackgraph-toolset:latest
 - 配置目录（默认 `%APPDATA%\attackgraph\`，可用 `ATTACKGRAPH_CONFIG_DIR` 覆盖）：`config.yaml` 与 `skills/`。
 - 模型、沙箱默认镜像与 MCP 服务器均可在应用内配置页修改，保存后对新启动或恢复的任务生效。
 
-## 文档
-
-当前仅保留本 README，其它设计稿与说明文稿已移除。
